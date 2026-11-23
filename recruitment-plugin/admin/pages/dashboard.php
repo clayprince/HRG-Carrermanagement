@@ -382,7 +382,7 @@ $pipeline_rows = [
                 <?php else : ?>
                     <div class="recruitment-psychotest-stage__table-wrap">
                         <table class="recruitment-psychotest-stage__table">
-                            <thead><tr><th>Pelamar</th><th>Tes</th><th>Nilai</th><th>Jawaban</th><th>Status</th><th>Mulai</th><th>Selesai</th><th>Aksi</th></tr></thead>
+                            <thead><tr><th>Pelamar</th><th>Tes</th><th>Nilai</th><th>Jawaban</th><th>Status</th><th>Mulai</th><th>Selesai</th></tr></thead>
                             <tbody>
                                 <?php foreach ( $psychotest_results as $result ) :
                                     $test_title = (string) ( $result['test_title'] ?? '' );
@@ -398,18 +398,10 @@ $pipeline_rows = [
                                         <td><span class="recruitment-psychotest-stage__status <?= 'complete' === ( $result['status'] ?? '' ) ? 'is-complete' : 'is-progress' ?>"><?= esc_html( $result_status ) ?></span></td>
                                         <td><?= esc_html( (string) ( $result['started_at'] ?? '—' ) ) ?></td>
                                         <td><?= esc_html( (string) ( $result['completed_at'] ?? '—' ) ) ?></td>
-                                        <td>
-                                            <div class="recruitment-psychotest-stage__actions">
-                                                <button type="button" class="button" disabled title="Tampilan UI saja">Detail</button>
-                                                <button type="button" class="button" disabled title="Tampilan UI saja">PDF</button>
-                                                <button type="button" class="button recruitment-psychotest-stage__action-accept" disabled title="Tampilan UI saja">ACC</button>
-                                                <button type="button" class="button recruitment-psychotest-stage__action-reject" disabled title="Tampilan UI saja">Tolak</button>
-                                            </div>
-                                        </td>
                                     </tr>
                                 <?php endforeach; ?>
                                 <?php if ( ! $psychotest_results ) : ?>
-                                    <tr><td colspan="8">Belum ada hasil psikotes online.</td></tr>
+                                    <tr><td colspan="7">Belum ada hasil psikotes online.</td></tr>
                                 <?php endif; ?>
                             </tbody>
                         </table>

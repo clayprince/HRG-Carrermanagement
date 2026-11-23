@@ -77,7 +77,6 @@ class Recruitment_Router {
         'applicant-dashboard',
         'account-confirmation',
         'account-profile',
-        'applicant-file',
         'application-form',
         'application-confirmation',
         'application-process',
@@ -101,6 +100,13 @@ class Recruitment_Router {
     public function render( string $page, array $data = [] ): void {
         $slug = array_key_exists( $page, self::ROUTES ) ? $page : 'careers';
 
+        if ( 'applicant-file' === $slug ) {
+            if ( class_exists( 'Recruitment_Plugin' ) ) {
+                ( new Recruitment_Plugin() )->serve_applicant_file();
+            }
+            exit;
+        }
+
         $sandbox_preview = in_array( $slug, [ 'user-interview', 'interview-schedule', 'interview-schedule-user', 'vacancies' ], true )
             && defined( 'RECRUITMENT_SANDBOX' )
             && RECRUITMENT_SANDBOX
@@ -110,9 +116,7 @@ class Recruitment_Router {
 
         if ( in_array( $slug, self::APPLICANT_PROTECTED, true ) && ! $applicant_preview && ! recruitment_is_applicant_user() ) {
             recruitment_abort_if_applicant_session_unavailable();
-            $is_logged_in = function_exists( 'is_user_logged_in' ) && is_user_logged_in();
             $redirect_args = [
-                'account_error' => $is_logged_in ? 'applicant_account_required' : '',
                 'redirect_to' => in_array( $slug, [ 'application-form', 'account-profile' ], true ) ? $slug : 'account-profile',
             ];
             if ( 'application-form' === $slug ) {

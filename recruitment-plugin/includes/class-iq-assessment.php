@@ -21,7 +21,7 @@ class Recruitment_IQ_Assessment {
 
         $candidate_id = $this->get_current_candidate_id();
         if ( $candidate_id < 1 ) {
-            wp_safe_redirect( add_query_arg( 'account_error', 'applicant_account_required', recruitment_get_public_url( 'applicant-login' ) ) );
+            wp_safe_redirect( recruitment_get_public_url( 'applicant-login' ) );
             exit;
         }
 
@@ -132,14 +132,25 @@ class Recruitment_IQ_Assessment {
         foreach ( $test['questions'] as $question ) {
             $questions_by_id[ (int) $question['id'] ] = $question;
         }
-        $questions = [];
-        foreach ( (array) $test_state['question_order'] as $order => $question_id ) {
-            $question_id = absint( $question_id );
-            if ( ! isset( $questions_by_id[ $question_id ] ) ) {
-                return [ 'error' => 'Soal pada sesi ini tidak lagi tersedia. Silakan hubungi tim HR.' ];
+
+        // Ambil urutan soal dari sesi aktif atau seluruh soal bank soal yang tersedia
+        $stored_order = array_map( 'absint', (array) ( $test_state['question_order'] ?? [] ) );
+        $question_order = [];
+        foreach ( $stored_order as $qid ) {
+            if ( isset( $questions_by_id[ $qid ] ) ) {
+                $question_order[] = $qid;
             }
+        }
+        foreach ( array_keys( $questions_by_id ) as $available_qid ) {
+            if ( ! in_array( $available_qid, $question_order, true ) ) {
+                $question_order[] = $available_qid;
+            }
+        }
+
+        $questions = [];
+        foreach ( $question_order as $order => $question_id ) {
             $question = $questions_by_id[ $question_id ];
-            $choice_order = array_map( 'absint', (array) ( $test_state['choice_order'][ $question_id ] ?? [] ) );
+            $stored_choice_order = array_map( 'absint', (array) ( $test_state['choice_order'][ $question_id ] ?? [] ) );
             $choices_by_id = [];
             foreach ( $question['choices'] as $choice ) {
                 $choices_by_id[ (int) $choice['id'] ] = [
@@ -147,12 +158,17 @@ class Recruitment_IQ_Assessment {
                     'text' => (string) $choice['text'],
                 ];
             }
-            $question['choices'] = [];
-            foreach ( $choice_order as $choice_id ) {
+            $final_choices = [];
+            foreach ( $stored_choice_order as $choice_id ) {
                 if ( isset( $choices_by_id[ $choice_id ] ) ) {
-                    $question['choices'][] = $choices_by_id[ $choice_id ];
+                    $final_choices[] = $choices_by_id[ $choice_id ];
+                    unset( $choices_by_id[ $choice_id ] );
                 }
             }
+            foreach ( $choices_by_id as $remaining_choice ) {
+                $final_choices[] = $remaining_choice;
+            }
+            $question['choices'] = $final_choices;
             $question['number'] = $order + 1;
             $question['selected_answers'] = array_map(
                 'absint',
@@ -199,16 +215,14 @@ class Recruitment_IQ_Assessment {
             wp_die( esc_html__( 'Bank soal IQ belum tersedia atau belum lengkap. Silakan hubungi tim HR.', 'recruitment-plugin' ) );
         }
 
-        $iq_cfg = (array) get_option( 'recruitment_psychotest_tests', [] );
-        $configured_iq_qcount = max( 1, absint( $iq_cfg['iq']['question_count'] ?? 10 ) );
-        $per_subtest_limit = max( 1, (int) ceil( $configured_iq_qcount / max( 1, count( $catalog ) ) ) );
-
+        $total_bank_questions = 0;
         $tests = [];
         foreach ( $catalog as $index => $test ) {
             if ( empty( $test['questions'] ) ) {
                 wp_die( esc_html__( 'Setiap subtes IQ harus memiliki bank soal yang valid. Silakan hubungi tim HR.', 'recruitment-plugin' ) );
             }
-            $available_questions = array_slice( (array) $test['questions'], 0, $per_subtest_limit );
+            // Sinkronkan 100% dengan seluruh soal valid yang tersedia di bank soal subtes ini
+            $available_questions = (array) $test['questions'];
             $question_ids = [];
             $choice_order = [];
             foreach ( $available_questions as $question ) {
@@ -224,6 +238,7 @@ class Recruitment_IQ_Assessment {
                 wp_die( esc_html__( 'Ada soal IQ yang belum memiliki pilihan jawaban lengkap.', 'recruitment-plugin' ) );
             }
             shuffle( $question_ids );
+            $total_bank_questions += count( $question_ids );
             $tests[] = [
                 'id' => (int) $test['ID'],
                 'duration' => (int) ( $test['DURATION'] ?: 5 ),
@@ -235,6 +250,13 @@ class Recruitment_IQ_Assessment {
                 'response_ids' => [],
                 'result_id' => 0,
             ];
+        }
+
+        // Sinkronkan opsi konfigurasi sistem agar konsisten dengan bank soal riil
+        $iq_cfg = (array) get_option( 'recruitment_psychotest_tests', [] );
+        if ( isset( $iq_cfg['iq'] ) && is_array( $iq_cfg['iq'] ) ) {
+            $iq_cfg['iq']['question_count'] = $total_bank_questions;
+            update_option( 'recruitment_psychotest_tests', $iq_cfg );
         }
 
         $now = time();

@@ -183,6 +183,8 @@ $schedule_url = static function ( DateTimeImmutable $month ) use ( $schedule_pag
 							$booked_count = array_sum( array_map( static fn ( array $slot ): int => (int) $slot['booked_count'], $schedule_slots ) );
 							$completed_count = count( array_filter( $schedule_slots, static fn ( array $slot ): bool => ! empty( $slot['is_complete'] ) ) );
 							$all_slots_complete = $completed_count === count( $schedule_slots );
+							$total_pending_count = array_sum( array_map( static fn ( array $slot ): int => (int) ( $slot['pending_count'] ?? 0 ), $schedule_slots ) );
+							$has_pending_bookings = $total_pending_count > 0;
 							$edit_slots = array_map(
 								static function ( array $slot ): array {
 									return [
@@ -196,12 +198,13 @@ $schedule_url = static function ( DateTimeImmutable $month ) use ( $schedule_pag
 										'capacity' => (int) $slot['capacity'],
 										'interviewer_name' => (string) ( $slot['interviewer_name'] ?? '' ),
 										'booked_count' => (int) $slot['booked_count'],
+										'pending_count' => (int) ( $slot['pending_count'] ?? 0 ),
 									];
 								},
 								$schedule_slots
 							);
 							?>
-							<details class="daw-schedule__entry" data-saved-day="<?= esc_attr( $date ) ?>" data-booked="<?= esc_attr( $booked_count ) ?>" data-capacity="<?= esc_attr( $capacity ) ?>">
+							<details class="daw-schedule__entry" data-saved-day="<?= esc_attr( $date ) ?>" data-booked="<?= esc_attr( $booked_count ) ?>" data-capacity="<?= esc_attr( $capacity ) ?>" data-pending="<?= esc_attr( $total_pending_count ) ?>">
 								<summary>
 									<span class="daw-schedule__entry-date"><strong><?= esc_html( wp_date( 'j F Y', strtotime( $date ) ) ) ?></strong><small><?= esc_html( count( $schedule_slots ) . ' slot · kapasitas ' . $capacity ) ?></small></span>
 									<span class="daw-schedule__entry-status <?= $all_slots_complete ? 'is-full' : ( 0 < $booked_count ? 'is-partial' : 'is-available' ) ?>"><?= $all_slots_complete ? 'Selesai' : ( 0 < $completed_count ? 'Sebagian selesai' : ( 0 < $booked_count ? 'Ada pemesanan' : 'Tersedia' ) ) ?></span>
@@ -225,7 +228,17 @@ $schedule_url = static function ( DateTimeImmutable $month ) use ( $schedule_pag
 											<?php endif; ?>
 										</div>
 									<?php endforeach; ?>
-									<button class="daw-schedule__button daw-schedule__button--secondary" type="button" data-edit-schedule="<?= esc_attr( wp_json_encode( $edit_slots ) ) ?>" data-edit-date="<?= esc_attr( $date ) ?>">Edit jadwal tanggal ini</button>
+									<?php if ( $has_pending_bookings ) : ?>
+										<p class="daw-schedule__pending-notice">⚠️ Terdapat <?= esc_html( (string) $total_pending_count ) ?> bookingan wawancara yang belum selesai. Jadwal ini belum dapat dihapus sampai seluruh wawancara selesai dinilai.</p>
+									<?php endif; ?>
+									<div class="daw-schedule__entry-actions">
+										<button class="daw-schedule__button daw-schedule__button--secondary" type="button" data-edit-schedule="<?= esc_attr( wp_json_encode( $edit_slots ) ) ?>" data-edit-date="<?= esc_attr( $date ) ?>">Edit jadwal tanggal ini</button>
+										<?php if ( $has_pending_bookings ) : ?>
+											<button class="daw-schedule__button daw-schedule__button--danger daw-schedule__button--disabled" type="button" disabled title="Jadwal tidak dapat dihapus karena masih ada <?= esc_attr( (string) $total_pending_count ) ?> bookingan wawancara yang belum selesai.">Hapus Jadwal (Belum selesai: <?= esc_html( (string) $total_pending_count ) ?>)</button>
+										<?php else : ?>
+											<button class="daw-schedule__button daw-schedule__button--danger" type="button" data-delete-schedule="<?= esc_attr( $date ) ?>" data-delete-date-label="<?= esc_attr( wp_date( 'j F Y', strtotime( $date ) ) ) ?>">Hapus Jadwal</button>
+										<?php endif; ?>
+									</div>
 								</div>
 							</details>
 						<?php endforeach; ?>

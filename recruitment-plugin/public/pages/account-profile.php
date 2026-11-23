@@ -34,8 +34,9 @@ $messages = [
 ];
 $profile_details = is_array( $applicant['profile_details'] ?? null ) ? $applicant['profile_details'] : [];
 $profile_documents = is_array( $profile_details['documents'] ?? null ) ? $profile_details['documents'] : [];
+$profile_photo_version = ! empty( $profile_documents['profile_photo']['key'] ) ? substr( (string) $profile_documents['profile_photo']['key'], 0, 8 ) : '';
 $profile_photo_url = ! empty( $profile_documents['profile_photo'] )
-    ? recruitment_get_public_url( 'applicant-file', [ 'document' => 'profile_photo' ] )
+    ? recruitment_get_public_url( 'applicant-file', array_filter( [ 'document' => 'profile_photo', 'candidate_id' => $applicant['id'] ?? '', 'v' => $profile_photo_version ] ) )
     : ( $preview ? recruitment_get_plugin_url( 'assets/images/profile-preview.svg' ) : '' );
 $profile_values = [
     $applicant['full_name'] ?? '',
@@ -91,7 +92,8 @@ if ( ! $preview && ! $editing ) {
             <div class="daw-profile__notice" role="note"><span aria-hidden="true">ⓘ</span><p>Perubahan profil berlaku untuk penggunaan berikutnya dan tidak mengubah snapshot data pada lamaran yang sudah dikirim.</p></div>
             <section class="daw-account__card daw-account__identity daw-profile__identity">
                 <?php if ( ! empty( $profile_documents['profile_photo'] ) ) : ?>
-                    <img class="daw-profile__identity-photo" src="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'document' => 'profile_photo' ] ) ) ?>" alt="Foto profil pelamar">
+                    <img class="daw-profile__identity-photo" src="<?= esc_url( $profile_photo_url ) ?>" alt="Foto profil pelamar" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';">
+                    <div class="daw-account__avatar" aria-hidden="true" style="display:none;"><?= esc_html( $avatar_initials ?: 'P' ) ?></div>
                 <?php elseif ( $preview ) : ?>
                     <img class="daw-profile__identity-photo" src="<?= esc_url( $profile_photo_url ) ?>" alt="Foto profil preview">
                 <?php else : ?>
@@ -131,7 +133,8 @@ if ( ! $preview && ! $editing ) {
         <?php else : ?>
             <section class="daw-account__card daw-account__identity daw-profile__identity">
                 <?php if ( ! empty( $profile_documents['profile_photo'] ) ) : ?>
-                    <img class="daw-profile__identity-photo" src="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'document' => 'profile_photo' ] ) ) ?>" alt="Foto profil pelamar">
+                    <img class="daw-profile__identity-photo" src="<?= esc_url( $profile_photo_url ) ?>" alt="Foto profil pelamar" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';">
+                    <div class="daw-account__avatar" aria-hidden="true" style="display:none;"><?= esc_html( $avatar_initials ?: 'P' ) ?></div>
                 <?php elseif ( $preview ) : ?>
                     <img class="daw-profile__identity-photo" src="<?= esc_url( $profile_photo_url ) ?>" alt="Foto profil preview">
                 <?php else : ?>

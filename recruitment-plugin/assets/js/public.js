@@ -712,11 +712,57 @@
 
     form.addEventListener("submit", function waitForIqSaves(event) {
       event.preventDefault();
+      if (finishButton) {
+        finishButton.disabled = true;
+        finishButton.textContent = "Memuat subtes berikutnya...";
+      }
+      status.textContent = "Menyimpan jawaban subtes...";
       saveQueue
-        .then(function submitIqForm() {
-          HTMLFormElement.prototype.submit.call(form);
+        .then(async function submitIqForm() {
+          try {
+            const formData = new FormData(form);
+            const actionUrl = form.action || window.location.href;
+            const response = await fetch(actionUrl, {
+              method: "POST",
+              body: formData,
+              credentials: "same-origin",
+            });
+            const html = await response.text();
+            const parser = new DOMParser();
+            const doc = parser.parseFromString(html, "text/html");
+
+            const completeCard = doc.querySelector(".daw-psych-test-card--complete");
+            const newExamLayout = doc.querySelector(".daw-exam-layout");
+
+            if (completeCard || !newExamLayout) {
+              window.location.href = response.url || window.location.href;
+              return;
+            }
+
+            const oldBar = document.querySelector(".daw-exam-bar");
+            const newBar = doc.querySelector(".daw-exam-bar");
+            if (oldBar && newBar) {
+              oldBar.innerHTML = newBar.innerHTML;
+            }
+
+            const oldPrimary = document.querySelector(".daw-exam-primary");
+            const newPrimary = doc.querySelector(".daw-exam-primary");
+            if (oldPrimary && newPrimary) {
+              oldPrimary.innerHTML = newPrimary.innerHTML;
+            }
+
+            setupIqAssessment();
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          } catch (_) {
+            HTMLFormElement.prototype.submit.call(form);
+          }
         })
-        .catch(function keepSubmitBlockedAfterSaveFailure() {});
+        .catch(function keepSubmitBlockedAfterSaveFailure() {
+          if (finishButton) {
+            finishButton.disabled = false;
+            finishButton.textContent = "Selesaikan subtes \u2192";
+          }
+        });
     });
 
     root.addEventListener("click", function navigateIqQuestions(event) {
@@ -1214,6 +1260,45 @@
       const overlay = identityCapture.querySelector(
         "[data-proctoring-overlay]",
       );
+      const hud = identityCapture.querySelector(
+        "[data-proctoring-hud]",
+      );
+      const hudFace = identityCapture.querySelector(
+        "[data-hud-face]",
+      );
+      const hudFaceText = identityCapture.querySelector(
+        "[data-hud-face-text]",
+      );
+      const hudCard = identityCapture.querySelector(
+        "[data-hud-card]",
+      );
+      const hudCardText = identityCapture.querySelector(
+        "[data-hud-card-text]",
+      );
+      const frameFace = identityCapture.querySelector(
+        "[data-frame-face]",
+      );
+      const labelFace = identityCapture.querySelector(
+        "[data-label-face]",
+      );
+      const frameCard = identityCapture.querySelector(
+        "[data-frame-card]",
+      );
+      const labelCard = identityCapture.querySelector(
+        "[data-label-card]",
+      );
+      const previewBadge = identityCapture.querySelector(
+        "[data-proctoring-preview-badge]",
+      );
+      const countdownEl = identityCapture.querySelector(
+        "[data-proctoring-countdown]",
+      );
+      const countdownNumberEl = identityCapture.querySelector(
+        "[data-countdown-number]",
+      );
+      const flashEl = identityCapture.querySelector(
+        "[data-proctoring-flash]",
+      );
       const startButton = identityCapture.querySelector(
         "[data-proctoring-identity-start]",
       );
@@ -1242,6 +1327,266 @@
       const error = form?.querySelector("[data-proctoring-identity-error]");
       let stream = null;
       let capturedBlob = null;
+      let detectionTimer = null;
+      let faceDetected = false;
+      let cardDetected = false;
+      let steadyDetectionFrames = 0;
+      let isCapturing = false;
+      const REQUIRED_STEADY_FRAMES = 3;
+
+      // Offscreen canvas untuk analisa deteksi realtime
+      const analyzeCanvas = document.createElement("canvas");
+      analyzeCanvas.width = 320;
+      analyzeCanvas.height = 240;
+      const analyzeCtx = analyzeCanvas.getContext("2d", { willReadFrequently: true });
+
+      async function takePhoto() {
+        if (isCapturing || !stream || !video || !video.videoWidth || !video.videoHeight) {
+          return;
+        }
+        isCapturing = true;
+        stopDetectionLoop();
+
+        if (countdownEl) countdownEl.style.display = "none";
+        if (flashEl) {
+          flashEl.style.display = "block";
+          window.setTimeout(() => {
+            flashEl.style.display = "none";
+          }, 350);
+        }
+
+        if (captureButton) captureButton.disabled = true;
+        if (error) error.hidden = true;
+
+        const scale = Math.min(1, 1600 / video.videoWidth);
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+        canvas
+          .getContext("2d")
+          .drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        const image = await new Promise((resolve) =>
+          canvas.toBlob(resolve, "image/jpeg", 0.9)
+        );
+        if (!image) {
+          isCapturing = false;
+          if (captureButton) captureButton.disabled = false;
+          if (status) status.textContent = "Foto gagal dibuat. Silakan coba kembali.";
+          startDetectionLoop();
+          return;
+        }
+
+        capturedBlob = image;
+        if (previewImg) {
+          previewImg.src = URL.createObjectURL(image);
+          previewImg.hidden = false;
+          previewImg.style.display = "block";
+          previewImg.classList.add("is-shown");
+        }
+        if (previewBadge) {
+          previewBadge.style.display = "block";
+        }
+        video.hidden = true;
+        video.style.display = "none";
+        if (overlay) {
+          overlay.hidden = true;
+          overlay.style.display = "none";
+        }
+        if (hud) {
+          hud.style.display = "none";
+        }
+        if (captureButton) captureButton.style.display = "none";
+        if (confirmGroup) confirmGroup.style.display = "flex";
+        if (confirmSubmitButton) confirmSubmitButton.disabled = false;
+        if (retakeButton) retakeButton.disabled = false;
+        if (status) {
+          status.textContent =
+            "Foto berhasil diambil! Periksa kejelasan foto di atas, lalu tekan konfirmasi untuk lanjut ke tes.";
+        }
+      }
+
+      async function runRealtimeDetection() {
+        if (isCapturing || !stream || !video || video.hidden || !video.videoWidth || !video.videoHeight) {
+          return;
+        }
+
+        try {
+          // Mirror gambar saat analisis agar koordinat kiri & kanan 100% cocok dengan tampilan webcam mirrored pengguna
+          analyzeCtx.save();
+          analyzeCtx.translate(320, 0);
+          analyzeCtx.scale(-1, 1);
+          analyzeCtx.drawImage(video, 0, 0, 320, 240);
+          analyzeCtx.restore();
+
+          // 1. Deteksi Wajah (Area Kiri Layar Pengguna: x: 15..155, y: 25..215)
+          let isFaceFound = false;
+          if ("FaceDetector" in window) {
+            try {
+              const fd = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 3 });
+              const detectedFaces = await fd.detect(analyzeCanvas);
+              if (detectedFaces && detectedFaces.length > 0) {
+                for (const f of detectedFaces) {
+                  const cx = f.boundingBox.x + f.boundingBox.width / 2;
+                  if (cx >= 10 && cx <= 165 && f.boundingBox.width >= 35 && f.boundingBox.height >= 35) {
+                    isFaceFound = true;
+                    break;
+                  }
+                }
+              }
+            } catch (_) {}
+          }
+
+          if (!isFaceFound) {
+            const faceW = 120;
+            const faceH = 160;
+            const faceData = analyzeCtx.getImageData(25, 35, faceW, faceH).data;
+            let skinPixels = 0;
+            let sampledFace = 0;
+            for (let i = 0; i < faceData.length; i += 16) {
+              const r = faceData[i];
+              const g = faceData[i + 1];
+              const b = faceData[i + 2];
+              const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+              const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+              if (cb >= 77 && cb <= 130 && cr >= 130 && cr <= 175) {
+                skinPixels++;
+              }
+              sampledFace++;
+            }
+            if (sampledFace > 0 && (skinPixels / sampledFace) >= 0.14) {
+              isFaceFound = true;
+            }
+          }
+
+          // 2. Deteksi Kartu KTP (Area Kanan Layar Pengguna: x: 165..305, y: 45..195)
+          let isCardFound = false;
+          const cardW = 135;
+          const cardH = 135;
+          const cardImg = analyzeCtx.getImageData(168, 50, cardW, cardH);
+          const cardData = cardImg.data;
+          let cardSkinCount = 0;
+          let cardEdges = 0;
+          let cardLumSum = 0;
+          let cardSampled = 0;
+
+          for (let y = 2; y < cardH - 2; y += 2) {
+            for (let x = 2; x < cardW - 2; x += 2) {
+              const idx = (y * cardW + x) * 4;
+              const r = cardData[idx];
+              const g = cardData[idx + 1];
+              const b = cardData[idx + 2];
+              const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+              cardLumSum += lum;
+              cardSampled++;
+
+              const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+              const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+              if (cb >= 77 && cb <= 130 && cr >= 130 && cr <= 175) {
+                cardSkinCount++;
+              }
+
+              const idxR = (y * cardW + (x + 2)) * 4;
+              const lumR = 0.299 * cardData[idxR] + 0.587 * cardData[idxR + 1] + 0.114 * cardData[idxR + 2];
+              const idxD = ((y + 2) * cardW + x) * 4;
+              const lumD = 0.299 * cardData[idxD] + 0.587 * cardData[idxD + 1] + 0.114 * cardData[idxD + 2];
+
+              const diff = Math.abs(lum - lumR) + Math.abs(lum - lumD);
+              if (diff > 25) {
+                cardEdges++;
+              }
+            }
+          }
+
+          const cardSkinRatio = cardSampled > 0 ? cardSkinCount / cardSampled : 0;
+          const cardEdgeRatio = cardSampled > 0 ? cardEdges / cardSampled : 0;
+          const cardAvgLum = cardSampled > 0 ? cardLumSum / cardSampled : 0;
+
+          // KTP memiliki kontras teks/tepi tinggi, bukan didominasi kulit wajah (skin < 45%)
+          if (cardEdgeRatio >= 0.075 && cardAvgLum >= 35 && cardAvgLum <= 245 && cardSkinRatio < 0.45) {
+            isCardFound = true;
+          }
+
+          faceDetected = isFaceFound;
+          cardDetected = isCardFound;
+
+          // Update HUD & Overlay Classes
+          if (hudFace && hudFaceText) {
+            hudFace.classList.toggle("is-detected", faceDetected);
+            hudFaceText.textContent = faceDetected ? "✓ Wajah Pas" : "Wajah: Arahkan ke kiri";
+          }
+          if (frameFace && labelFace) {
+            frameFace.classList.toggle("is-detected", faceDetected);
+            labelFace.textContent = faceDetected ? "✓ Wajah Pas" : "Wajah";
+          }
+
+          if (hudCard && hudCardText) {
+            hudCard.classList.toggle("is-detected", cardDetected);
+            hudCardText.textContent = cardDetected ? "✓ KTP Pas" : "KTP: Dekatkan ke kanan";
+          }
+          if (frameCard && labelCard) {
+            frameCard.classList.toggle("is-detected", cardDetected);
+            labelCard.textContent = cardDetected ? "✓ KTP Pas" : "KTP";
+          }
+
+          // Auto-capture saat keduanya terdeteksi
+          if (faceDetected && cardDetected) {
+            steadyDetectionFrames++;
+            if (captureButton) {
+              captureButton.disabled = false;
+              captureButton.classList.add("is-ready");
+              captureButton.innerHTML = "📸 Ambil Foto";
+            }
+
+            const remaining = Math.max(1, REQUIRED_STEADY_FRAMES - steadyDetectionFrames + 1);
+            if (countdownEl && countdownNumberEl) {
+              countdownNumberEl.textContent = String(remaining);
+              countdownEl.style.display = "block";
+            }
+
+            if (status) {
+              status.textContent = `📸 Wajah & KTP terdeteksi! Tahan posisi... (${remaining})`;
+            }
+
+            if (steadyDetectionFrames >= REQUIRED_STEADY_FRAMES) {
+              if (countdownEl) countdownEl.style.display = "none";
+              takePhoto();
+              return;
+            }
+          } else {
+            steadyDetectionFrames = 0;
+            if (countdownEl) {
+              countdownEl.style.display = "none";
+            }
+            if (captureButton) {
+              captureButton.disabled = true;
+              captureButton.classList.remove("is-ready");
+              captureButton.innerHTML = "📷 Arahkan Wajah &amp; KTP";
+            }
+
+            if (status) {
+              if (faceDetected && !cardDetected) {
+                status.textContent = "Wajah sudah terdeteksi di kiri. Silakan posisikan kartu KTP di kotak kanan.";
+              } else if (!faceDetected && cardDetected) {
+                status.textContent = "Kartu KTP terdeteksi di kanan. Silakan posisikan wajah Anda di lingkaran kiri.";
+              } else {
+                status.textContent = "Pegang fisik KTP di samping wajah (kiri: Wajah, kanan: KTP). Foto akan diambil otomatis.";
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      function startDetectionLoop() {
+        stopDetectionLoop();
+        detectionTimer = window.setInterval(runRealtimeDetection, 280);
+      }
+
+      function stopDetectionLoop() {
+        if (detectionTimer) {
+          window.clearInterval(detectionTimer);
+          detectionTimer = null;
+        }
+      }
 
       if (video && canvas && form && actionInput && status) {
         async function startCamera() {
@@ -1268,17 +1613,39 @@
             });
             video.srcObject = stream;
             video.hidden = false;
-            if (placeholder) placeholder.hidden = true;
-            if (overlay) overlay.hidden = false;
-            if (previewImg) previewImg.hidden = true;
+            video.style.display = "block";
+            if (placeholder) {
+              placeholder.hidden = true;
+              placeholder.style.display = "none";
+            }
+            if (overlay) {
+              overlay.hidden = false;
+              overlay.style.display = "flex";
+            }
+            if (hud) {
+              hud.style.display = "flex";
+            }
+            if (previewImg) {
+              previewImg.hidden = true;
+              previewImg.style.display = "none";
+              previewImg.classList.remove("is-shown");
+              previewImg.src = "";
+            }
+            if (previewBadge) {
+              previewBadge.style.display = "none";
+            }
             if (startButton) startButton.style.display = "none";
             if (captureButton) {
               captureButton.style.display = "block";
-              captureButton.disabled = false;
+              captureButton.disabled = true;
+              captureButton.classList.remove("is-ready");
+              captureButton.innerHTML = "📷 Arahkan Wajah &amp; KTP";
             }
             if (confirmGroup) confirmGroup.style.display = "none";
-            status.textContent =
-              "Pegang fisik KTP Anda di samping wajah sesuai bingkai panduan, lalu tekan tombol 'Ambil Foto Sekarang'.";
+
+            isCapturing = false;
+            steadyDetectionFrames = 0;
+            startDetectionLoop();
           } catch (cameraError) {
             if (startButton) {
               startButton.disabled = false;
@@ -1299,29 +1666,56 @@
         }
 
         function retakePhoto() {
+          stopDetectionLoop();
+          isCapturing = false;
+          steadyDetectionFrames = 0;
           capturedBlob = null;
+          if (countdownEl) countdownEl.style.display = "none";
           if (previewImg) {
             previewImg.hidden = true;
+            previewImg.style.display = "none";
+            previewImg.classList.remove("is-shown");
             previewImg.src = "";
+          }
+          if (previewBadge) {
+            previewBadge.style.display = "none";
           }
           if (confirmGroup) confirmGroup.style.display = "none";
           if (captureButton) {
             captureButton.style.display = "block";
-            captureButton.disabled = false;
+            captureButton.disabled = true;
+            captureButton.classList.remove("is-ready");
+            captureButton.innerHTML = "📷 Arahkan Wajah &amp; KTP";
           }
-          if (overlay) overlay.hidden = false;
-          if (video) video.hidden = false;
+          if (overlay) {
+            overlay.hidden = false;
+            overlay.style.display = "flex";
+          }
+          if (hud) {
+            hud.style.display = "flex";
+          }
+          if (video) {
+            video.hidden = false;
+            video.style.display = "block";
+          }
           if (error) error.hidden = true;
+
+          faceDetected = false;
+          cardDetected = false;
+          if (hudFace) hudFace.classList.remove("is-detected");
+          if (frameFace) frameFace.classList.remove("is-detected");
+          if (hudCard) hudCard.classList.remove("is-detected");
+          if (frameCard) frameCard.classList.remove("is-detected");
 
           if (!stream || !stream.active) {
             startCamera();
           } else {
-            status.textContent =
-              "Posisikan kembali wajah dan kartu KTP Anda lalu tekan 'Ambil Foto Sekarang'.";
+            startDetectionLoop();
           }
         }
 
         function proceedToSubtest(redirectUrl = "") {
+          stopDetectionLoop();
           const nextUrl =
             redirectUrl ||
             confirmSubmitButton?.dataset?.nextUrl ||
@@ -1335,6 +1729,7 @@
         }
 
         async function uploadIdentityPhoto(image) {
+          stopDetectionLoop();
           status.textContent = "Menyimpan foto identitas...";
           if (confirmSubmitButton) confirmSubmitButton.disabled = true;
           if (retakeButton) retakeButton.disabled = true;
@@ -1399,45 +1794,7 @@
         }
 
         if (captureButton) {
-          captureButton.addEventListener("click", async function takePhoto() {
-            if (!stream || !video.videoWidth || !video.videoHeight) {
-              status.textContent =
-                "Kamera belum siap. Tunggu sebentar lalu coba lagi.";
-              return;
-            }
-            captureButton.disabled = true;
-            if (error) error.hidden = true;
-
-            const scale = Math.min(1, 1600 / video.videoWidth);
-            canvas.width = Math.round(video.videoWidth * scale);
-            canvas.height = Math.round(video.videoHeight * scale);
-            canvas
-              .getContext("2d")
-              .drawImage(video, 0, 0, canvas.width, canvas.height);
-
-            const image = await new Promise((resolve) =>
-              canvas.toBlob(resolve, "image/jpeg", 0.88),
-            );
-            if (!image) {
-              captureButton.disabled = false;
-              status.textContent = "Foto gagal dibuat. Silakan coba kembali.";
-              return;
-            }
-
-            capturedBlob = image;
-            if (previewImg) {
-              previewImg.src = URL.createObjectURL(image);
-              previewImg.hidden = false;
-            }
-            video.hidden = true;
-            if (overlay) overlay.hidden = true;
-            captureButton.style.display = "none";
-            if (confirmGroup) confirmGroup.style.display = "flex";
-            if (confirmSubmitButton) confirmSubmitButton.disabled = false;
-            if (retakeButton) retakeButton.disabled = false;
-            status.textContent =
-              "Foto berhasil diambil! Silakan klik tombol 'Lanjut ke Soal Tes' di bawah untuk langsung mulai.";
-          });
+          captureButton.addEventListener("click", takePhoto);
         }
 
         if (retakeButton) {
@@ -1475,6 +1832,7 @@
         }
 
         window.addEventListener("pagehide", function stopIdentityCamera() {
+          stopDetectionLoop();
           stream?.getTracks().forEach((track) => track.stop());
         });
       }
@@ -1553,11 +1911,23 @@
       const bounds = watch.getBoundingClientRect();
       const maxLeft = Math.max(12, window.innerWidth - bounds.width - 12);
       const maxTop = Math.max(12, window.innerHeight - bounds.height - 12);
-      watch.style.left = `${Math.max(12, Math.min(left, maxLeft))}px`;
-      watch.style.top = `${Math.max(12, Math.min(top, maxTop))}px`;
+      const safeLeft = Math.max(12, Math.min(left, maxLeft));
+      const safeTop = Math.max(12, Math.min(top, maxTop));
+      watch.style.left = `${safeLeft}px`;
+      watch.style.top = `${safeTop}px`;
       watch.style.right = "auto";
       watch.style.bottom = "auto";
+      try {
+        sessionStorage.setItem("daw_proctoring_watch_pos", JSON.stringify({ left: safeLeft, top: safeTop }));
+      } catch (_) {}
     };
+
+    try {
+      const savedPos = JSON.parse(sessionStorage.getItem("daw_proctoring_watch_pos") || "null");
+      if (savedPos && Number.isFinite(savedPos.left) && Number.isFinite(savedPos.top)) {
+        setWatchPosition(savedPos.left, savedPos.top);
+      }
+    } catch (_) {}
     watch.addEventListener("pointerdown", function startWatchDrag(event) {
       if (!event.isPrimary || ("mouse" === event.pointerType && 0 !== event.button)) {
         return;

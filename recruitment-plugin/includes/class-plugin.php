@@ -718,6 +718,15 @@ class Recruitment_Plugin {
         exit;
     }
 
+    /**
+     * Alias untuk handle_hr_email_old_confirmation().
+     *
+     * Alur verifikasi email HR telah disederhanakan menjadi satu kode OTP
+     * yang dikirim hanya ke email lama dan dapat dikonfirmasi dari form
+     * yang sama. Method ini dipertahankan agar hook admin_post yang sudah
+     * terdaftar (daw_confirm_hr_email_new) tetap berfungsi tanpa perubahan
+     * routing di sisi WordPress.
+     */
     public function handle_hr_email_new_confirmation(): void {
         $this->handle_hr_email_old_confirmation();
     }
@@ -896,7 +905,7 @@ class Recruitment_Plugin {
             $applicant = recruitment_get_current_applicant();
             if ( ! $applicant ) {
                 recruitment_abort_if_applicant_session_unavailable();
-                $this->redirect_to_applicant_screen( 'applicant-login', 'applicant_account_required' );
+                $this->redirect_to_applicant_screen( 'applicant-login', '' );
             }
             $new_password = (string) wp_unslash( $_POST['new_password'] ?? '' );
             if ( $new_password !== (string) wp_unslash( $_POST['password_confirmation'] ?? '' ) ) {
@@ -987,7 +996,7 @@ class Recruitment_Plugin {
         $applicant = recruitment_get_current_applicant();
         if ( ! $applicant ) {
             recruitment_abort_if_applicant_session_unavailable();
-            $this->redirect_to_applicant_screen( 'applicant-login', 'applicant_account_required' );
+            $this->redirect_to_applicant_screen( 'applicant-login', '' );
         }
 
         $profile_service = new Recruitment_Applicant_Profile();
@@ -1018,25 +1027,47 @@ class Recruitment_Plugin {
         exit;
     }
 
-    private function serve_applicant_file(): void {
+    public function serve_applicant_file(): void {
         if ( function_exists( 'nocache_headers' ) ) {
             nocache_headers();
         }
         $applicant = recruitment_get_current_applicant();
-        if ( ! $applicant
-            && ! current_user_can( 'manage_user_department' )
-            && ! current_user_can( 'manage_recruitment' )
-        ) {
-            recruitment_abort_if_applicant_session_unavailable();
-        }
         $candidate_id = isset( $_GET['candidate_id'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['candidate_id'] ) ) : '';
-        if ( function_exists( 'current_user_can' ) && current_user_can( 'manage_user_department' ) ) {
-            $application_id = isset( $_GET['application_id'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['application_id'] ) ) : '';
+        $application_id = isset( $_GET['application_id'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['application_id'] ) ) : '';
+        $document_type = sanitize_key( wp_unslash( $_GET['document'] ?? '' ) );
+
+        $document_aliases = [
+            'foto'         => 'profile_photo',
+            'foto_terkini' => 'profile_photo',
+            'cv'           => 'resume',
+            'cv_resume'    => 'resume',
+            'portofolio'   => 'portfolio',
+        ];
+        if ( isset( $document_aliases[ $document_type ] ) ) {
+            $document_type = $document_aliases[ $document_type ];
+        }
+
+        $is_hr_admin = function_exists( 'current_user_can' ) && ( current_user_can( 'manage_recruitment' ) || current_user_can( 'manage_options' ) );
+        $is_user_dept_only = function_exists( 'current_user_can' ) && current_user_can( 'manage_user_department' ) && ! $is_hr_admin;
+
+        // 1. Skenario HR / Admin melihat dokumen kandidat via candidate_id
+        if ( '' !== $candidate_id && $is_hr_admin ) {
+            $admin_applicant = ( new Recruitment_Database() )->get_admin_applicant( $candidate_id );
+            if ( $admin_applicant ) {
+                $applicant = $admin_applicant;
+            }
+        }
+        // 2. Skenario User Department (hanya resume lamaran yang ditugaskan)
+        elseif ( '' !== $application_id && $is_user_dept_only ) {
+            if ( 'resume' !== $document_type ) {
+                status_header( 403 );
+                exit;
+            }
             $account_id = absint( get_user_meta( get_current_user_id(), 'daw_oracle_account_id', true ) );
             $department_report = ( new Recruitment_Database() )->get_user_department_candidate_detail( $application_id, $account_id );
             if (
                 $department_report
-                && (string) ( $department_report['application']['candidate_id'] ?? '' ) === $candidate_id
+                && ( '' === $candidate_id || (string) ( $department_report['application']['candidate_id'] ?? '' ) === $candidate_id )
             ) {
                 $applicant = [
                     'profile_details' => $department_report['profile']['profile_details'] ?? [],
@@ -1045,22 +1076,28 @@ class Recruitment_Plugin {
                 $applicant = null;
             }
         }
-        if ( ( ! $applicant || '' !== $candidate_id ) && function_exists( 'current_user_can' ) && current_user_can( 'manage_recruitment' ) ) {
-            if ( '' !== $candidate_id ) {
-                $admin_applicant = ( new Recruitment_Database() )->get_admin_applicant( $candidate_id );
-                if ( $admin_applicant ) {
-                    $applicant = $admin_applicant;
-                }
-            }
+        // 3. Skenario pelamar sendiri melihat dokumen miliknya
+        elseif ( $applicant ) {
+            // $applicant sudah didapatkan dari sesi aktif pelamar
         }
-        $document_type = sanitize_key( wp_unslash( $_GET['document'] ?? '' ) );
-        if ( function_exists( 'current_user_can' ) && current_user_can( 'manage_user_department' ) && 'resume' !== $document_type ) {
+        // 4. Skenario HR Admin tanpa candidate_id (misal sedang melihat halaman profil)
+        elseif ( $is_hr_admin ) {
+            $applicant = recruitment_get_current_applicant();
+        } else {
+            recruitment_abort_if_applicant_session_unavailable();
+            status_header( 403 );
+            exit;
+        }
+
+        $allowed_document_types = [ 'profile_photo', 'resume', 'portfolio', 'ktp', 'ijazah', 'transkrip' ];
+        if ( ! $applicant || ! in_array( $document_type, $allowed_document_types, true ) ) {
             status_header( 404 );
             exit;
         }
+
         $profile_details = is_array( $applicant['profile_details'] ?? null ) ? $applicant['profile_details'] : [];
         $document = $profile_details['documents'][ $document_type ] ?? null;
-        if ( ! $applicant || ! in_array( $document_type, [ 'profile_photo', 'resume', 'portfolio' ], true ) || ! is_array( $document ) ) {
+        if ( ! is_array( $document ) ) {
             status_header( 404 );
             exit;
         }
@@ -1069,11 +1106,15 @@ class Recruitment_Plugin {
         $path = $profile_service->document_path( $document );
         $mime_type = (string) ( $document['mime_type'] ?? '' );
         $allowed_mime_types = [
-            'profile_photo' => [ 'image/jpeg', 'image/png' ],
-            'resume' => [ 'application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ],
-            'portfolio' => [ 'application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'image/jpeg', 'image/png' ],
+            'profile_photo' => [ 'image/jpeg', 'image/png', 'image/jpg', 'image/pjpeg' ],
+            'resume'        => [ 'application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ],
+            'portfolio'     => [ 'application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'image/jpeg', 'image/png', 'image/jpg', 'image/pjpeg' ],
+            'ktp'           => [ 'image/jpeg', 'image/png', 'image/jpg', 'application/pdf' ],
+            'ijazah'        => [ 'image/jpeg', 'image/png', 'image/jpg', 'application/pdf' ],
+            'transkrip'     => [ 'image/jpeg', 'image/png', 'image/jpg', 'application/pdf' ],
         ];
-        if ( null === $path || ! is_file( $path ) || ! is_readable( $path ) || ! in_array( $mime_type, $allowed_mime_types[ $document_type ], true ) ) {
+        $type_allowed_mimes = $allowed_mime_types[ $document_type ] ?? [ 'image/jpeg', 'image/png', 'application/pdf' ];
+        if ( null === $path || ! is_file( $path ) || ! is_readable( $path ) || ! in_array( $mime_type, $type_allowed_mimes, true ) ) {
             status_header( 404 );
             exit;
         }
@@ -1085,23 +1126,29 @@ class Recruitment_Plugin {
         }
         $actual_mime_type = finfo_file( $file_info, $path );
         finfo_close( $file_info );
-        if ( $actual_mime_type !== $mime_type ) {
+        if ( ! in_array( $actual_mime_type, $type_allowed_mimes, true ) ) {
             status_header( 404 );
             exit;
         }
 
         $filename = sanitize_file_name( (string) ( $document['name'] ?? 'dokumen-pelamar' ) );
+        while ( ob_get_level() > 0 ) {
+            ob_end_clean();
+        }
         header( 'X-Content-Type-Options: nosniff' );
-        header( 'Content-Type: ' . $mime_type );
+        header( 'Content-Type: ' . $actual_mime_type );
         header( 'Content-Length: ' . (string) filesize( $path ) );
         header( 'Content-Disposition: ' . ( 'profile_photo' === $document_type ? 'inline' : 'attachment' ) . '; filename="' . str_replace( '"', '', $filename ) . '"' );
-        header( 'Cache-Control: private, no-store, max-age=0' );
+        header( 'Cache-Control: private, no-cache, no-store, must-revalidate' );
         readfile( $path );
         exit;
     }
 
-    private function redirect_to_applicant_screen( string $screen, string $error ): void {
-        $arguments = [ 'account_error' => $error ];
+    private function redirect_to_applicant_screen( string $screen, string $error = '' ): void {
+        $arguments = [];
+        if ( '' !== $error ) {
+            $arguments['account_error'] = $error;
+        }
         if ( 'account-profile' === $screen ) {
             $arguments['edit'] = '1';
         }

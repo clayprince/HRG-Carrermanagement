@@ -20,6 +20,10 @@ class Recruitment_Applicant_Profile {
      */
     public function prepare( array $input, array $files, array $existing_details = [], bool $require_registration_fields = false ): array {
         $input = function_exists( 'wp_unslash' ) ? wp_unslash( $input ) : $input;
+        $address = sanitize_textarea_field( $this->scalar( $input['address'] ?? '' ) );
+        if ( preg_match( '/^Resource id #\d+$/i', trim( $address ) ) ) {
+            $address = '';
+        }
         $profile = [
             'full_name' => sanitize_text_field( $this->scalar( $input['full_name'] ?? '' ) ),
             'email' => strtolower( sanitize_email( $this->scalar( $input['email'] ?? '' ) ) ),
@@ -27,7 +31,7 @@ class Recruitment_Applicant_Profile {
             'birth_place' => sanitize_text_field( $this->scalar( $input['birth_place'] ?? '' ) ),
             'birth_date' => sanitize_text_field( $this->scalar( $input['birth_date'] ?? '' ) ),
             'phone' => preg_replace( '/\D+/', '', $this->scalar( $input['phone'] ?? '' ) ),
-            'address' => sanitize_textarea_field( $this->scalar( $input['address'] ?? '' ) ),
+            'address' => $address,
         ];
         $raw_answers = is_array( $input['application_answers'] ?? null ) ? $input['application_answers'] : [];
         $education_level = sanitize_text_field( $this->scalar( $input['education_level'] ?? ( $raw_answers['pendidikan_formal_1_tingkat'] ?? '' ) ) );
@@ -146,6 +150,9 @@ class Recruitment_Applicant_Profile {
                     return [ 'success' => false, 'error' => 'invalid_application_answers' ];
                 }
                 $value = sanitize_textarea_field( (string) $raw_value );
+                if ( preg_match( '/^Resource id #\d+$/i', trim( $value ) ) ) {
+                    $value = '';
+                }
                 if ( 10000 < $this->text_length( $value ) ) {
                     return [ 'success' => false, 'error' => 'invalid_application_answers' ];
                 }

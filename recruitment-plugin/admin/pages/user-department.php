@@ -104,6 +104,28 @@ $request_sections = [
 ];
 $stored_department_requests = get_user_meta( $current_user->ID, 'daw_department_job_requests', true );
 $stored_department_requests = is_array( $stored_department_requests ) ? $stored_department_requests : [];
+
+// Synchronize with Oracle HRS_REQUEST_LOWONGAN & HRS_STATUS_REQUEST_LOWONGAN
+try {
+	$req_database = new Recruitment_Database();
+	$oracle_requests = $req_database->get_job_requests( $department_id, $department );
+	foreach ( $oracle_requests as $ocode => $oreq ) {
+		if ( ! isset( $stored_department_requests[ $ocode ] ) ) {
+			$stored_department_requests[ $ocode ] = $oreq;
+		} else {
+			$stored_department_requests[ $ocode ]['status'] = $oreq['status'];
+			if ( ! empty( $oreq['hr_note'] ) ) {
+				$stored_department_requests[ $ocode ]['hr_note'] = $oreq['hr_note'];
+			}
+			if ( ! empty( $oreq['fields'] ) ) {
+				$stored_department_requests[ $ocode ]['fields'] = array_merge( (array) ( $stored_department_requests[ $ocode ]['fields'] ?? [] ), $oreq['fields'] );
+			}
+		}
+	}
+} catch ( Throwable $t ) {
+	// Fallback to local cache if Oracle is temporarily unreachable
+}
+
 $request_code_numbers = [ absint( get_option( 'daw_department_request_sequence', 0 ) ) ];
 foreach ( array_merge( array_column( $requests, 'code' ), array_keys( $stored_department_requests ) ) as $request_code ) {
 	if ( preg_match( '/FPTK-\d{4}-(\d+)/', (string) $request_code, $matches ) ) {
@@ -220,15 +242,30 @@ if ( 'request-form' === $view ) {
 		}
 		if ( $missing_fields ) {
 			$existing_request = $stored_department_requests[ $posted_code ] ?? [];
+			$draft_status = (string) ( $existing_request['status'] ?? 'Draft' );
+			$updated_fields = array_merge( (array) ( $existing_request['fields'] ?? [] ), $request_form_values );
 			$stored_department_requests[ $posted_code ] = [
 				'code' => $posted_code,
-				'status' => (string) ( $existing_request['status'] ?? 'Draft' ),
-				'fields' => array_merge( (array) ( $existing_request['fields'] ?? [] ), $request_form_values ),
+				'status' => $draft_status,
+				'fields' => $updated_fields,
 				'created_at' => $existing_request['created_at'] ?? current_time( 'mysql' ),
 				'updated_at' => current_time( 'mysql' ),
 				'hr_note' => (string) ( $existing_request['hr_note'] ?? '' ),
 			];
 			update_user_meta( $current_user->ID, 'daw_department_job_requests', $stored_department_requests );
+			try {
+				( new Recruitment_Database() )->save_job_request(
+					[
+						'code'    => $posted_code,
+						'status'  => $draft_status,
+						'fields'  => $updated_fields,
+						'hr_note' => (string) ( $existing_request['hr_note'] ?? '' ),
+					],
+					$department_id,
+					$department_account_id,
+					$draft_status
+				);
+			} catch ( Throwable $t ) {}
 			wp_safe_redirect( add_query_arg( [ 'view' => 'request-form', 'request_code' => $posted_code, 'step' => $posted_step, 'request_error' => 'required' ], $page_url ) );
 			exit;
 		} else {
@@ -239,15 +276,29 @@ if ( 'request-form' === $view ) {
 			} elseif ( 'save_draft' === $action ) {
 				$request_status = 'Draft';
 			}
+			$updated_fields = array_merge( (array) ( $existing_request['fields'] ?? [] ), $request_form_values );
 			$stored_department_requests[ $posted_code ] = [
 				'code' => $posted_code,
 				'status' => $request_status,
-				'fields' => array_merge( (array) ( $existing_request['fields'] ?? [] ), $request_form_values ),
+				'fields' => $updated_fields,
 				'created_at' => $existing_request['created_at'] ?? current_time( 'mysql' ),
 				'updated_at' => current_time( 'mysql' ),
 				'hr_note' => (string) ( $existing_request['hr_note'] ?? '' ),
 			];
 			update_user_meta( $current_user->ID, 'daw_department_job_requests', $stored_department_requests );
+			try {
+				( new Recruitment_Database() )->save_job_request(
+					[
+						'code'    => $posted_code,
+						'status'  => $request_status,
+						'fields'  => $updated_fields,
+						'hr_note' => (string) ( $existing_request['hr_note'] ?? '' ),
+					],
+					$department_id,
+					$department_account_id,
+					$request_status
+				);
+			} catch ( Throwable $t ) {}
 			if ( 'save_draft' === $action || 'submit' === $action ) {
 				wp_safe_redirect( add_query_arg( [ 'view' => 'request-detail', 'request_code' => $posted_code, 'saved' => '1' ], $page_url ) );
 				exit;
@@ -492,7 +543,6 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 	<div class="daw-ud-workspace">
 		<header class="daw-ud-topbar"><h1><?= esc_html( $view_titles[ $view ] ) ?></h1><div class="daw-ud-topbar__account"><div class="daw-ud-topbar__identity"><span class="daw-ud-user-avatar"><?= esc_html( strtoupper( substr( $greeting_name, 0, 1 ) ) ) ?></span><span><strong><?= esc_html( $display_name ) ?></strong><small><?= esc_html( $department ) ?> Department</small></span></div><?= recruitment_logout_form( 'Logout', recruitment_get_public_url( 'login', [ 'target' => 'hr' ] ), 'daw-ud-topbar__logout' ) ?></div></header>
 		<main class="daw-ud-main">
-			<p class="daw-ud-demo-note" role="note">Daftar kandidat dan hasil wawancara User Department menggunakan data Oracle. Form request lowongan pada halaman ini masih berupa prototipe.</p>
 			<?php if ( '' !== $interview_load_error ) : ?><p class="daw-ud-alert" role="alert"><?= esc_html( $interview_load_error ) ?></p><?php endif; ?>
 			<?php if ( 'account-settings' === $view ) : ?>
 				<?php

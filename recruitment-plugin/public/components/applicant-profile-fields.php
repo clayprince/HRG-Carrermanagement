@@ -63,6 +63,11 @@ foreach ( $application_profile_sections as $sec ) {
     }
 }
 
+$profile_photo_version = ! empty( $profile_documents['profile_photo']['key'] ) ? substr( (string) $profile_documents['profile_photo']['key'], 0, 8 ) : '';
+$rendered_profile_photo_url = ! empty( $profile_documents['profile_photo'] )
+    ? recruitment_get_public_url( 'applicant-file', array_filter( [ 'document' => 'profile_photo', 'candidate_id' => $applicant_profile['id'] ?? '', 'v' => $profile_photo_version ] ) )
+    : ( ! empty( $applicant_profile_preview_photo_url ) ? $applicant_profile_preview_photo_url : '' );
+
 $registration = ! empty( $applicant_profile_registration );
 $profile_disabled = ! empty( $preview ) || ! empty( $applicant_profile_disabled );
 $profile_readonly = ! empty( $applicant_profile_readonly );
@@ -323,7 +328,7 @@ if ( $profile_readonly ) :
             </summary>
             <div class="daw-profile__accordion-body">
                 <div class="daw-profile__grid">
-                    <div class="daw-profile__value daw-profile__value--full"><span>FOTO PROFIL</span><?php if ( ! empty( $profile_documents['profile_photo'] ) ) : ?><img class="daw-profile__photo-preview" src="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'document' => 'profile_photo' ] ) ) ?>" alt="Foto profil pelamar"><?php elseif ( ! empty( $applicant_profile_preview_photo_url ) ) : ?><img class="daw-profile__photo-preview" src="<?= esc_url( $applicant_profile_preview_photo_url ) ?>" alt="Foto profil preview"><?php else : ?><strong><?= $profile_readonly_value( '' ) ?></strong><?php endif; ?></div>
+                    <div class="daw-profile__value daw-profile__value--full"><span>FOTO PROFIL</span><?php if ( ! empty( $profile_documents['profile_photo'] ) ) : ?><img class="daw-profile__photo-preview" src="<?= esc_url( $rendered_profile_photo_url ) ?>" alt="Foto profil pelamar" onerror="this.style.display='none';"><?php elseif ( ! empty( $rendered_profile_photo_url ) ) : ?><img class="daw-profile__photo-preview" src="<?= esc_url( $rendered_profile_photo_url ) ?>" alt="Foto profil preview"><?php else : ?><strong><?= $profile_readonly_value( '' ) ?></strong><?php endif; ?></div>
                     <div class="daw-profile__value"><span>NAMA LENGKAP</span><strong><?= $profile_readonly_value( $applicant_profile['full_name'] ?? '' ) ?></strong></div>
                     <div class="daw-profile__value"><span>GENDER</span><strong><?= $profile_readonly_value( $applicant_profile['gender'] ?? '' ) ?></strong></div>
                     <div class="daw-profile__value"><span>TEMPAT LAHIR</span><strong><?= $profile_readonly_value( $applicant_profile['birth_place'] ?? '' ) ?></strong></div>
@@ -650,7 +655,7 @@ $render_qa_input = static function ( string $q_key, string $custom_title = '', b
         <div class="daw-profile__accordion-body">
             <div class="daw-profile__grid">
                 <label class="daw-profile__value daw-profile__value--full"><span>FOTO PROFIL</span>
-                    <?php if ( ! empty( $profile_documents['profile_photo'] ) ) : ?><img class="daw-profile__photo-preview" src="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'document' => 'profile_photo' ] ) ) ?>" alt="Foto profil pelamar"><?php elseif ( ! empty( $applicant_profile_preview_photo_url ) ) : ?><img class="daw-profile__photo-preview" src="<?= esc_url( $applicant_profile_preview_photo_url ) ?>" alt="Foto profil preview"><?php endif; ?>
+                    <?php if ( ! empty( $profile_documents['profile_photo'] ) ) : ?><img class="daw-profile__photo-preview" src="<?= esc_url( $rendered_profile_photo_url ) ?>" alt="Foto profil pelamar" onerror="this.style.display='none';"><?php elseif ( ! empty( $rendered_profile_photo_url ) ) : ?><img class="daw-profile__photo-preview" src="<?= esc_url( $rendered_profile_photo_url ) ?>" alt="Foto profil preview"><?php endif; ?>
                     <input type="file" name="profile_photo" accept=".jpg,.jpeg,.png,image/jpeg,image/png" <?= $registration && empty( $profile_documents['profile_photo'] ) ? 'required' : '' ?> <?= $profile_disabled ? 'disabled' : '' ?>>
                     <small>JPG atau PNG, maksimal 5 MB.</small>
                 </label>

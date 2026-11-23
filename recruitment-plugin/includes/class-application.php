@@ -367,13 +367,17 @@ class Recruitment_Application {
     public function prefill_profile_answers( array $applicant ): array {
         $details = is_array( $applicant['profile_details'] ?? null ) ? $applicant['profile_details'] : [];
         $education_level = (string) ( $details['education_level'] ?? '' );
+        $address = (string) ( $applicant['address'] ?? '' );
+        if ( preg_match( '/^Resource id #\d+$/i', trim( $address ) ) ) {
+            $address = '';
+        }
         $profile_answers = [
             'nama_lengkap' => (string) ( $applicant['full_name'] ?? '' ),
             'jenis_kelamin' => (string) ( $applicant['gender'] ?? '' ),
             'tempat_lahir' => (string) ( $applicant['birth_place'] ?? '' ),
             'tanggal_lahir' => (string) ( $applicant['birth_date'] ?? '' ),
-            'alamat_saat_ini' => (string) ( $applicant['address'] ?? '' ),
-            'alamat' => (string) ( $applicant['address'] ?? '' ),
+            'alamat_saat_ini' => $address,
+            'alamat' => $address,
             'nomor_telepon' => (string) ( $applicant['phone'] ?? '' ),
             'nomor_hp' => (string) ( $applicant['phone'] ?? '' ),
             'email_aktif' => (string) ( $applicant['email'] ?? '' ),
@@ -466,7 +470,7 @@ class Recruitment_Application {
         $saved_application_answers = is_array( $details['application_answers'] ?? null ) ? $details['application_answers'] : [];
         $saved_application_answers = array_filter(
             $saved_application_answers,
-            static fn ( $value, $key ): bool => is_string( $key ) && is_scalar( $value ),
+            static fn ( $value, $key ): bool => is_string( $key ) && is_scalar( $value ) && ! preg_match( '/^Resource id #\d+$/i', trim( (string) $value ) ),
             ARRAY_FILTER_USE_BOTH
         );
         return array_merge( array_map( 'strval', $saved_application_answers ), $profile_answers );

@@ -48,8 +48,8 @@ if ( in_array( $test_key, [ 'disc', 'papi' ], true ) ) {
     $target_args['test'] = $test_key;
 }
 $next_subtest_url = recruitment_get_public_url( $target_screen, $target_args );
-if ( ! recruitment_grant_psychotest_consent( $test_key, $requested_application_id ) ) {
-    wp_die( esc_html__( 'Sesi persetujuan tidak dapat disiapkan. Muat ulang halaman dan coba kembali.', 'recruitment-plugin' ), '', [ 'response' => 500 ] );
+if ( $identity_processed ) {
+    recruitment_grant_psychotest_consent( $test_key, $requested_application_id );
 }
 ?>
 <div class="daw-recruitment daw-recruitment--psychotest-identity">
@@ -72,7 +72,7 @@ if ( ! recruitment_grant_psychotest_consent( $test_key, $requested_application_i
                     <h1>Identitas sudah tersimpan</h1>
                     <p>Anda dapat melanjutkan tanpa mengambil foto baru.</p>
                     <a href="<?= esc_url( $next_subtest_url ) ?>" class="daw-recruitment__button daw-identity-btn-skip-direct">
-                        Lanjut ke Tes <?= esc_html( strtoupper( $test_key ) ) ?>
+                        Lanjut ke Tes <?= esc_html( strtoupper( $test_key ) ) ?> &rarr;
                     </a>
                 </section>
             <?php else : ?>
@@ -88,16 +88,46 @@ if ( ! recruitment_grant_psychotest_consent( $test_key, $requested_application_i
                         <div class="daw-identity-viewport" data-proctoring-viewport>
                             <video class="daw-identity-video" data-proctoring-identity-video autoplay muted playsinline hidden></video>
                             <canvas data-proctoring-identity-canvas hidden></canvas>
-                            <img class="daw-identity-preview-img" data-proctoring-identity-preview hidden alt="Pratinjau foto identitas" />
-                            <div class="daw-identity-frame-overlay" data-proctoring-overlay hidden>
-                                <div class="daw-identity-frame-face"><span>Wajah</span></div>
-                                <div class="daw-identity-frame-card"><span>KTP</span></div>
+                            <img class="daw-identity-preview-img" data-proctoring-identity-preview style="display:none;" alt="Pratinjau foto identitas" />
+                            
+                            <!-- HUD Indikator Deteksi Real-Time -->
+                            <div class="daw-identity-hud" data-proctoring-hud style="display:none;">
+                                <div class="daw-identity-hud-badge" data-hud-face>
+                                    <span class="daw-identity-hud-dot"></span>
+                                    <span class="daw-identity-hud-text" data-hud-face-text>Wajah: Mencari...</span>
+                                </div>
+                                <div class="daw-identity-hud-badge" data-hud-card>
+                                    <span class="daw-identity-hud-dot"></span>
+                                    <span class="daw-identity-hud-text" data-hud-card-text>KTP: Mencari...</span>
+                                </div>
                             </div>
+
+                            <div class="daw-identity-frame-overlay" data-proctoring-overlay hidden>
+                                <div class="daw-identity-frame-face" data-frame-face>
+                                    <span data-label-face>Wajah</span>
+                                </div>
+                                <div class="daw-identity-frame-card" data-frame-card>
+                                    <span data-label-card>KTP</span>
+                                </div>
+                            </div>
+
                             <div class="daw-identity-placeholder" data-proctoring-placeholder>
                                 <div class="daw-identity-placeholder-icon" aria-hidden="true">&#128247;</div>
                                 <strong>Kamera siap digunakan</strong>
-                                <small>Posisikan wajah dan KTP di dalam bingkai.</small>
+                                <small>Posisikan wajah dan KTP di dalam bingkai panduan.</small>
                             </div>
+
+                            <div class="daw-identity-preview-badge" data-proctoring-preview-badge style="display:none;">
+                                <span>📷 Pratinjau Foto Identitas</span>
+                            </div>
+
+                            <!-- Hitung Mundur Pengambilan Otomatis -->
+                            <div class="daw-identity-countdown" data-proctoring-countdown style="display:none;">
+                                <div class="daw-identity-countdown-number" data-countdown-number>2</div>
+                                <div class="daw-identity-countdown-text">Tahan posisi... Mengambil foto</div>
+                            </div>
+
+                            <div class="daw-identity-flash" data-proctoring-flash style="display:none;"></div>
                         </div>
 
                         <div class="daw-identity-status-box" role="status" data-proctoring-identity-status>
@@ -108,7 +138,7 @@ if ( ! recruitment_grant_psychotest_consent( $test_key, $requested_application_i
                             <button type="button" class="daw-recruitment__button daw-recruitment__button--full" data-proctoring-identity-start>
                                 Buka kamera
                             </button>
-                            <button type="button" class="daw-recruitment__button daw-recruitment__button--full daw-identity-btn-capture" data-proctoring-identity-capture style="display:none;">
+                            <button type="button" class="daw-recruitment__button daw-recruitment__button--full daw-identity-btn-capture" data-proctoring-identity-capture style="display:none;" disabled>
                                 Ambil foto
                             </button>
                             <div class="daw-identity-confirm-group" data-proctoring-identity-confirm-group style="display:none;">
@@ -116,7 +146,7 @@ if ( ! recruitment_grant_psychotest_consent( $test_key, $requested_application_i
                                     Foto ulang
                                 </button>
                                 <button type="button" class="daw-recruitment__button daw-recruitment__button--full daw-identity-btn-confirm" data-proctoring-identity-confirm-submit data-next-url="<?= esc_url( $next_subtest_url ) ?>">
-                                    Konfirmasi &amp; lanjut ke Tes IQ
+                                    Konfirmasi &amp; lanjut ke Tes <?= esc_html( strtoupper( $test_key ) ) ?>
                                 </button>
                             </div>
                         </div>

@@ -40,7 +40,7 @@ class Recruitment_Pauli_Assessment {
 
         $candidate_id = $this->get_current_candidate_id();
         if ( $candidate_id < 1 ) {
-            wp_safe_redirect( add_query_arg( 'account_error', 'applicant_account_required', recruitment_get_public_url( 'applicant-login' ) ) );
+            wp_safe_redirect( recruitment_get_public_url( 'applicant-login' ) );
             exit;
         }
 

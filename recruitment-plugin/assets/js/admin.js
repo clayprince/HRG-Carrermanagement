@@ -414,11 +414,15 @@ document.documentElement.classList.add("js");
     });
   };
   const formatDates = function formatDates(dates) {
-    return dates.map(function formatDate(date) {
-      return new Intl.DateTimeFormat("id-ID", {
-        day: "numeric",
-        month: "short",
-      }).format(new Date(`${date}T00:00:00`));
+    return dates.map(function formatDate(dateStr) {
+      const parts = String(dateStr).split("-").map(Number);
+      if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
+        return new Intl.DateTimeFormat("id-ID", {
+          day: "numeric",
+          month: "short",
+        }).format(new Date(parts[0], parts[1] - 1, parts[2]));
+      }
+      return dateStr;
     }).join(" · ");
   };
   const updateSelection = function updateSelection() {
@@ -440,14 +444,24 @@ document.documentElement.classList.add("js");
   };
   const getSlotMode = function getSlotMode(slot) {
     const activeButton = slot.querySelector("[data-slot-mode].is-active");
-    return activeButton ? activeButton.dataset.slotMode : "ONLINE";
+    return (activeButton ? activeButton.dataset.slotMode : "online").toLowerCase();
   };
   const updateSlotLabels = function updateSlotLabels() {
     const slots = Array.from(slotList.querySelectorAll("[data-schedule-slot]"));
     slots.forEach(function updateSlot(slot, index) {
       slot.querySelector("[data-slot-title]").textContent = `Slot ${index + 1}`;
       const bookedCount = Number(slot.dataset.bookedCount || 0);
-      slot.querySelector("[data-remove-slot]").disabled = slots.length === 1 || bookedCount > 0;
+      const pendingCount = Number(slot.dataset.pendingCount || 0);
+      const removeBtn = slot.querySelector("[data-remove-slot]");
+      if (removeBtn) {
+        if (pendingCount > 0) {
+          removeBtn.disabled = true;
+          removeBtn.title = `Slot tidak dapat dihapus karena masih ada ${pendingCount} bookingan wawancara yang belum selesai.`;
+        } else {
+          removeBtn.disabled = slots.length === 1 && !editingDate;
+          removeBtn.title = "";
+        }
+      }
       slot.querySelector("[data-slot-start]").disabled = bookedCount > 0;
       slot.querySelector("[data-slot-end]").disabled = bookedCount > 0;
       const isOnline = "online" === getSlotMode(slot);
@@ -485,6 +499,7 @@ document.documentElement.classList.add("js");
       }
       slot.dataset.scheduleId = String(value.schedule_id);
       slot.dataset.bookedCount = String(value.booked_count || 0);
+      slot.dataset.pendingCount = String(value.pending_count || 0);
       slot.querySelector("[data-slot-start]").value = value.start;
       slot.querySelector("[data-slot-end]").value = value.end;
       slot.querySelector("[data-slot-capacity]").value = String(value.capacity);
@@ -528,7 +543,7 @@ document.documentElement.classList.add("js");
       if (selectedDates.has(day)) {
         selectedDates.delete(day);
       } else {
-        selectedDates.add(date);
+        selectedDates.add(day);
       }
       feedback.hidden = true;
       updateSelection();
@@ -574,6 +589,47 @@ document.documentElement.classList.add("js");
         return;
       }
       loadSavedSlots(target.dataset.editDate, slots);
+      return;
+    }
+
+    if (target.matches("[data-delete-schedule]")) {
+      const date = target.dataset.deleteSchedule;
+      const dateLabel = target.dataset.deleteDateLabel || date;
+      if (!window.confirm(`Apakah Anda yakin ingin menghapus jadwal wawancara untuk tanggal ${dateLabel}? Jadwal yang dihapus tidak dapat dikembalikan.`)) {
+        return;
+      }
+      const deleteButton = target;
+      deleteButton.disabled = true;
+      showFeedback(`Menghapus jadwal ${dateLabel}…`, false);
+      const request = new URLSearchParams({
+        action: "daw_delete_interview_schedule",
+        nonce: schedule.dataset.scheduleNonce,
+        interview_type: schedule.dataset.scheduleType,
+        date: date,
+      });
+      fetch(schedule.dataset.ajaxUrl, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+        body: request.toString(),
+      })
+        .then(function parseResponse(response) {
+          return response.json().then(function checkResult(data) {
+            if (!response.ok || !data.success) {
+              const message = data.data && data.data.message
+                ? data.data.message
+                : "Jadwal gagal dihapus. Periksa koneksi dan coba kembali.";
+              throw new Error(message);
+            }
+          });
+        })
+        .then(function reloadSavedSchedules() {
+          window.location.reload();
+        })
+        .catch(function reportDeleteFailure(error) {
+          deleteButton.disabled = false;
+          showFeedback(error.message, true);
+        });
       return;
     }
 

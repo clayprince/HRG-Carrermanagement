@@ -13,12 +13,25 @@ if ( ! $stage_status ) {
 }
 $back_url = recruitment_get_public_url( 'application-process', [ 'application_id' => $application_id ] );
 $user_id = recruitment_get_assessment_user_id();
-$iq_state = recruitment_get_assessment_state( $user_id, 'recruitment_iq_assessment' );
-$pauli_state = recruitment_get_assessment_state( $user_id, 'recruitment_pauli_assessment' );
-$personality_state = recruitment_get_assessment_state( $user_id, 'recruitment_personality_assessment' );
-$iq_state = recruitment_assessment_state_matches_candidate( $iq_state, $user_id ) ? $iq_state : [];
-$pauli_state = recruitment_assessment_state_matches_candidate( $pauli_state, $user_id ) ? $pauli_state : [];
-$personality_state = recruitment_assessment_state_matches_candidate( $personality_state, $user_id ) ? $personality_state : [];
+$iq_state = recruitment_get_assessment_state( $user_id, 'recruitment_iq_assessment', $application_id );
+$pauli_state = recruitment_get_assessment_state( $user_id, 'recruitment_pauli_assessment', $application_id );
+$personality_state = recruitment_get_assessment_state( $user_id, 'recruitment_personality_assessment', $application_id );
+$iq_state = recruitment_assessment_state_matches_candidate( $iq_state, $user_id, $application_id ) ? $iq_state : [];
+$pauli_state = recruitment_assessment_state_matches_candidate( $pauli_state, $user_id, $application_id ) ? $pauli_state : [];
+$personality_state = recruitment_assessment_state_matches_candidate( $personality_state, $user_id, $application_id ) ? $personality_state : [];
+
+$proctoring = new Recruitment_Psychotest_Proctoring();
+$preparation_complete = $proctoring->has_current_consent( $application_id );
+if ( $proctoring->get_current_session_error() ) {
+    wp_die( esc_html__( 'Status persiapan psikotes tidak dapat dibaca dari Oracle. Silakan coba kembali nanti.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
+}
+
+if ( ! $preparation_complete ) {
+    $iq_state = [];
+    $pauli_state = [];
+    $personality_state = [];
+}
+
 $personality_tests = is_array( $personality_state['tests'] ?? null ) ? $personality_state['tests'] : [];
 $iq_complete = is_array( $iq_state ) && 'complete' === ( $iq_state['status'] ?? '' );
 $pauli_complete = is_array( $pauli_state ) && 'complete' === ( $pauli_state['status'] ?? '' );
@@ -29,11 +42,6 @@ $personality_active_test = is_array( $personality_state ) ? sanitize_key( (strin
 $personality_next_test = 'papi' === $personality_active_test || $disc_complete ? 'papi' : 'disc';
 $personality_active = in_array( $personality_active_test, [ 'disc', 'papi' ], true )
     && 'active' === ( $personality_tests[ $personality_active_test ]['status'] ?? '' );
-$proctoring = new Recruitment_Psychotest_Proctoring();
-$preparation_complete = $proctoring->has_current_consent( $application_id );
-if ( $proctoring->get_current_session_error() ) {
-    wp_die( esc_html__( 'Status persiapan psikotes tidak dapat dibaca dari Oracle. Silakan coba kembali nanti.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
-}
 $psychotest_settings = recruitment_sync_psychotest_closing( (array) get_option( 'recruitment_psychotest_settings', [] ) );
 $iq_enabled = recruitment_is_psychotest_test_enabled( 'iq' );
 $pauli_enabled = recruitment_is_psychotest_test_enabled( 'pauli' );

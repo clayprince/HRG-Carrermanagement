@@ -674,14 +674,19 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
     <?php if ( $application_interview_link_missing ) : ?><div class="notice notice-warning inline" role="status"><p>Data lamaran dan profil tetap dimuat. Hasil wawancara User Department per lamaran belum tersedia karena kolom Oracle LAMARAN_ID belum ada; hasil lama tidak dikaitkan otomatis.</p></div><?php endif; ?>
     <?php if ( 'detail' === $view_mode && $selected_candidate ) : ?>
         <div class="daw-applicants__header">
-            <p class="daw-applicants__breadcrumb">DAW Admin / Detail Kandidat</p>
+            <div>
+                <p class="daw-applicants__breadcrumb">DAW Admin / Detail Kandidat</p>
+                <h1>Detail Kandidat</h1>
+                <p class="daw-applicants__subtitle">Profil lengkap dan riwayat seleksi <?= esc_html( $selected_candidate['name'] ) ?></p>
+            </div>
             <a class="daw-applicants__back" href="<?= esc_url( $back_url ) ?>">← Kembali ke Daftar Pelamar</a>
         </div>
 
         <?php if ( $is_active_candidate_detail ) : ?><div class="daw-active-candidate-overview"><?php endif; ?>
         <section class="daw-applicant-profile-card">
-            <?php if ( ! $is_active_candidate_detail && '' !== $profile_photo_url ) : ?>
-                <img class="daw-applicant-profile-card__avatar daw-applicant-profile-card__photo" src="<?= esc_url( $profile_photo_url ) ?>" alt="Foto <?= esc_attr( $selected_candidate['name'] ) ?>">
+            <?php if ( '' !== $profile_photo_url ) : ?>
+                <img class="daw-applicant-profile-card__avatar daw-applicant-profile-card__photo" src="<?= esc_url( $profile_photo_url ) ?>" alt="Foto <?= esc_attr( $selected_candidate['name'] ) ?>" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';">
+                <div class="daw-applicant-profile-card__avatar" style="display:none;"><?= esc_html( strtoupper( $profile_avatar_text ) ) ?></div>
             <?php else : ?>
                 <div class="daw-applicant-profile-card__avatar"><?= esc_html( strtoupper( $profile_avatar_text ) ) ?></div>
             <?php endif; ?>
@@ -843,7 +848,12 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
             ];
 
             $cfg = $stage_configs[ $current_stage_key ] ?? $stage_configs['ADMINISTRASI'];
-            $has_offline_psychotest = ! empty( $selected_offline_psychotest['score_total'] ) || ! empty( $selected_offline_psychotest['is_offline'] );
+            $has_offline_psychotest = ! empty( $selected_offline_psychotest['score_total'] )
+                || ! empty( $selected_offline_psychotest['score_iq'] )
+                || ! empty( $selected_offline_psychotest['score_pauli'] )
+                || ! empty( $selected_offline_psychotest['score_disc'] )
+                || ! empty( $selected_offline_psychotest['score_papi'] )
+                || ! empty( $selected_offline_psychotest['notes'] );
             $offline_scores_complete = $has_offline_psychotest
                 && ! empty( $selected_offline_psychotest['score_total'] )
                 && '' !== (string) ( $selected_offline_psychotest['score_iq'] ?? '' )
@@ -1362,6 +1372,10 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                                         <strong style="font-size:24px;color:#7c3aed;"><?= esc_html( (string) $selected_psychotest_breakdown['score_iq'] ) ?></strong>
                                     </div>
                                     <div style="background:#fff;padding:12px;border-radius:6px;border:1px solid #d1fae5;text-align:center;">
+                                        <span style="display:block;font-size:11px;color:#64748b;text-transform:uppercase;font-weight:700;">Soal Terjawab / Bank</span>
+                                        <strong style="font-size:24px;color:#0f172a;"><?= esc_html( (string) $selected_psychotest_breakdown['total_answered'] ) ?> <span style="font-size:14px;color:#64748b;font-weight:600;">/ <?= esc_html( (string) $selected_psychotest_breakdown['total_questions'] ) ?></span></strong>
+                                    </div>
+                                    <div style="background:#fff;padding:12px;border-radius:6px;border:1px solid #d1fae5;text-align:center;">
                                         <span style="display:block;font-size:11px;color:#64748b;text-transform:uppercase;font-weight:700;">Rekomendasi</span>
                                         <span style="display:inline-block;margin-top:6px;font-weight:700;font-size:13px;color:<?= 'Disarankan' === $selected_psychotest_breakdown['recommendation'] ? '#059669' : '#dc2626' ?>;">
                                             <?= esc_html( $selected_psychotest_breakdown['recommendation'] ) ?>
@@ -1369,8 +1383,22 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                                     </div>
                                 </div>
                                 <div style="background:#fff;padding:10px 14px;border-radius:6px;border:1px solid #d1fae5;font-size:13px;">
-                                    <strong>Profil DISC:</strong> <?= esc_html( $selected_psychotest_breakdown['disc_type'] ) ?>
+                                    <strong>Profil DISC:</strong> <?= esc_html( '' !== (string) ( $selected_psychotest_breakdown['disc_type'] ?? '' ) ? $selected_psychotest_breakdown['disc_type'] : '— (Belum Mengikuti Tes DISC)' ) ?>
                                 </div>
+                                <?php if ( ! empty( $selected_psychotest_breakdown['score_pauli'] ) || ! empty( $selected_psychotest_breakdown['score_papi'] ) ) : ?>
+                                    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:12px;margin-top:12px;">
+                                        <?php if ( ! empty( $selected_psychotest_breakdown['score_pauli'] ) ) : ?>
+                                            <div style="background:#fff;padding:10px 14px;border-radius:6px;border:1px solid #d1fae5;font-size:13px;">
+                                                <strong>Hasil Tes Pauli:</strong> <?= esc_html( $selected_psychotest_breakdown['score_pauli'] ) ?>
+                                            </div>
+                                        <?php endif; ?>
+                                        <?php if ( ! empty( $selected_psychotest_breakdown['score_papi'] ) ) : ?>
+                                            <div style="background:#fff;padding:10px 14px;border-radius:6px;border:1px solid #d1fae5;font-size:13px;">
+                                                <strong>Hasil PAPI Kostick:</strong> <?= esc_html( $selected_psychotest_breakdown['score_papi'] ) ?>
+                                            </div>
+                                        <?php endif; ?>
+                                    </div>
+                                <?php endif; ?>
                             </div>
                         <?php endif; ?>
 
@@ -1440,12 +1468,64 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
 
                 <div class="daw-applicant-detail-panel" data-applicant-panel="pendidikan" role="tabpanel" hidden>
                     <?php
-                    $edu_level = (string) ( $selected_profile['profile_details']['education_level'] ?? $selected_profile['education'] ?? $merged_answers['pendidikan_formal_1_tingkat'] ?? '' );
-                    $institution = (string) ( $selected_profile['profile_details']['institution'] ?? $merged_answers['pendidikan_formal_1_nama_sekolah'] ?? '' );
-                    $major = (string) ( $selected_profile['profile_details']['major'] ?? $merged_answers['pendidikan_formal_1_program_studi'] ?? '' );
-                    $gpa = (string) ( $selected_profile['profile_details']['gpa'] ?? $merged_answers['pendidikan_formal_1_ipk'] ?? '' );
-                    $grad_year = (string) ( $selected_profile['profile_details']['graduation_year'] ?? $merged_answers['pendidikan_formal_1_tahun_lulus'] ?? '' );
-                    $has_edu = '' !== $edu_level || '' !== $institution || '' !== $major;
+                    $education_rows = [];
+
+                    // 1. Dari education_history jika ada (array)
+                    if ( ! empty( $selected_profile['profile_details']['education_history'] ) && is_array( $selected_profile['profile_details']['education_history'] ) ) {
+                        foreach ( $selected_profile['profile_details']['education_history'] as $eh ) {
+                            if ( is_array( $eh ) && ( ! empty( $eh['level'] ) || ! empty( $eh['institution'] ) || ! empty( $eh['major'] ) ) ) {
+                                $education_rows[] = [
+                                    'level'       => (string) ( $eh['level'] ?? $eh['education_level'] ?? '—' ),
+                                    'institution' => (string) ( $eh['institution'] ?? $eh['school_name'] ?? '—' ),
+                                    'major'       => (string) ( $eh['major'] ?? $eh['study_program'] ?? '—' ),
+                                    'gpa'         => (string) ( $eh['gpa'] ?? '—' ),
+                                    'year'        => (string) ( $eh['graduation_year'] ?? $eh['year'] ?? '—' ),
+                                ];
+                            }
+                        }
+                    }
+
+                    // 2. Dari field berulang pada form aplikasi (pendidikan_formal_1_*, pendidikan_formal_2_*, dst)
+                    if ( empty( $education_rows ) ) {
+                        for ( $i = 1; $i <= 5; $i++ ) {
+                            $prefix = "pendidikan_formal_{$i}_";
+                            $lvl = (string) ( $merged_answers[ "{$prefix}tingkat" ] ?? '' );
+                            $inst = (string) ( $merged_answers[ "{$prefix}nama_sekolah" ] ?? '' );
+                            $maj = (string) ( $merged_answers[ "{$prefix}program_studi" ] ?? $merged_answers[ "{$prefix}fakultas" ] ?? '' );
+                            $gpa = (string) ( $merged_answers[ "{$prefix}ipk" ] ?? '' );
+                            $yr = (string) ( $merged_answers[ "{$prefix}tahun_lulus" ] ?? '' );
+
+                            if ( '' !== $lvl || '' !== $inst || '' !== $maj ) {
+                                $education_rows[] = [
+                                    'level'       => '' !== $lvl ? $lvl : '—',
+                                    'institution' => '' !== $inst ? $inst : '—',
+                                    'major'       => '' !== $maj ? $maj : '—',
+                                    'gpa'         => '' !== $gpa ? $gpa : '—',
+                                    'year'        => '' !== $yr ? $yr : '—',
+                                ];
+                            }
+                        }
+                    }
+
+                    // 3. Fallback profil tunggal atau field form standar
+                    if ( empty( $education_rows ) ) {
+                        $lvl = (string) ( $selected_profile['profile_details']['education_level'] ?? $selected_profile['education'] ?? $merged_answers['pendidikan_terakhir'] ?? '' );
+                        $inst = (string) ( $selected_profile['profile_details']['institution'] ?? $merged_answers['nama_institusi'] ?? '' );
+                        $maj = (string) ( $selected_profile['profile_details']['major'] ?? $merged_answers['jurusan_program_studi'] ?? '' );
+                        $gpa = (string) ( $selected_profile['profile_details']['gpa'] ?? $merged_answers['ipk'] ?? '' );
+                        $yr = (string) ( $selected_profile['profile_details']['graduation_year'] ?? $merged_answers['tahun_lulus'] ?? '' );
+
+                        if ( '' !== $lvl || '' !== $inst || '' !== $maj ) {
+                            $education_rows[] = [
+                                'level'       => '' !== $lvl ? $lvl : '—',
+                                'institution' => '' !== $inst ? $inst : '—',
+                                'major'       => '' !== $maj ? $maj : '—',
+                                'gpa'         => '' !== $gpa ? $gpa : '—',
+                                'year'        => '' !== $yr ? $yr : '—',
+                            ];
+                        }
+                    }
+                    $has_edu = ! empty( $education_rows );
                     ?>
                     <?php if ( $has_edu ) : ?>
                         <div class="daw-profile__table-wrap" style="margin-bottom:24px;">
@@ -1461,13 +1541,15 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr>
-                                        <td><?= esc_html( $edu_level ?: '—' ) ?></td>
-                                        <td><?= esc_html( $institution ?: '—' ) ?></td>
-                                        <td><?= esc_html( $major ?: '—' ) ?></td>
-                                        <td><?= esc_html( $gpa ?: '—' ) ?></td>
-                                        <td><?= esc_html( $grad_year ?: '—' ) ?></td>
-                                    </tr>
+                                    <?php foreach ( $education_rows as $edu ) : ?>
+                                        <tr>
+                                            <td><?= esc_html( $edu['level'] ) ?></td>
+                                            <td><?= esc_html( $edu['institution'] ) ?></td>
+                                            <td><?= esc_html( $edu['major'] ) ?></td>
+                                            <td><?= esc_html( $edu['gpa'] ) ?></td>
+                                            <td><?= esc_html( $edu['year'] ) ?></td>
+                                        </tr>
+                                    <?php endforeach; ?>
                                 </tbody>
                             </table>
                         </div>
@@ -1479,29 +1561,57 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                 <div class="daw-applicant-detail-panel" data-applicant-panel="pengalaman" role="tabpanel" hidden>
                     <?php
                     $work_experiences = is_array( $selected_profile['profile_details']['work_experiences'] ?? null ) ? $selected_profile['profile_details']['work_experiences'] : [];
+
+                    // Jika kosong di profile_details, periksa field riwayat pekerjaan dari formulir lamaran
+                    if ( empty( $work_experiences ) ) {
+                        for ( $i = 1; $i <= 5; $i++ ) {
+                            $co = (string) ( $merged_answers[ "riwayat_pekerjaan_{$i}_nama_perusahaan" ] ?? $merged_answers[ "atasan_dan_bawahan_{$i}_nama_perusahaan" ] ?? '' );
+                            $pos = (string) ( $merged_answers[ "riwayat_pekerjaan_{$i}_jabatan" ] ?? $merged_answers[ "riwayat_pekerjaan_{$i}_posisi" ] ?? $merged_answers[ "atasan_dan_bawahan_{$i}_jabatan_atasan" ] ?? '' );
+                            $per = (string) ( $merged_answers[ "riwayat_pekerjaan_{$i}_periode" ] ?? $merged_answers[ "riwayat_pekerjaan_{$i}_tahun" ] ?? '' );
+
+                            if ( '' !== $co || '' !== $pos ) {
+                                $work_experiences[] = [
+                                    'company'  => '' !== $co ? $co : '—',
+                                    'position' => '' !== $pos ? $pos : '—',
+                                    'period'   => '' !== $per ? $per : '—',
+                                ];
+                            }
+                        }
+                    }
+                    $org_experience = trim( (string) ( $merged_answers['pengalaman_organisasi'] ?? '' ) );
                     ?>
-                    <?php if ( ! empty( $work_experiences ) ) : ?>
-                        <div class="daw-profile__table-wrap" style="margin-bottom:24px;">
-                            <h3 style="font-size:16px; margin:0 0 12px; font-weight:600;">Pengalaman Kerja</h3>
-                            <table class="daw-profile__work-table">
-                                <thead>
-                                    <tr>
-                                        <th>Nama Perusahaan</th>
-                                        <th>Posisi / Jabatan</th>
-                                        <th>Periode</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <?php foreach ( $work_experiences as $exp ) : ?>
+                    <?php if ( ! empty( $work_experiences ) || '' !== $org_experience ) : ?>
+                        <?php if ( ! empty( $work_experiences ) ) : ?>
+                            <div class="daw-profile__table-wrap" style="margin-bottom:24px;">
+                                <h3 style="font-size:16px; margin:0 0 12px; font-weight:600;">Pengalaman Kerja</h3>
+                                <table class="daw-profile__work-table">
+                                    <thead>
                                         <tr>
-                                            <td><?= esc_html( $exp['company'] ?? '—' ) ?></td>
-                                            <td><?= esc_html( $exp['position'] ?? '—' ) ?></td>
-                                            <td><?= esc_html( $exp['period'] ?? '—' ) ?></td>
+                                            <th>Nama Perusahaan</th>
+                                            <th>Posisi / Jabatan</th>
+                                            <th>Periode</th>
                                         </tr>
-                                    <?php endforeach; ?>
-                                </tbody>
-                            </table>
-                        </div>
+                                    </thead>
+                                    <tbody>
+                                        <?php foreach ( $work_experiences as $exp ) : ?>
+                                            <tr>
+                                                <td><?= esc_html( $exp['company'] ?? '—' ) ?></td>
+                                                <td><?= esc_html( $exp['position'] ?? '—' ) ?></td>
+                                                <td><?= esc_html( $exp['period'] ?? '—' ) ?></td>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                        <?php endif; ?>
+                        <?php if ( '' !== $org_experience ) : ?>
+                            <div class="daw-profile__table-wrap" style="margin-bottom:24px;">
+                                <h3 style="font-size:16px; margin:0 0 12px; font-weight:600;">Pengalaman Organisasi</h3>
+                                <div style="background:#fff;padding:14px 18px;border-radius:6px;border:1px solid #e5e7eb;font-size:13px;line-height:1.6;">
+                                    <?= nl2br( esc_html( $org_experience ) ) ?>
+                                </div>
+                            </div>
+                        <?php endif; ?>
                     <?php else : ?>
                         <div class="daw-empty-state">Riwayat pengalaman kerja belum diisi oleh kandidat.</div>
                     <?php endif; ?>
@@ -1533,7 +1643,14 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                                     <?php foreach ( $documents as $doc_key => $doc_item ) : ?>
                                         <?php if ( is_array( $doc_item ) && ! empty( $doc_item['name'] ) ) : ?>
                                             <tr>
-                                                <td><strong><?= esc_html( $doc_labels[ $doc_key ] ?? ucwords( str_replace( '_', ' ', (string) $doc_key ) ) ) ?></strong></td>
+                                                <td>
+                                                    <strong><?= esc_html( $doc_labels[ $doc_key ] ?? ucwords( str_replace( '_', ' ', (string) $doc_key ) ) ) ?></strong>
+                                                    <?php if ( 'profile_photo' === $doc_key && '' !== $profile_photo_url ) : ?>
+                                                        <div style="margin-top:8px;">
+                                                            <img src="<?= esc_url( $profile_photo_url ) ?>" alt="Preview Foto" style="width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid #d1d5db;display:block;">
+                                                        </div>
+                                                    <?php endif; ?>
+                                                </td>
                                                 <td><?= esc_html( $doc_item['name'] ) ?></td>
                                                 <td>
                                                     <a class="button button-small" href="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'candidate_id' => $selected_candidate['id'], 'document' => $doc_key ] ) ) ?>" target="_blank" rel="noopener">
@@ -1570,6 +1687,14 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                                             if ( '' === $val && ! empty( $ans['file_name'] ) ) {
                                                 $val = 'File: ' . $ans['file_name'];
                                             }
+                                            if ( '' === $val || preg_match( '/^Resource\s+id\s+#\d+$/i', $val ) ) {
+                                                $field_k = (string) ( $ans['field_key'] ?? '' );
+                                                if ( false !== strpos( $field_k, 'alamat' ) ) {
+                                                    $val = trim( (string) ( $selected_profile['address'] ?? $merged_answers['alamat_ktp'] ?? '' ) );
+                                                } else {
+                                                    $val = '';
+                                                }
+                                            }
                                             ?>
                                             <tr>
                                                 <td><strong><?= esc_html( $ans['field_title'] ?? $ans['field_key'] ?? 'Pertanyaan' ) ?></strong></td>
@@ -1579,9 +1704,22 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                                     <?php else : ?>
                                         <?php foreach ( $merged_answers as $key => $val ) : ?>
                                             <?php if ( is_scalar( $val ) && '' !== trim( (string) $val ) ) : ?>
+                                                <?php
+                                                $val_str = trim( (string) $val );
+                                                if ( preg_match( '/^Resource\s+id\s+#\d+$/i', $val_str ) ) {
+                                                    if ( false !== strpos( (string) $key, 'alamat' ) ) {
+                                                        $val_str = trim( (string) ( $selected_profile['address'] ?? '' ) );
+                                                    } else {
+                                                        $val_str = '';
+                                                    }
+                                                }
+                                                if ( '' === $val_str ) {
+                                                    continue;
+                                                }
+                                                ?>
                                                 <tr>
                                                     <td><strong><?= esc_html( ucwords( str_replace( '_', ' ', (string) $key ) ) ) ?></strong></td>
-                                                    <td><?= esc_html( (string) $val ) ?></td>
+                                                    <td><?= esc_html( $val_str ) ?></td>
                                                 </tr>
                                             <?php endif; ?>
                                         <?php endforeach; ?>

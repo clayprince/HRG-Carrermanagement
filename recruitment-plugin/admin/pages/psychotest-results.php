@@ -85,11 +85,28 @@ $in_progress_count = count( $results ) - $completed_count;
                     ?>
                     <tr>
                         <td>
-                            <strong><?= esc_html( (string) ( $result['candidate_name'] ?? 'Kandidat' ) ) ?></strong><br>
+                            <?php
+                            $candidate_name_display = ucwords( trim( (string) ( $result['candidate_name'] ?? 'Kandidat' ) ) );
+                            $app_id = absint( $result['application_id'] ?? 0 );
+                            $applicant_detail_url = admin_url( 'admin.php?page=recruitment-applicants&candidate_id=' . $candidate_id . ( $app_id > 0 ? '&application_id=' . $app_id : '' ) );
+                            ?>
+                            <a href="<?= esc_url( $applicant_detail_url ) ?>" style="font-weight:700;color:#0f172a;text-decoration:none;" title="Buka Detail Kandidat Pelamar">
+                                <?= esc_html( $candidate_name_display ) ?>
+                            </a><br>
                             <small>ID <?= esc_html( (string) ( $result['candidate_id'] ?? '' ) ) ?><?= ! empty( $result['candidate_email'] ) ? ' · ' . esc_html( (string) $result['candidate_email'] ) : '' ?></small>
+                            <?php if ( ! empty( $result['position'] ) ) : ?>
+                                <div style="margin-top:4px;font-size:11px;color:#1e293b;">
+                                    <strong>Posisi:</strong> <?= esc_html( $result['position'] ) ?><?= ! empty( $result['location'] ) ? ' · ' . esc_html( $result['location'] ) : '' ?>
+                                </div>
+                            <?php endif; ?>
+                            <?php if ( ! empty( $result['application_code'] ) ) : ?>
+                                <div style="font-size:10px;color:#64748b;font-family:monospace;margin-top:1px;">
+                                    No: <?= esc_html( $result['application_code'] ) ?>
+                                </div>
+                            <?php endif; ?>
                             <?php if ( $candidate_id > 0 ) :
                                 $cand_assessment_url = wp_nonce_url(
-                                    admin_url( 'admin-post.php?action=daw_download_assessment_report&candidate_id=' . $candidate_id ),
+                                    admin_url( 'admin-post.php?action=daw_download_assessment_report&candidate_id=' . $candidate_id . ( $app_id > 0 ? '&application_id=' . $app_id : '' ) ),
                                     'daw_download_assessment_report_' . $candidate_id
                                 );
                             ?>

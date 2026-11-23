@@ -18,12 +18,21 @@ class Recruitment_Auth {
     /**
      * Log in a user via WordPress authentication.
      *
-     * @param string $username
-     * @param string $password
-     * @return bool True on success.
+     * @param string $username Username or email.
+     * @param string $password Plain-text password.
+     * @return bool True on successful authentication, false on failure.
      */
     public function login( string $username, string $password ): bool {
-        return wp_signon( trim( $username ), $password );
+        $result = wp_signon(
+            [
+                'user_login'    => trim( $username ),
+                'user_password' => $password,
+                'remember'      => false,
+            ],
+            false
+        );
+
+        return ! is_wp_error( $result );
     }
 
     /**

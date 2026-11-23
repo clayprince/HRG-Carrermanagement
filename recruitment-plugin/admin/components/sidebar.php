@@ -22,6 +22,17 @@ $stage_links = [
     [ 'label' => 'Wawancara User', 'page' => 'recruitment-user-interview', 'url' => admin_url( 'admin.php?page=recruitment-user-interview' ) ],
     [ 'label' => 'Final Decision', 'page' => 'recruitment-final-decision', 'url' => admin_url( 'admin.php?page=recruitment-final-decision' ) ],
 ];
+$is_recruitment_group_active = in_array( $current_page, [
+    'recruitment-dashboard',
+    'recruitment-hr-interview',
+    'recruitment-user-interview',
+    'recruitment-final-decision',
+], true ) || $active_candidate_detail;
+$is_psychotest_group_active = in_array( $current_page, [
+    'recruitment-psychotest-settings',
+    'recruitment-psychotest-results',
+    'recruitment-question-bank',
+], true );
 $root_links = [
     [ 'label' => 'Database Pelamar', 'icon' => 'dashicons-database', 'page' => 'recruitment-applicants', 'url' => recruitment_get_admin_url( 'applicants' ) ],
     [ 'label' => 'Lowongan', 'icon' => 'dashicons-portfolio', 'page' => 'recruitment-vacancies', 'post_type' => 'daw_vacancy', 'url' => recruitment_get_admin_url( 'vacancies' ), 'children' => [
@@ -51,10 +62,10 @@ $root_links = [
         </a>
 
         <div class="recruitment-dashboard__nav-group">
-            <button type="button" class="recruitment-dashboard__nav-group-toggle" data-nav-group-toggle aria-expanded="true" aria-controls="recruitment-stage-links">
+            <button type="button" class="recruitment-dashboard__nav-group-toggle <?= $is_recruitment_group_active ? 'is-active' : '' ?>" data-nav-group-toggle aria-expanded="<?= $is_recruitment_group_active ? 'true' : 'false' ?>" aria-controls="recruitment-stage-links">
                 <span class="dashicons dashicons-groups" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Recruitment</span><span class="dashicons dashicons-arrow-down-alt2 recruitment-dashboard__nav-chevron" aria-hidden="true"></span>
             </button>
-            <div class="recruitment-dashboard__nav-group-items" id="recruitment-stage-links" data-nav-group-panel>
+            <div class="recruitment-dashboard__nav-group-items" id="recruitment-stage-links" data-nav-group-panel <?= $is_recruitment_group_active ? '' : 'hidden' ?>>
                 <?php foreach ( $stage_links as $item ) :
                     $is_active = isset( $item['stage'] )
                         ? ( 'recruitment-dashboard' === $current_page && $current_stage === $item['stage'] )
@@ -95,10 +106,10 @@ $root_links = [
         <?php endforeach; ?>
 
         <div class="recruitment-dashboard__nav-group">
-            <button type="button" class="recruitment-dashboard__nav-group-toggle" data-nav-group-toggle aria-expanded="true" aria-controls="recruitment-psychotest-links">
+            <button type="button" class="recruitment-dashboard__nav-group-toggle <?= $is_psychotest_group_active ? 'is-active' : '' ?>" data-nav-group-toggle aria-expanded="<?= $is_psychotest_group_active ? 'true' : 'false' ?>" aria-controls="recruitment-psychotest-links">
                 <span class="dashicons dashicons-lightbulb" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Psikotes</span><span class="dashicons dashicons-arrow-down-alt2 recruitment-dashboard__nav-chevron" aria-hidden="true"></span>
             </button>
-            <div class="recruitment-dashboard__nav-group-items" id="recruitment-psychotest-links" data-nav-group-panel>
+            <div class="recruitment-dashboard__nav-group-items" id="recruitment-psychotest-links" data-nav-group-panel <?= $is_psychotest_group_active ? '' : 'hidden' ?>>
                 <a href="<?= esc_url( recruitment_get_admin_url( 'psychotest-settings' ) ) ?>" class="<?= 'recruitment-psychotest-settings' === $current_page ? 'is-active' : '' ?>" <?= 'recruitment-psychotest-settings' === $current_page ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label">Setting Psikotes</span></a>
                 <a href="<?= esc_url( recruitment_get_admin_url( 'psychotest-results' ) ) ?>" class="<?= 'recruitment-psychotest-results' === $current_page ? 'is-active' : '' ?>" <?= 'recruitment-psychotest-results' === $current_page ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label">Hasil Psikotes</span></a>
                 <a href="<?= esc_url( recruitment_get_admin_url( 'question-bank' ) ) ?>" class="<?= 'recruitment-question-bank' === $current_page ? 'is-active' : '' ?>" <?= 'recruitment-question-bank' === $current_page ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label">Bank Soal</span></a>

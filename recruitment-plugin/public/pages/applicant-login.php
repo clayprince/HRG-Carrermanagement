@@ -2,7 +2,6 @@
 $errors = [
     'invalid_request' => 'Sesi tidak valid. Muat ulang halaman lalu coba kembali.',
     'invalid_credentials' => 'Email atau kata sandi tidak sesuai.',
-    'applicant_account_required' => 'Gunakan akun pelamar. Akun HR tidak dapat digunakan untuk portal pelamar.',
     'account_unavailable' => 'Layanan akun belum tersedia. Silakan coba kembali nanti.',
     'account_inactive' => 'Akun ini sedang nonaktif. Silakan hubungi tim HR.',
     'login_throttled' => 'Terlalu banyak percobaan masuk. Silakan coba kembali dalam 15 menit.',

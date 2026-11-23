@@ -34,24 +34,32 @@ foreach ( $questions as $question_index => $question ) {
     <main class="daw-recruitment__psychotest-main">
         <div class="daw-recruitment__psychotest-shell daw-recruitment__psychotest-shell--assessment<?= $test_ready ? ' daw-exam-shell' : '' ?>">
             <?php if ( ! empty( $view['error'] ) ) : ?>
-                <section class="daw-psych-test-card">
-                    <h1>Tes IQ belum tersedia</h1>
-                    <p role="alert"><?= esc_html( $view['error'] ) ?></p>
-                    <a class="daw-psych-test-button" href="<?= esc_url( $psychotest_home_url ) ?>">Kembali ke daftar tes</a>
-                </section>
+                <div class="daw-exam-status-wrapper">
+                    <section class="daw-psych-test-card daw-psych-test-card--complete daw-psych-test-card--error">
+                        <div class="daw-psych-test-icon daw-psych-test-icon--error" aria-hidden="true">&times;</div>
+                        <h1>Tes IQ Belum Tersedia</h1>
+                        <p role="alert"><?= esc_html( $view['error'] ) ?></p>
+                        <a class="daw-psych-test-button" href="<?= esc_url( $psychotest_home_url ) ?>">Kembali ke Daftar Tes &rarr;</a>
+                    </section>
+                </div>
             <?php elseif ( ! empty( $view['complete'] ) ) : ?>
-                <section class="daw-psych-test-card daw-psych-test-card--complete">
-                    <div class="daw-psych-test-icon daw-psych-test-icon--success" aria-hidden="true">&#10003;</div>
-                    <h1>Tes IQ selesai</h1>
-                    <p>Seluruh subtes telah diselesaikan dan hasil tersimpan untuk ditinjau tim HR.</p>
-                    <a class="daw-psych-test-button" href="<?= esc_url( $psychotest_home_url ) ?>">Kembali ke daftar tes</a>
-                </section>
+                <div class="daw-exam-status-wrapper">
+                    <section class="daw-psych-test-card daw-psych-test-card--complete">
+                        <div class="daw-psych-test-icon daw-psych-test-icon--success" aria-hidden="true">&#10003;</div>
+                        <h1>Tes IQ Selesai</h1>
+                        <p>Seluruh subtes telah diselesaikan dan hasil tersimpan untuk ditinjau oleh tim HR.</p>
+                        <a class="daw-psych-test-button" href="<?= esc_url( $psychotest_home_url ) ?>">Kembali ke Daftar Tes &rarr;</a>
+                    </section>
+                </div>
             <?php elseif ( empty( $view['ready'] ) ) : ?>
-                <section class="daw-psych-test-card">
-                    <h1>Tes IQ belum dimulai</h1>
-                    <p>Persiapan Assesment dilakukan satu kali dari beranda psikotes sebelum tes pertama.</p>
-                    <a class="daw-psych-test-button" href="<?= esc_url( $psychotest_home_url ) ?>">Kembali ke beranda psikotes</a>
-                </section>
+                <div class="daw-exam-status-wrapper">
+                    <section class="daw-psych-test-card daw-psych-test-card--complete">
+                        <div class="daw-psych-test-icon" aria-hidden="true">&#9432;</div>
+                        <h1>Tes IQ Belum Dimulai</h1>
+                        <p>Persiapan Assesment dilakukan satu kali dari beranda psikotes sebelum tes pertama.</p>
+                        <a class="daw-psych-test-button" href="<?= esc_url( $psychotest_home_url ) ?>">Kembali ke Beranda Psikotes &rarr;</a>
+                    </section>
+                </div>
             <?php else : ?>
                 <div class="daw-exam-layout">
                     <div class="daw-exam-primary">
@@ -68,6 +76,17 @@ foreach ( $questions as $question_index => $question ) {
                                 <p class="daw-iq-assessment__save-status" data-iq-save-status role="status">Jawaban disimpan otomatis.</p>
                             </div>
                             <p class="daw-exam-card__instructions"><?= esc_html( $view['test']['instructions'] ) ?></p>
+                            <nav class="daw-exam-navigator" aria-label="Navigator soal">
+                                <div class="daw-exam-navigator__heading">
+                                    <strong>Navigator Soal</strong>
+                                    <span><span data-exam-answered-count>0</span> dari <?= esc_html( (string) $question_count ) ?> terjawab</span>
+                                </div>
+                                <div class="daw-exam-navigator__buttons">
+                                    <?php foreach ( $questions as $question_index => $question ) : ?>
+                                        <button type="button" data-exam-question-nav="<?= esc_attr( (string) $question_index ) ?>" aria-label="Buka soal <?= esc_attr( (string) ( $question_index + 1 ) ) ?>"><?= esc_html( (string) ( $question_index + 1 ) ) ?></button>
+                                    <?php endforeach; ?>
+                                </div>
+                            </nav>
                             <form method="post" action="<?= esc_url( recruitment_get_public_url( 'psych-iq', $psychotest_home_args ) ) ?>" data-iq-form>
                                 <?php wp_nonce_field( 'recruitment_iq_advance' ); ?>
                                 <input type="hidden" name="iq_action" value="advance">
@@ -117,17 +136,6 @@ foreach ( $questions as $question_index => $question ) {
                                     <button type="submit" class="daw-psych-test-button" data-exam-finish hidden>Selesaikan subtes &rarr;</button>
                                 </div>
                             </form>
-                            <nav class="daw-exam-navigator" aria-label="Navigator soal">
-                                <div class="daw-exam-navigator__heading">
-                                    <strong>Navigator Soal</strong>
-                                    <span><span data-exam-answered-count>0</span> dari <?= esc_html( (string) $question_count ) ?> terjawab</span>
-                                </div>
-                                <div class="daw-exam-navigator__buttons">
-                                    <?php foreach ( $questions as $question_index => $question ) : ?>
-                                        <button type="button" data-exam-question-nav="<?= esc_attr( (string) $question_index ) ?>" aria-label="Buka soal <?= esc_attr( (string) ( $question_index + 1 ) ) ?>"><?= esc_html( (string) ( $question_index + 1 ) ) ?></button>
-                                    <?php endforeach; ?>
-                                </div>
-                            </nav>
                         </section>
                     </div>
                     <?php require recruitment_get_plugin_path( 'public/components/psychotest-proctoring-watch.php' ); ?>

@@ -10,6 +10,23 @@
  */
 
 // ---------------------------------------------------------------------------
+// WordPress time constants — fallback agar helpers.php aman di luar WordPress
+// ---------------------------------------------------------------------------
+
+if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
+    define( 'MINUTE_IN_SECONDS', 60 );
+}
+if ( ! defined( 'HOUR_IN_SECONDS' ) ) {
+    define( 'HOUR_IN_SECONDS', 3600 );
+}
+if ( ! defined( 'DAY_IN_SECONDS' ) ) {
+    define( 'DAY_IN_SECONDS', 86400 );
+}
+if ( ! defined( 'WEEK_IN_SECONDS' ) ) {
+    define( 'WEEK_IN_SECONDS', 604800 );
+}
+
+// ---------------------------------------------------------------------------
 // Plugin helper functions
 // ---------------------------------------------------------------------------
 
@@ -651,13 +668,19 @@ function recruitment_start_applicant_session( array $account, bool $remember = f
 
 function recruitment_get_assessment_user_id(): int {
     $applicant = recruitment_get_current_applicant();
-    if ( is_array( $applicant ) && ctype_digit( (string) ( $applicant['profile_id'] ?? '' ) ) ) {
-        return absint( $applicant['profile_id'] );
+    if ( is_array( $applicant ) ) {
+        $profile_id = $applicant['profile_id'] ?? $applicant['id'] ?? null;
+        if ( null !== $profile_id && ctype_digit( (string) $profile_id ) && (int) $profile_id > 0 ) {
+            return absint( $profile_id );
+        }
     }
 
     if ( is_user_logged_in() ) {
         $user = wp_get_current_user();
         if ( in_array( 'daw_applicant', (array) $user->roles, true ) ) {
+            return absint( $user->ID );
+        }
+        if ( function_exists( 'current_user_can' ) && ( current_user_can( 'manage_options' ) || current_user_can( 'manage_recruitment' ) ) ) {
             return absint( $user->ID );
         }
     }
@@ -670,17 +693,65 @@ function recruitment_get_assessment_user_id(): int {
  *
  * @return mixed
  */
-function recruitment_get_assessment_state( int $user_id, string $key ) {
+function recruitment_get_assessment_state( int $user_id, string $key, int $application_id = 0 ) {
+    static $resolving_app_id = false;
+    if ( $application_id < 1 && ! $resolving_app_id ) {
+        $resolving_app_id = true;
+        $application_id = recruitment_get_psychotest_application_id();
+        $resolving_app_id = false;
+    }
+
     $applicant = recruitment_get_current_applicant();
     if ( is_array( $applicant ) && $user_id === absint( $applicant['profile_id'] ?? 0 ) ) {
-        $option_name = recruitment_assessment_option_name( $user_id, $key );
-        return get_option( $option_name, null );
+        if ( $application_id > 0 ) {
+            $scoped_name = recruitment_assessment_option_name( $user_id, $key, $application_id );
+            $scoped_val = get_option( $scoped_name, null );
+            if ( null !== $scoped_val ) {
+                return $scoped_val;
+            }
+        }
+
+        $legacy_name = recruitment_assessment_option_name( $user_id, $key );
+        $legacy_val = get_option( $legacy_name, null );
+        if ( null !== $legacy_val ) {
+            if ( $application_id > 0 ) {
+                $saved_app_id = absint( is_array( $legacy_val ) ? ( $legacy_val['application_id'] ?? 0 ) : 0 );
+                if ( $saved_app_id > 0 && $saved_app_id !== $application_id ) {
+                    return null;
+                }
+                if ( $saved_app_id < 1 ) {
+                    return null;
+                }
+            }
+            return $legacy_val;
+        }
+
+        return null;
     }
 
     if ( is_user_logged_in() && $user_id === get_current_user_id() ) {
         $user = wp_get_current_user();
         if ( in_array( 'daw_applicant', (array) $user->roles, true ) ) {
-            return get_user_meta( $user_id, $key, true );
+            if ( $application_id > 0 ) {
+                $scoped_meta = get_user_meta( $user_id, $key . '_' . $application_id, true );
+                if ( '' !== $scoped_meta && null !== $scoped_meta && false !== $scoped_meta ) {
+                    return $scoped_meta;
+                }
+            }
+            $legacy_val = get_user_meta( $user_id, $key, true );
+            if ( '' !== $legacy_val && null !== $legacy_val && false !== $legacy_val ) {
+                if ( $application_id > 0 ) {
+                    $saved_app_id = absint( is_array( $legacy_val ) ? ( $legacy_val['application_id'] ?? 0 ) : 0 );
+                    if ( $saved_app_id > 0 && $saved_app_id !== $application_id ) {
+                        return null;
+                    }
+                    if ( $saved_app_id < 1 ) {
+                        return null;
+                    }
+                }
+                return $legacy_val;
+            }
+            return null;
         }
     }
 
@@ -688,14 +759,18 @@ function recruitment_get_assessment_state( int $user_id, string $key ) {
 }
 
 /**
- * Check that saved assessment progress belongs to the current candidate.
+ * Check that saved assessment progress belongs to the current candidate and application.
  *
  * @param mixed $state
  */
-function recruitment_assessment_state_matches_candidate( $state, int $candidate_id ): bool {
-    return $candidate_id > 0
-        && is_array( $state )
-        && (int) ( $state['candidate_id'] ?? 0 ) === $candidate_id;
+function recruitment_assessment_state_matches_candidate( $state, int $candidate_id, int $application_id = 0 ): bool {
+    if ( $candidate_id < 1 || ! is_array( $state ) || (int) ( $state['candidate_id'] ?? 0 ) !== $candidate_id ) {
+        return false;
+    }
+    if ( $application_id > 0 ) {
+        return absint( $state['application_id'] ?? 0 ) === $application_id;
+    }
+    return true;
 }
 
 function recruitment_is_iq_assessment_complete_for_application( int $candidate_id, int $application_id ): bool {
@@ -703,12 +778,8 @@ function recruitment_is_iq_assessment_complete_for_application( int $candidate_i
         return false;
     }
 
-    $state = get_option(
-        recruitment_assessment_option_name( $candidate_id, 'recruitment_iq_assessment' ),
-        null
-    );
-    return recruitment_assessment_state_matches_candidate( $state, $candidate_id )
-        && absint( $state['application_id'] ?? 0 ) === $application_id
+    $state = recruitment_get_assessment_state( $candidate_id, 'recruitment_iq_assessment', $application_id );
+    return recruitment_assessment_state_matches_candidate( $state, $candidate_id, $application_id )
         && 'complete' === (string) ( $state['status'] ?? '' );
 }
 
@@ -723,13 +794,9 @@ function recruitment_get_psychotest_result_ids_for_application( int $candidate_i
     }
 
     $result_ids = [];
-    $iq_state = get_option(
-        recruitment_assessment_option_name( $candidate_id, 'recruitment_iq_assessment' ),
-        null
-    );
+    $iq_state = recruitment_get_assessment_state( $candidate_id, 'recruitment_iq_assessment', $application_id );
     if (
-        recruitment_assessment_state_matches_candidate( $iq_state, $candidate_id )
-        && absint( $iq_state['application_id'] ?? 0 ) === $application_id
+        recruitment_assessment_state_matches_candidate( $iq_state, $candidate_id, $application_id )
     ) {
         foreach ( (array) ( $iq_state['tests'] ?? [] ) as $test ) {
             $result_id = absint( is_array( $test ) ? ( $test['result_id'] ?? 0 ) : 0 );
@@ -745,13 +812,9 @@ function recruitment_get_psychotest_result_ids_for_application( int $candidate_i
         }
     }
 
-    $pauli_state = get_option(
-        recruitment_assessment_option_name( $candidate_id, 'recruitment_pauli_assessment' ),
-        null
-    );
+    $pauli_state = recruitment_get_assessment_state( $candidate_id, 'recruitment_pauli_assessment', $application_id );
     if (
-        recruitment_assessment_state_matches_candidate( $pauli_state, $candidate_id )
-        && absint( $pauli_state['application_id'] ?? 0 ) === $application_id
+        recruitment_assessment_state_matches_candidate( $pauli_state, $candidate_id, $application_id )
         && 'complete' === (string) ( $pauli_state['status'] ?? '' )
     ) {
         $result_id = absint( $pauli_state['result_id'] ?? 0 );
@@ -760,13 +823,9 @@ function recruitment_get_psychotest_result_ids_for_application( int $candidate_i
         }
     }
 
-    $personality_state = get_option(
-        recruitment_assessment_option_name( $candidate_id, 'recruitment_personality_assessment' ),
-        null
-    );
+    $personality_state = recruitment_get_assessment_state( $candidate_id, 'recruitment_personality_assessment', $application_id );
     if (
-        recruitment_assessment_state_matches_candidate( $personality_state, $candidate_id )
-        && absint( $personality_state['application_id'] ?? 0 ) === $application_id
+        recruitment_assessment_state_matches_candidate( $personality_state, $candidate_id, $application_id )
     ) {
         foreach ( (array) ( $personality_state['tests'] ?? [] ) as $test ) {
             if ( ! is_array( $test ) || 'complete' !== (string) ( $test['status'] ?? '' ) ) {
@@ -783,25 +842,66 @@ function recruitment_get_psychotest_result_ids_for_application( int $candidate_i
 }
 
 function recruitment_get_psychotest_application_id(): int {
-    foreach ( [ $_POST['application_id'] ?? null, $_GET['application_id'] ?? null ] as $value ) {
-        if ( is_scalar( $value ) && ctype_digit( (string) $value ) && (int) $value > 0 ) {
-            return (int) $value;
-        }
+    static $is_resolving = false;
+    if ( $is_resolving ) {
+        return 0;
     }
+    $is_resolving = true;
 
-    $candidate_id = recruitment_get_assessment_user_id();
-    foreach ( [ 'recruitment_iq_assessment', 'recruitment_pauli_assessment', 'recruitment_personality_assessment' ] as $key ) {
-        $state = recruitment_get_assessment_state( $candidate_id, $key );
-        if (
-            recruitment_assessment_state_matches_candidate( $state, $candidate_id )
-            && ctype_digit( (string) ( $state['application_id'] ?? '' ) )
-            && (int) $state['application_id'] > 0
-        ) {
-            return (int) $state['application_id'];
+    try {
+        foreach ( [ $_POST['application_id'] ?? null, $_GET['application_id'] ?? null ] as $value ) {
+            if ( is_scalar( $value ) && ctype_digit( (string) $value ) && (int) $value > 0 ) {
+                return (int) $value;
+            }
         }
-    }
 
-    return 0;
+        $applicant = recruitment_get_current_applicant();
+        if ( is_array( $applicant ) && ! empty( $applicant['id'] ) ) {
+            $database = new Recruitment_Database();
+            $applications = $database->get_applicant_applications( (string) $applicant['id'] );
+            if ( ! $database->has_error() && is_array( $applications ) ) {
+                foreach ( $applications as $app ) {
+                    $latest_stage = (string) ( $app['latest_stage'] ?? $app['status'] ?? '' );
+                    $stage_key = strtolower( trim( preg_replace( '/[^a-z0-9]+/i', '_', $latest_stage ), '_' ) );
+                    $final_status = strtoupper( trim( (string) ( $app['final_status'] ?? '' ) ) );
+                    $is_psychotest_stage = (
+                        false !== strpos( $stage_key, 'psikotes' )
+                        || false !== strpos( $stage_key, 'psycholog' )
+                        || 'tes_psikologi' === $stage_key
+                    ) && ! in_array( $final_status, [ 'DITERIMA', 'DITOLAK', 'ACCEPTED', 'REJECTED' ], true );
+
+                    if ( $is_psychotest_stage && ! empty( $app['id'] ) ) {
+                        return (int) $app['id'];
+                    }
+                }
+            }
+        }
+
+        $candidate_id = recruitment_get_assessment_user_id();
+        if ( $candidate_id > 0 ) {
+            foreach ( [ 'recruitment_iq_assessment', 'recruitment_pauli_assessment', 'recruitment_personality_assessment' ] as $key ) {
+                $legacy_name = recruitment_assessment_option_name( $candidate_id, $key );
+                $state = get_option( $legacy_name, null );
+                if ( ! is_array( $state ) && is_user_logged_in() ) {
+                    $state = get_user_meta( $candidate_id, $key, true );
+                }
+                if (
+                    recruitment_assessment_state_matches_candidate( $state, $candidate_id )
+                    && ctype_digit( (string) ( $state['application_id'] ?? '' ) )
+                    && (int) $state['application_id'] > 0
+                ) {
+                    $app_id = (int) $state['application_id'];
+                    if ( recruitment_applicant_psychotest_stage_status( (string) $app_id ) ) {
+                        return $app_id;
+                    }
+                }
+            }
+        }
+
+        return 0;
+    } finally {
+        $is_resolving = false;
+    }
 }
 
 function recruitment_require_psychotest_preparation( int $application_id ): void {
@@ -832,15 +932,38 @@ function recruitment_require_psychotest_preparation( int $application_id ): void
  *
  * @param mixed $value
  */
-function recruitment_update_assessment_state( int $user_id, string $key, $value ): bool {
+function recruitment_update_assessment_state( int $user_id, string $key, $value, int $application_id = 0 ): bool {
+    if ( $application_id < 1 ) {
+        $application_id = absint( is_array( $value ) ? ( $value['application_id'] ?? 0 ) : 0 );
+        if ( $application_id < 1 ) {
+            $application_id = recruitment_get_psychotest_application_id();
+        }
+    }
+
+    if ( is_array( $value ) && $application_id > 0 && empty( $value['application_id'] ) ) {
+        $value['application_id'] = $application_id;
+    }
+
     $applicant = recruitment_get_current_applicant();
     if ( is_array( $applicant ) && $user_id === absint( $applicant['profile_id'] ?? 0 ) ) {
+        $success = true;
+        if ( $application_id > 0 ) {
+            $scoped_name = recruitment_assessment_option_name( $user_id, $key, $application_id );
+            $existing_scoped = get_option( $scoped_name, null );
+            $saved_scoped = null === $existing_scoped
+                ? add_option( $scoped_name, $value, '', false )
+                : update_option( $scoped_name, $value, false );
+            $success = $saved_scoped || get_option( $scoped_name, null ) === $value;
+        }
+
         $option_name = recruitment_assessment_option_name( $user_id, $key );
         $existing = get_option( $option_name, null );
         $saved = null === $existing
             ? add_option( $option_name, $value, '', false )
             : update_option( $option_name, $value, false );
-        if ( $saved || get_option( $option_name, null ) === $value ) {
+        $success = $success && ( $saved || get_option( $option_name, null ) === $value );
+
+        if ( $success ) {
             return true;
         }
         wp_die( esc_html__( 'Kemajuan tes gagal disimpan. Jawaban tidak akan dianggap tersimpan; silakan coba kembali.', 'recruitment-plugin' ), '', [ 'response' => 500 ] );
@@ -850,8 +973,10 @@ function recruitment_update_assessment_state( int $user_id, string $key, $value 
     if ( is_user_logged_in() && $user_id === get_current_user_id() ) {
         $user = wp_get_current_user();
         if ( in_array( 'daw_applicant', (array) $user->roles, true ) ) {
-            $saved = update_user_meta( $user_id, $key, $value );
-            if ( $saved || get_user_meta( $user_id, $key, true ) === $value ) {
+            $meta_key = $application_id > 0 ? $key . '_' . $application_id : $key;
+            $saved = update_user_meta( $user_id, $meta_key, $value );
+            update_user_meta( $user_id, $key, $value );
+            if ( $saved || get_user_meta( $user_id, $meta_key, true ) === $value ) {
                 return true;
             }
             wp_die( esc_html__( 'Kemajuan tes gagal disimpan. Jawaban tidak akan dianggap tersimpan; silakan coba kembali.', 'recruitment-plugin' ), '', [ 'response' => 500 ] );
@@ -863,7 +988,10 @@ function recruitment_update_assessment_state( int $user_id, string $key, $value 
     return false;
 }
 
-function recruitment_assessment_option_name( int $user_id, string $key ): string {
+function recruitment_assessment_option_name( int $user_id, string $key, int $application_id = 0 ): string {
+    if ( $application_id > 0 ) {
+        return 'daw_assessment_' . $user_id . '_' . $application_id . '_' . substr( hash( 'sha256', $key ), 0, 16 );
+    }
     return 'daw_assessment_' . $user_id . '_' . substr( hash( 'sha256', $key ), 0, 20 );
 }
 
@@ -877,12 +1005,17 @@ function recruitment_psychotest_consent_key( string $test_key, int $application_
 }
 
 function recruitment_grant_psychotest_consent( string $test_key, int $application_id = 0 ): bool {
-    if ( recruitment_get_assessment_user_id() < 1 ) {
-        return false;
+    $user_id = recruitment_get_assessment_user_id();
+    if ( $user_id < 1 ) {
+        if ( recruitment_is_ui_preview() ) {
+            $user_id = 1;
+        } else {
+            return false;
+        }
     }
     $consent_key = recruitment_psychotest_consent_key( $test_key, $application_id );
-    return set_transient( $consent_key, true, 10 * MINUTE_IN_SECONDS )
-        || true === get_transient( $consent_key );
+    $saved = set_transient( $consent_key, true, 10 * MINUTE_IN_SECONDS );
+    return $saved || ! empty( get_transient( $consent_key ) );
 }
 
 function recruitment_consume_psychotest_consent( string $test_key, int $application_id = 0 ): bool {

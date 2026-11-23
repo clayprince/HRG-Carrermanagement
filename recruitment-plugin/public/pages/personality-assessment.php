@@ -87,6 +87,22 @@ foreach ( $questions as $question_index => $question ) {
                             </div>
                             <p class="daw-exam-card__instructions"><?= esc_html( $view['instructions'] ) ?></p>
                             <p class="daw-personality-assessment__reminder" data-personality-reminder role="status" hidden></p>
+                            <nav class="daw-exam-navigator" aria-label="Navigator soal">
+                                <div class="daw-exam-navigator__heading">
+                                    <strong>Navigator Soal</strong>
+                                    <span><span data-exam-answered-count><?= esc_html( (string) $view['answered_count'] ) ?></span> dari <?= esc_html( (string) $question_count ) ?> terjawab</span>
+                                </div>
+                                <div class="daw-exam-navigator__buttons">
+                                    <?php foreach ( $questions as $question_index => $question ) :
+                                        $answer = (array) ( $question['answer'] ?? [] );
+                                        $answered = 'disc' === $view['test_key']
+                                            ? isset( $answer['most'], $answer['least'] ) && (string) $answer['most'] !== (string) $answer['least']
+                                            : isset( $answer['choice'] );
+                                        ?>
+                                        <button type="button" data-exam-question-nav="<?= esc_attr( (string) $question_index ) ?>" aria-label="Buka soal <?= esc_attr( (string) ( $question_index + 1 ) ) ?>"<?= $answered ? ' class="is-answered"' : '' ?>><?= esc_html( (string) ( $question_index + 1 ) ) ?></button>
+                                    <?php endforeach; ?>
+                                </div>
+                            </nav>
 
                             <form method="post" action="<?= esc_url( recruitment_get_public_url( 'psych-personality', [ 'test' => $view['test_key'] ] ) ) ?>" data-personality-form>
                                 <?php wp_nonce_field( 'recruitment_personality_complete_' . $view['test_key'] ); ?>
@@ -129,22 +145,6 @@ foreach ( $questions as $question_index => $question ) {
                                     <button type="submit" class="daw-recruitment__button" data-exam-finish hidden>Selesaikan Tes &rarr;</button>
                                 </div>
                             </form>
-                            <nav class="daw-exam-navigator" aria-label="Navigator soal">
-                                <div class="daw-exam-navigator__heading">
-                                    <strong>Navigator Soal</strong>
-                                    <span><span data-exam-answered-count><?= esc_html( (string) $view['answered_count'] ) ?></span> dari <?= esc_html( (string) $question_count ) ?> terjawab</span>
-                                </div>
-                                <div class="daw-exam-navigator__buttons">
-                                    <?php foreach ( $questions as $question_index => $question ) :
-                                        $answer = (array) ( $question['answer'] ?? [] );
-                                        $answered = 'disc' === $view['test_key']
-                                            ? isset( $answer['most'], $answer['least'] ) && (string) $answer['most'] !== (string) $answer['least']
-                                            : isset( $answer['choice'] );
-                                        ?>
-                                        <button type="button" data-exam-question-nav="<?= esc_attr( (string) $question_index ) ?>" aria-label="Buka soal <?= esc_attr( (string) ( $question_index + 1 ) ) ?>"<?= $answered ? ' class="is-answered"' : '' ?>><?= esc_html( (string) ( $question_index + 1 ) ) ?></button>
-                                    <?php endforeach; ?>
-                                </div>
-                            </nav>
                         </section>
                     </div>
                     <?php require recruitment_get_plugin_path( 'public/components/psychotest-proctoring-watch.php' ); ?>

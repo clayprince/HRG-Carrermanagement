@@ -22,6 +22,7 @@ class Recruitment_Admin {
 		add_action( 'admin_post_daw_assign_user_department', [ $this, 'handle_user_department_assignment' ] );
 		add_action( 'admin_post_daw_save_hr_interview', [ $this, 'handle_hr_interview_save' ] );
 		add_action( 'wp_ajax_daw_save_interview_schedule', [ $this, 'handle_interview_schedule_save_ajax' ] );
+		add_action( 'wp_ajax_daw_delete_interview_schedule', [ $this, 'handle_interview_schedule_delete_ajax' ] );
 		add_action( 'admin_post_daw_send_application_status_email', [ $this, 'handle_application_status_email' ] );
 		add_action( 'admin_post_daw_update_psychotest_attendance_time', [ $this, 'handle_psychotest_attendance_time_update' ] );
 		add_action( 'admin_post_daw_save_offline_psychotest', [ $this, 'handle_save_offline_psychotest' ] );
@@ -398,7 +399,7 @@ class Recruitment_Admin {
 		$vacancy_id = absint( $_POST['vacancy_id'] ?? 0 );
 		$status = sanitize_key( wp_unslash( $_POST['status'] ?? '' ) );
 		check_admin_referer( 'daw_set_vacancy_status_' . $vacancy_id );
-		if ( ! $this->can_manage_vacancy( $vacancy_id ) || ! in_array( $status, [ 'published', 'draft', 'closed', 'archived' ], true ) ) {
+		if ( ! $this->can_manage_vacancy( $vacancy_id ) || ! in_array( $status, [ 'published', 'draft', 'closed', 'filled', 'archived' ], true ) ) {
 			wp_die( esc_html__( 'Data status lowongan tidak valid.', 'recruitment-plugin' ) );
 		}
 		if ( 'published' === $status && '1' === (string) get_post_meta( $vacancy_id, '_daw_vacancy_filled', true ) ) {
@@ -724,6 +725,9 @@ class Recruitment_Admin {
 			$request['updated_at'] = current_time( 'mysql' );
 			$requests[ $request_code ] = $request;
 			update_user_meta( $owner_id, 'daw_department_job_requests', $requests );
+			try {
+				( new Recruitment_Database() )->update_job_request_status( $request_code, $status, $note );
+			} catch ( Throwable $t ) {}
 		} else {
 			$demo_statuses = get_option( 'daw_demo_department_request_statuses', [] );
 			$demo_statuses = is_array( $demo_statuses ) ? $demo_statuses : [];
@@ -1476,6 +1480,19 @@ class Recruitment_Admin {
 		check_admin_referer( 'daw_download_offline_psychotest_analysis_' . $candidate_id );
 
 		$database = new Recruitment_Database();
+		if ( $application_id < 1 ) {
+			$candidate_apps = $database->get_applicant_applications( (string) $candidate_id );
+			if ( ! empty( $candidate_apps ) ) {
+				$chosen_app = $candidate_apps[0];
+				foreach ( $candidate_apps as $c_app ) {
+					if ( 'PSIKOTES' === strtoupper( (string) ( $c_app['status'] ?? '' ) ) ) {
+						$chosen_app = $c_app;
+						break;
+					}
+				}
+				$application_id = absint( $chosen_app['id'] ?? 0 );
+			}
+		}
 		$report = $application_id > 0 ? $database->get_admin_application_profile( (string) $application_id ) : null;
 		$profile = $database->get_admin_applicant( (string) $candidate_id );
 
@@ -1672,6 +1689,19 @@ class Recruitment_Admin {
 		check_admin_referer( 'daw_download_assessment_report_' . $candidate_id );
 
 		$database = new Recruitment_Database();
+		if ( $application_id < 1 ) {
+			$candidate_apps = $database->get_applicant_applications( (string) $candidate_id );
+			if ( ! empty( $candidate_apps ) ) {
+				$chosen_app = $candidate_apps[0];
+				foreach ( $candidate_apps as $c_app ) {
+					if ( 'PSIKOTES' === strtoupper( (string) ( $c_app['status'] ?? '' ) ) ) {
+						$chosen_app = $c_app;
+						break;
+					}
+				}
+				$application_id = absint( $chosen_app['id'] ?? 0 );
+			}
+		}
 		$report = $application_id > 0 ? $database->get_admin_application_profile( (string) $application_id ) : null;
 		$profile = $database->get_admin_applicant( (string) $candidate_id );
 
@@ -1963,6 +1993,10 @@ class Recruitment_Admin {
 	}
 
 	public function handle_interview_schedule_save_ajax(): void {
+		if ( ! current_user_can( 'manage_recruitment' ) && ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( [ 'message' => 'Anda tidak memiliki izin untuk mengelola jadwal wawancara.' ], 403 );
+		}
+		check_ajax_referer( 'daw_save_interview_schedule', 'nonce' );
 
 		$dates_json = $_POST['dates'] ?? '';
 		$slots_json = $_POST['slots'] ?? '';
@@ -2020,13 +2054,39 @@ class Recruitment_Admin {
 			'invalid_schedule_data' => 'Periksa kembali tanggal, kapasitas, dan detail setiap slot.',
 			'overlapping_slots' => 'Waktu antar-slot tidak boleh saling tumpang tindih.',
 			'schedule_already_exists' => 'Tanggal tersebut sudah memiliki jadwal. Gunakan tombol Edit jadwal pada daftar jadwal tersimpan.',
-			'booked_slot_cannot_remove' => 'Slot yang sudah dipesan tidak dapat dihapus.',
+			'booked_slot_cannot_remove' => 'Slot tidak dapat dihapus karena masih ada bookingan interview yang belum selesai.',
 			'booked_slot_time_locked' => 'Waktu slot yang sudah dipesan tidak dapat diubah.',
 			'capacity_below_bookings' => 'Kapasitas slot tidak boleh lebih kecil dari jumlah peserta yang sudah memesan.',
 			'schedule_interviewer_schema_unavailable' => 'Jalankan migrasi 020 untuk menambahkan nama pewawancara sebelum menyimpan jadwal.',
 			'service_unavailable' => 'Jadwal gagal disimpan ke Oracle. Pastikan migrasi 018, 019, dan 020 telah diterapkan dan koneksi tersedia.',
 		][ $error ] ?? 'Jadwal gagal disimpan. Silakan coba kembali.';
 		wp_send_json_error( [ 'message' => $message ], in_array( $error, [ 'service_unavailable', 'schedule_interviewer_schema_unavailable' ], true ) ? 503 : 400 );
+	}
+
+	public function handle_interview_schedule_delete_ajax(): void {
+		if ( ! current_user_can( 'manage_recruitment' ) && ! current_user_can( 'manage_options' ) && ! current_user_can( 'manage_user_department' ) ) {
+			wp_send_json_error( [ 'message' => 'Anda tidak memiliki izin untuk mengelola jadwal wawancara.' ], 403 );
+		}
+		check_ajax_referer( 'daw_save_interview_schedule', 'nonce' );
+
+		$interview_type = isset( $_POST['interview_type'] ) && is_scalar( $_POST['interview_type'] )
+			? strtoupper( sanitize_key( wp_unslash( (string) $_POST['interview_type'] ) ) )
+			: '';
+		$date = isset( $_POST['date'] ) && is_scalar( $_POST['date'] )
+			? sanitize_text_field( wp_unslash( (string) $_POST['date'] ) )
+			: '';
+
+		if ( ! in_array( $interview_type, [ 'HR', 'USER' ], true ) || ! preg_match( '/\A\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\z/', $date ) ) {
+			wp_send_json_error( [ 'message' => 'Data jadwal yang akan dihapus tidak valid.' ], 400 );
+		}
+
+		$result = ( new Recruitment_Database() )->delete_interview_schedule( $interview_type, $date );
+		if ( ! empty( $result['success'] ) ) {
+			wp_send_json_success( [ 'message' => 'Jadwal berhasil dihapus.' ] );
+		}
+
+		$message = $result['message'] ?? 'Jadwal gagal dihapus dari database.';
+		wp_send_json_error( [ 'message' => $message ], 400 );
 	}
 
 	public function render_user_management(): void {

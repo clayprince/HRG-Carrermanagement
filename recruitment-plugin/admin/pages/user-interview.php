@@ -27,7 +27,6 @@ $stats = [
     'passed'      => 0,
     'failed'      => 0,
 ];
-$unverified_interview_count = 0;
 
 foreach ( $applications as $app ) {
     $raw_status = strtoupper( (string) ( $app['status'] ?? 'SUBMITTED' ) );
@@ -35,14 +34,9 @@ foreach ( $applications as $app ) {
     $has_result = '' !== $selection_status;
     $is_passed = in_array( $selection_status, [ 'Lolos Wawancara User', 'Lolos' ], true );
     $is_failed = in_array( $selection_status, [ 'Tidak Lolos Wawancara User', 'Tidak Lolos' ], true );
-    $hr_passed = 'LOLOS' === strtoupper( trim( (string) ( $app['hr_result'] ?? '' ) ) );
-    $has_department_assignment = (int) ( $app['department_account_id'] ?? 0 ) > 0;
-    $is_waiting = 'INTERVIEW_USER' === $raw_status && ! $has_result && $hr_passed && $has_department_assignment;
+    $is_waiting = 'INTERVIEW_USER' === $raw_status && ! $has_result;
 
     if ( ! $has_result && ! $is_waiting ) {
-        if ( 'INTERVIEW_USER' === $raw_status ) {
-            $unverified_interview_count++;
-        }
         continue;
     }
 
@@ -306,9 +300,6 @@ if ( ! $selected_cand && 0 === $selected_application_id && 0 === $selected_candi
                 <div><h1>Wawancara User</h1><p>Kelola wawancara user (hiring manager) untuk kandidat yang lolos wawancara HR.</p></div>
                 <a class="daw-user-results__queue-link" href="<?= esc_url( $results_url ) ?>">Detail Hasil Wawancara User</a>
             </div>
-            <?php if ( $unverified_interview_count > 0 ) : ?>
-                <div class="notice notice-warning"><p><?= esc_html( number_format_i18n( $unverified_interview_count ) ) ?> lamaran berstatus Wawancara User tidak ditampilkan karena hasil HR belum lolos atau akun User Department belum ditetapkan. Tinjau lamaran tersebut sebelum melanjutkan; status Oracle tidak diubah otomatis.</p></div>
-            <?php endif; ?>
             <section class="daw-interview-screen__stats" aria-label="Ringkasan wawancara user">
                 <article class="is-waiting"><strong><?= esc_html( (string) $stats['waiting'] ) ?></strong><span>Menunggu Wawancara</span></article>
                 <article class="is-scheduled"><strong><?= esc_html( (string) $stats['interviewed'] ) ?></strong><span>Sudah Diwawancarai</span></article>
@@ -345,8 +336,8 @@ if ( ! $selected_cand && 0 === $selected_application_id && 0 === $selected_candi
                                         <td><?= esc_html( $candidate['region'] ) ?></td>
                                         <td><span class="daw-interview-screen__result"><?= esc_html( $candidate['hr_result'] ) ?></span></td>
                                         <td><?= esc_html( $candidate['interview_date'] ) ?></td>
-                                        <td><span class="daw-interview-screen__status <?= esc_attr( $candidate['status_class'] ) ?>"><?= esc_html( $candidate['status'] ) ?></span></td>
-                                        <td><a class="daw-interview-screen__action" href="<?= esc_url( add_query_arg( [ 'view' => 'notes', 'candidate_id' => $candidate['id'], 'application_id' => $candidate['application_id'] ], $list_url ) ) ?>">Lihat Hasil</a></td>
+                                        <td class="daw-interview-screen__td-status"><span class="daw-interview-screen__status <?= esc_attr( $candidate['status_class'] ) ?>"><?= esc_html( $candidate['status'] ) ?></span></td>
+                                        <td class="daw-interview-screen__td-action"><a class="daw-interview-screen__action" href="<?= esc_url( add_query_arg( [ 'view' => 'notes', 'candidate_id' => $candidate['id'], 'application_id' => $candidate['application_id'] ], $list_url ) ) ?>">Lihat Hasil</a></td>
                                     </tr>
                                 <?php endforeach; ?>
                             <?php else : ?>
