@@ -7,8 +7,14 @@ Desktop.ini
 # Editor / IDE Files
 .vscode/
 .idea/
+.history/
+.lh/
 *.sublime-project
 *.sublime-workspace
+
+# Backup folders & sync conflict duplicates
+*.backup-*
+* 2.*
 
 # Log files
 *.log

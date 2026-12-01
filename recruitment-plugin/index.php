@@ -103,7 +103,7 @@ if ( $page === 'login' && $_SERVER['REQUEST_METHOD'] === 'POST' ) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DAW Recruitment</title>
-    <link rel="stylesheet" href="<?= esc_url( recruitment_get_plugin_url( 'assets/css/public.css' ) ) ?>">
+    <link rel="stylesheet" href="<?= esc_url( recruitment_get_plugin_url( 'assets/css/public.css?v=' . ( file_exists( recruitment_get_plugin_path( 'assets/css/public.css' ) ) ? filemtime( recruitment_get_plugin_path( 'assets/css/public.css' ) ) : '1.0' ) ) ) ?>">
     <script src="<?= esc_url( recruitment_get_plugin_url( 'assets/js/public.js' ) ) ?>" defer></script>
     <?php if ( in_array( $page, [ 'login', 'dashboard', 'vacancies', 'applicants', 'applications', 'user-interview', 'interview-schedule', 'interview-schedule-user', 'settings' ], true ) ) : ?>
         <link rel="stylesheet" href="<?= esc_url( recruitment_get_plugin_url( 'assets/css/admin.css' ) ) ?>">

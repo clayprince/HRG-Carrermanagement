@@ -1333,17 +1333,23 @@ document.documentElement.classList.add("js");
       ? question.dataset.test
       : bank.dataset.filterTest || "iq";
 
+    const iqAliasMap = {
+      quantitative_reasoning: "iq_numbers",
+      spatial_ability: "iq_assembly",
+      verbal_analogy: "iq_words",
+      inductive_reasoning: "iq_abstraction",
+    };
+    const rawSubtest = question ? question.dataset.subtest || "" : "iq_numbers";
+    const resolvedSubtest = iqAliasMap[rawSubtest] || rawSubtest;
     const subtestSelect = form.querySelector("[data-question-subtest]");
     if (subtestSelect) {
-      subtestSelect.value = question
-        ? question.dataset.subtest || ""
-        : "verbal_analogy";
+      subtestSelect.value = resolvedSubtest;
     }
 
     questionSubtestValue.value = question
-      ? question.dataset.subtest || ""
+      ? resolvedSubtest
       : "iq" === test.value
-        ? "verbal_analogy"
+        ? "iq_numbers"
         : "";
     type.value = question
       ? question.dataset.type

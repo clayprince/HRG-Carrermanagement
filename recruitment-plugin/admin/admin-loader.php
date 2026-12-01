@@ -1703,13 +1703,20 @@ class Recruitment_Admin {
 			}
 		}
 		$report = $application_id > 0 ? $database->get_admin_application_profile( (string) $application_id ) : null;
-		$profile = $database->get_admin_applicant( (string) $candidate_id );
+		$resolved_kandidat_id = absint( $report['application']['candidate_id'] ?? 0 );
+		$profile = $database->get_admin_applicant( (string) ( $resolved_kandidat_id > 0 ? $resolved_kandidat_id : $candidate_id ) );
+
+		if ( ( ! is_array( $profile ) || empty( $profile['name'] ) ) && ! empty( $report['profile']['name'] ) ) {
+			$profile = $report['profile'];
+			$profile['profile_id'] = $resolved_kandidat_id > 0 ? $resolved_kandidat_id : $candidate_id;
+		}
 
 		if ( ! is_array( $profile ) || empty( $profile['name'] ) ) {
 			wp_die( esc_html__( 'Data kandidat tidak ditemukan.', 'recruitment-plugin' ), '', [ 'response' => 404 ] );
 		}
 
-		$breakdown = $database->get_candidate_psychotest_score_breakdown( $candidate_id );
+		$score_target_id = absint( $profile['profile_id'] ?? $resolved_kandidat_id ?: $candidate_id );
+		$breakdown = $database->get_candidate_psychotest_score_breakdown( $score_target_id );
 
 		require_once __DIR__ . '/../services/class-assessment-report-generator.php';
 		$generator = new Recruitment_Assessment_Report_Generator();

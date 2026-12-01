@@ -24,9 +24,7 @@ $jobs = array_values( array_filter( $jobs, static function ( array $job ) use ( 
 <div class="daw-recruitment">
     <?php require recruitment_get_plugin_path( 'public/components/header.php' ); ?>
     <section class="daw-recruitment__hero">
-        <div class="daw-recruitment__hero-placeholder" aria-label="Placeholder gambar workplace DAW">DAW workplace image</div>
         <div class="daw-recruitment__hero-inner">
-            <span class="daw-recruitment__eyebrow">Lowongan tersedia</span>
             <h1>Bangun Kariermu<br><span>Bersama DAW</span></h1>
             <p>Temukan peluang karier dan berkembang bersama PT. Daya Adicipta Wisesa, dealer resmi Honda di Indonesia Timur.</p>
             <div class="daw-recruitment__hero-actions"><a class="daw-recruitment__button" href="#daw-vacancies">Lihat Lowongan</a><a class="daw-recruitment__button daw-recruitment__button--outline" href="<?= esc_url( recruitment_get_public_url( recruitment_is_applicant_user() ? 'applicant-dashboard' : 'applicant-login' ) ) ?>">Akun Pelamar</a></div>

@@ -1,4 +1,12 @@
 <?php
+if ( ! (
+    ( function_exists( 'current_user_can' ) && ( current_user_can( 'manage_options' ) || current_user_can( 'manage_recruitment' ) ) )
+    || ( defined( 'RECRUITMENT_SANDBOX' ) && RECRUITMENT_SANDBOX )
+    || ! empty( $_GET['daw_screen_explorer'] )
+) ) {
+    return;
+}
+
 $screen_explorer_job_id = 0;
 foreach ( get_posts(
     [

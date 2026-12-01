@@ -28,7 +28,7 @@ $redirect_job_id = isset( $_GET['job_id'] ) && is_scalar( $_GET['job_id'] )
     : 0;
 $redirect_args = 'application-form' === $redirect_to && $redirect_job_id
     ? [ 'redirect_to' => $redirect_to, 'job_id' => $redirect_job_id ]
-    : ( 'account-profile' === $redirect_to ? [ 'redirect_to' => $redirect_to ] : [] );
+    : [];
 $applicant_profile = is_array( $registration_state['profile'] ?? null )
     ? $registration_state['profile']
     : [];

@@ -1231,12 +1231,9 @@ class Recruitment_Plugin {
                 : 0;
             return $job_id
                 ? recruitment_get_public_url( 'application-form', [ 'job_id' => $job_id ] )
-                : recruitment_get_public_url( 'account-profile' );
+                : recruitment_get_public_url( 'careers' );
         }
-        if ( 'account-profile' === $screen ) {
-            return recruitment_get_public_url( $screen );
-        }
-        return recruitment_get_public_url( 'account-profile' );
+        return recruitment_get_public_url( 'careers' );
     }
 
     public function handle_portal_login(): void {

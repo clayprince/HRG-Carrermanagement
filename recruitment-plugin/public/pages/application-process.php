@@ -175,13 +175,13 @@ $psychotest_pauli_state = $psychotest_assessment_user_id > 0
 $psychotest_personality_state = $psychotest_assessment_user_id > 0
     ? recruitment_get_assessment_state( $psychotest_assessment_user_id, 'recruitment_personality_assessment', $selected_application_id )
     : [];
-$psychotest_iq_state = recruitment_assessment_state_matches_candidate( $psychotest_iq_state, $psychotest_assessment_user_id, $selected_application_id )
+$psychotest_iq_state = recruitment_assessment_state_matches_candidate( $psychotest_iq_state, $psychotest_assessment_user_id, (int) $selected_application_id )
     ? $psychotest_iq_state
     : [];
-$psychotest_pauli_state = recruitment_assessment_state_matches_candidate( $psychotest_pauli_state, $psychotest_assessment_user_id, $selected_application_id )
+$psychotest_pauli_state = recruitment_assessment_state_matches_candidate( $psychotest_pauli_state, $psychotest_assessment_user_id, (int) $selected_application_id )
     ? $psychotest_pauli_state
     : [];
-$psychotest_personality_state = recruitment_assessment_state_matches_candidate( $psychotest_personality_state, $psychotest_assessment_user_id, $selected_application_id )
+$psychotest_personality_state = recruitment_assessment_state_matches_candidate( $psychotest_personality_state, $psychotest_assessment_user_id, (int) $selected_application_id )
     ? $psychotest_personality_state
     : [];
 $psychotest_personality_tests_state = is_array( $psychotest_personality_state['tests'] ?? null )

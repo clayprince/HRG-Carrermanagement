@@ -241,40 +241,32 @@
   color: #991b1b;
 }
 .daw-recruitment__hero {
-  background: var(--daw-charcoal);
+  background-color: var(--daw-charcoal);
+  background-image: url('../images/mainprofile_1920x650.jpg');
+  background-size: cover;
+  background-position: center right;
+  background-repeat: no-repeat;
   color: #fff;
   min-height: 480px;
   overflow: hidden;
   position: relative;
 }
 .daw-recruitment__hero::before {
-  background: linear-gradient(110deg, #1c1c1e 0%, #343438 55%, #4a2528 100%);
+  background: linear-gradient(90deg, rgba(20, 20, 22, 0.90) 0%, rgba(25, 25, 28, 0.72) 42%, rgba(25, 25, 28, 0.35) 100%);
   content: "";
   inset: 0;
-  opacity: 0.96;
   position: absolute;
+  z-index: 1;
 }
 .daw-recruitment__hero-placeholder {
-  align-items: center;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.28);
-  display: flex;
-  font-size: 11px;
-  letter-spacing: 0.16em;
-  position: absolute;
-  right: 7%;
-  text-transform: uppercase;
-  top: 18%;
-  transform: rotate(3deg);
-  width: 330px;
-  height: 230px;
-  justify-content: center;
+  display: none;
 }
 .daw-recruitment__hero-inner {
   margin: auto;
   max-width: 1180px;
   padding: 82px 24px 36px;
   position: relative;
+  z-index: 2;
 }
 .daw-recruitment__eyebrow {
   color: #ef6d82;
@@ -1913,61 +1905,6 @@
   color: var(--daw-charcoal);
   font-size: 12px;
 }
-.daw-recruitment--tracking .daw-recruitment__header {
-  height: 50px;
-  padding: 0 6%;
-}
-.daw-recruitment--tracking .daw-recruitment__brand,
-.daw-recruitment--tracking .daw-account-menu {
-  display: none;
-}
-.daw-recruitment--tracking .daw-recruitment__nav {
-  justify-content: center;
-  width: 100%;
-}
-.daw-recruitment--tracking .daw-recruitment__brand {
-  font-size: 12px;
-  gap: 7px;
-}
-.daw-recruitment--tracking .daw-recruitment__logo {
-  border-radius: 2px;
-  height: 22px;
-  width: 22px;
-}
-.daw-recruitment--tracking .daw-recruitment__brand small {
-  font-size: 8px;
-}
-.daw-recruitment--tracking .daw-recruitment__nav {
-  display: flex;
-}
-.daw-recruitment--tracking .daw-recruitment__nav a {
-  font-size: 11px;
-  padding: 6px;
-}
-.daw-recruitment--tracking .daw-recruitment__cta {
-  font-size: 11px;
-  margin-left: 0;
-  padding: 7px 13px;
-}
-.daw-recruitment--tracking .daw-account-menu {
-  margin-left: 0;
-}
-.daw-recruitment--tracking .daw-account-menu__toggle {
-  min-height: 28px;
-  padding: 3px 6px;
-}
-.daw-recruitment--tracking .daw-account-menu__avatar {
-  flex-basis: 20px;
-  font-size: 8px;
-  height: 20px;
-  width: 20px;
-}
-.daw-recruitment--tracking .daw-account-menu__label strong {
-  font-size: 8px;
-}
-.daw-recruitment--tracking .daw-account-menu__label small {
-  font-size: 7px;
-}
 .daw-account__main--tracking {
   max-width: none;
   min-height: 0;
@@ -2838,27 +2775,6 @@
     grid-template-columns: repeat(2, 1fr);
   }
 }
-@media (max-width: 600px) {
-  .daw-recruitment--tracking .daw-recruitment__header {
-    height: 52px;
-    padding: 0 16px;
-  }
-  .daw-recruitment--tracking .daw-recruitment__logo {
-    height: 24px;
-    width: 24px;
-  }
-  .daw-recruitment--tracking .daw-recruitment__brand {
-    font-size: 13px;
-  }
-  .daw-recruitment--tracking .daw-recruitment__brand small,
-  .daw-recruitment--tracking .daw-recruitment__nav {
-    display: none;
-  }
-  .daw-recruitment--tracking .daw-recruitment__cta {
-    font-size: 11px;
-    padding: 9px 10px;
-  }
-}
 
 .daw-account-auth__main--registration {
   font-size: 15px;
@@ -3599,87 +3515,105 @@ main > .daw-recruitment {
   margin-right: auto !important;
 }
 
-/* Hide default WordPress theme header on recruitment page */
-body:has(.daw-recruitment) header.wp-block-template-part,
-body:has(.daw-recruitment) .wp-site-blocks > header,
+/* =========================================================
+   HIDE WORDPRESS THEME HEADERS, FOOTERS & TEMPLATE PARTS
+   ========================================================= */
+body:has(.daw-recruitment) header:not([class*="daw-"]),
+body:has(.daw-recruitment) footer:not([class*="daw-"]),
+body:has(.daw-recruitment) .wp-block-template-part,
+body:has(.daw-recruitment) .wp-site-blocks > *:not(main),
+body:has(.daw-recruitment) .wp-block-query > *:not(.wp-block-post-template),
+body:has(.daw-recruitment) .wp-block-query-no-results,
+body:has(.daw-recruitment) .wp-block-query-pagination,
+body:has(.daw-recruitment) .wp-block-post-date,
+body:has(.daw-recruitment) .wp-block-post-author,
+body:has(.daw-recruitment) .wp-block-post-terms,
+body:has(.daw-recruitment) .wp-block-post-title,
+body:has(.daw-recruitment) .wp-block-post-featured-image,
+body:has(.daw-recruitment) .wp-block-heading:empty,
 body:has(.daw-recruitment) .wp-block-navigation,
-body:has(.daw-recruitment) .wp-block-site-title {
+body:has(.daw-recruitment) .wp-block-site-title,
+body:has(.daw-recruitment) .wp-block-site-tagline,
+body:has(.daw-recruitment) .wp-block-site-logo,
+body:has(.daw-recruitment) .site-footer,
+body:has(.daw-recruitment) #colophon,
+body:has(.daw-recruitment) .wp-site-footer {
   display: none !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
 }
 
-/* Remove default theme spacing */
-body:has(.daw-recruitment) .wp-site-blocks {
-  padding-top: 0 !important;
-}
-
-body:has(.daw-recruitment) main {
-  margin-top: 0 !important;
-  padding-top: 0 !important;
-}
-/* Remove empty space above Recruitment page */
+/* =========================================================
+   RESET SPACING ON THEME WRAPPERS & CONTAINERS (NO GAPS)
+   ========================================================= */
+html:has(.daw-recruitment),
 body:has(.daw-recruitment) {
-  margin-top: 0 !important;
-  padding-top: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  min-height: 100vh !important;
 }
 
 body:has(.daw-recruitment) .wp-site-blocks {
-  margin-top: 0 !important;
-  padding-top: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  min-height: 100vh !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 0 !important;
+  row-gap: 0 !important;
+  column-gap: 0 !important;
 }
 
-body:has(.daw-recruitment) main {
-  margin-top: 0 !important;
-  padding-top: 0 !important;
-}
-body:has(.daw-recruitment) .wp-block-post-content {
-  margin-top: 0 !important;
-  padding-top: 0 !important;
-}
-
-/* Twenty Twenty-Five wraps page content in a padded full-width group. */
-body:has(.daw-recruitment) main > .wp-block-group.alignfull {
-  padding-bottom: 0 !important;
-  padding-top: 0 !important;
-}
-
+body:has(.daw-recruitment) main:not([class*="daw-"]),
+body:has(.daw-recruitment) main.wp-block-group,
+body:has(.daw-recruitment) main > .wp-block-group,
+body:has(.daw-recruitment) main > .wp-block-group.alignfull,
+body:has(.daw-recruitment) .wp-block-query,
+body:has(.daw-recruitment) .wp-block-post-template,
+body:has(.daw-recruitment) .wp-block-post,
+body:has(.daw-recruitment) .wp-block-post-template > li,
+body:has(.daw-recruitment) .wp-block-post-template > li > .wp-block-group,
+body:has(.daw-recruitment) .wp-block-group.alignfull,
+body:has(.daw-recruitment) .wp-block-post-content,
 body:has(.daw-recruitment) .entry-content {
   margin-top: 0 !important;
-  padding-top: 0 !important;
-}
-/* =========================================================
-   FIX: REMOVE WHITE SPACE BELOW RECRUITMENT PAGE
-   ========================================================= */
-
-body:has(.daw-recruitment) {
-  margin: 0 !important;
-  padding: 0 !important;
-}
-
-/* Jadikan halaman recruitment memenuhi tinggi layar */
-body:has(.daw-recruitment) .wp-site-blocks {
-  min-height: 100vh !important;
-  padding-bottom: 0 !important;
   margin-bottom: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  gap: 0 !important;
 }
 
-/* Container utama recruitment */
+/* =========================================================
+   STICKY / FLUSH FOOTER FOR DAW RECRUITMENT
+   ========================================================= */
 body:has(.daw-recruitment) .daw-recruitment {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
+  width: 100% !important;
+  max-width: none !important;
+  min-width: 0 !important;
+  min-height: 100vh !important;
+  display: flex !important;
+  flex-direction: column !important;
   margin: 0 !important;
   padding: 0 !important;
 }
 
-/* Konten utama mengambil ruang yang tersedia */
-body:has(.daw-recruitment) .daw-recruitment > section {
+/* Konten utama fleksibel mengambil ruang yang dibutuhkan */
+body:has(.daw-recruitment) .daw-recruitment > section,
+body:has(.daw-recruitment) .daw-recruitment > main {
   flex-shrink: 0;
 }
 
-/* Footer custom DAW berada di bagian paling bawah */
-body:has(.daw-recruitment) .daw-recruitment > footer {
+/* Footer custom DAW menempel sempurna di bagian paling bawah */
+body:has(.daw-recruitment) .daw-recruitment > footer,
+body:has(.daw-recruitment) .daw-recruitment__footer {
   margin-top: auto !important;
   margin-bottom: 0 !important;
+  width: 100% !important;
 }
 
 .daw-recruitment--tracking {
@@ -4107,16 +4041,33 @@ body:has(.daw-recruitment) .daw-recruitment > footer {
   }
 }
 
-/* Hilangkan footer/theme wrapper bawaan WordPress */
-body:has(.daw-recruitment) .wp-site-blocks > footer {
+/* Hilangkan footer/theme wrapper bawaan WordPress & elemen sisa Query Loop */
+body:has(.daw-recruitment) footer:not([class*="daw-"]),
+body:has(.daw-recruitment) .wp-block-template-part,
+body:has(.daw-recruitment) .wp-site-blocks > *:not(main),
+body:has(.daw-recruitment) .wp-block-query > *:not(.wp-block-post-template),
+body:has(.daw-recruitment) .wp-block-query-no-results,
+body:has(.daw-recruitment) .wp-block-query-pagination,
+body:has(.daw-recruitment) .wp-block-post-date,
+body:has(.daw-recruitment) .wp-block-post-author,
+body:has(.daw-recruitment) .wp-block-post-terms,
+body:has(.daw-recruitment) .wp-block-post-title,
+body:has(.daw-recruitment) .wp-block-post-featured-image,
+body:has(.daw-recruitment) .wp-block-heading:empty,
+body:has(.daw-recruitment) .site-footer,
+body:has(.daw-recruitment) #colophon {
   display: none !important;
   height: 0 !important;
+  min-height: 0 !important;
+  max-height: 0 !important;
   margin: 0 !important;
   padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
 }
 
 /* Keep the plugin inside the viewport instead of including the scrollbar in its width. */
-body:has(.daw-recruitment) main,
+body:has(.daw-recruitment) main:not([class*="daw-"]),
 body:has(.daw-recruitment) main > .wp-block-query,
 body:has(.daw-recruitment) main .wp-block-post-content,
 body:has(.daw-recruitment) main .entry-content {
@@ -4128,8 +4079,13 @@ body:has(.daw-recruitment) main .entry-content {
 
 body:has(.daw-recruitment) main > .wp-block-heading:empty,
 body:has(.daw-recruitment) main > .wp-block-query,
+body:has(.daw-recruitment) main > .wp-block-query > ul,
+body:has(.daw-recruitment) main > .wp-block-query > ul > li,
 body:has(.daw-recruitment) main > .wp-block-query > ul > li > .wp-block-group {
   margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
 }
 
 body:has(.daw-recruitment) main > .wp-block-query > ul > li > .wp-block-group {
@@ -4154,6 +4110,28 @@ body:has(.daw-recruitment) .daw-recruitment {
   min-width: 0 !important;
   margin-left: 0 !important;
   margin-right: 0 !important;
+}
+
+body:has(.daw-recruitment) main.daw-account__main--tracking {
+  margin-left: auto !important;
+  margin-right: auto !important;
+  padding: 32px 24px 64px !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+body:has(.daw-recruitment) main.daw-account__main--tracking > .daw-account__heading {
+  display: flex !important;
+  align-items: flex-end !important;
+  justify-content: space-between !important;
+  gap: 16px !important;
+  margin-bottom: 24px !important;
+}
+
+@media (max-width: 600px) {
+  body:has(.daw-recruitment) main.daw-account__main--tracking {
+    padding: 20px 14px 36px !important;
+  }
 }
 
 body:has(.daw-recruitment) main.daw-account__main--tracking.daw-application-result {

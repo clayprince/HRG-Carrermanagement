@@ -29,7 +29,7 @@ class Recruitment_Assessment_Report_Generator {
         };
 
         // 1. Candidate Details
-        $candidate_id = absint( $profile['profile_id'] ?? $profile['id'] ?? 0 );
+        $candidate_id = absint( $report['application']['candidate_id'] ?? $profile['profile_id'] ?? $profile['id'] ?? 0 );
         $candidate_name = ucwords( strtolower( (string) ( $profile['name'] ?? 'Kandidat' ) ) );
         $gender = (string) ( $profile['gender'] ?? 'Laki-laki' );
         $email = (string) ( $profile['email'] ?? '—' );
@@ -131,8 +131,43 @@ class Recruitment_Assessment_Report_Generator {
             $activity_logs = array_merge( $activity_logs, $milestone_logs );
         }
 
-        // 5. Dynamic Subtests for Page 9
+        // 5. Dynamic Subtests for Page 9 + DISC & PAPI Kostick evaluation for Pages 10-16
         $subtests = $database->get_candidate_psychotest_subtests( $candidate_id );
+        require_once __DIR__ . '/class-psychotest-scoring-service.php';
+        $scorer = new Recruitment_Psychotest_Scoring_Service();
+        $tiki_sw = $scorer->evaluate_tiki_strengths_weaknesses( $subtests );
+        $personality_responses = $database->get_candidate_personality_responses( $candidate_id );
+        $disc_eval = $scorer->evaluate_disc(
+            $personality_responses['disc']['responses'] ?? [],
+            $candidate_name,
+            $disc_type
+        );
+        if ( ! empty( $disc_eval['has_data'] ) && ! empty( $disc_eval['type_label'] ) ) {
+            $disc_type = (string) $disc_eval['type_label'];
+        }
+        $papi_eval = $scorer->evaluate_papi( $personality_responses['papi']['responses'] ?? [] );
+        $disc_completed_date = ! empty( $personality_responses['disc']['completed_at'] )
+            ? (string) $personality_responses['disc']['completed_at']
+            : $completed_date;
+        $papi_completed_date = ! empty( $personality_responses['papi']['completed_at'] )
+            ? (string) $personality_responses['papi']['completed_at']
+            : $completed_date;
+
+        $psychograph = $scorer->evaluate_psychograph_and_lai(
+            $subtests,
+            $score_iq,
+            $disc_eval,
+            $papi_eval,
+            $candidate_name,
+            $score_total
+        );
+        $match_pct = (float) ( $psychograph['match_pct'] ?? $score_total );
+        if ( ! empty( $breakdown['has_data'] ) && $match_pct > 0 ) {
+            $score_total = $match_pct;
+            $recommendation = (string) ( $psychograph['recommendation'] ?? $recommendation );
+            $rec_color = 'Disarankan' === $recommendation ? '#059669' : ( 'Tidak Disarankan' === $recommendation ? '#dc2626' : '#d97706' );
+            $rec_badge_class = 'Disarankan' === $recommendation ? 'rec-green' : ( 'Tidak Disarankan' === $recommendation ? 'rec-red' : 'rec-yellow' );
+        }
 
         ob_start();
         ?>
@@ -418,59 +453,31 @@ class Recruitment_Assessment_Report_Generator {
     <div class="page-header">
         <div class="page-header-left">
             <h2 class="page-title">Laporan Psychograph Analytics</h2>
-            <div class="page-subtitle">Nama Peserta: <?= $escape( $candidate_name ) ?> · Jabatan: <?= $escape( $job_title ) ?></div>
+            <div class="page-subtitle">Nama Peserta: <?= $escape( $candidate_name ) ?> · Jabatan: <?= $escape( $job_title ) ?> · Selesai: <?= $escape( $completed_date ) ?></div>
         </div>
         <div class="page-header-right"><small style="color:#c8102e;font-weight:bold;">PT Daya Adicipta Wisesa</small></div>
     </div>
 
-    <div style="margin-bottom: 18px;">
-        <strong style="font-size: 11px; color: #c8102e; text-transform: uppercase;">Uraian Dinamika Kepribadian:</strong>
-        <p style="margin: 6px 0 10px; font-size: 10px; line-height: 1.7; text-align: justify; color: #1e293b;">
-            Sdr. <?= $escape( $candidate_name ) ?> memiliki kapasitas logika berpikir dan penalaran yang memadai dalam mengolah informasi konkret maupun abstrak. Kemampuannya dalam mengenali pola data numerik tergolong baik dan teliti, sehingga berpotensi untuk menghasilkan kesimpulan yang tepat dan dapat dipertanggungjawabkan dalam menyelesaikan tugas-tugas operasional.
-        </p>
-        <p style="margin: 6px 0 10px; font-size: 10px; line-height: 1.7; text-align: justify; color: #1e293b;">
-            Dalam aspek sikap kerja, kandidat menunjukkan komitmen penyelesaian tugas yang tinggi, memiliki keteraturan dalam mengikuti Standard Operating Procedure (SOP), serta mampu mempertahankan fokus kerja dalam rentang waktu yang stabil. Di lingkungan sosial, kandidat bersikap ramah, komunikatif, menghargai kerja sama tim, dan responsif terhadap arahan atasan.
-        </p>
+    <div style="margin-bottom: 16px;">
+        <strong style="font-size: 11px; color: #c8102e; text-transform: uppercase;">Uraian Kepribadian:</strong>
+        <?php foreach ( $psychograph['narrative_paragraphs'] as $para ) : ?>
+            <p style="margin: 6px 0 9px; font-size: 9.8px; line-height: 1.65; text-align: justify; color: #1e293b;">
+                <?= $escape( $para ) ?>
+            </p>
+        <?php endforeach; ?>
     </div>
 
-    <div>
-        <strong style="font-size: 11px; color: #0f172a; text-transform: uppercase;">Ringkasan 4 Pilar Kompetensi:</strong>
-        <table class="info-table" style="margin-top: 8px;">
-            <thead>
-                <tr>
-                    <th style="width: 25%;">Pilar Kompetensi</th>
-                    <th style="width: 15%; text-align: center;">Taraf Rata-rata</th>
-                    <th style="width: 20%; text-align: center;">Kesesuaian</th>
-                    <th>Catatan Evaluasi Asesor</th>
-                </tr>
-            </thead>
-            <tbody>
-                <tr>
-                    <td><strong>Kemampuan Intelektual</strong></td>
-                    <td style="text-align: center;">3.8 / 5.0</td>
-                    <td style="text-align: center;"><span style="color:#059669;font-weight:bold;">Tinggi (88%)</span></td>
-                    <td>Memiliki daya nalar baik, mampu menganalisis permasalahan kerja secara logis.</td>
-                </tr>
-                <tr>
-                    <td><strong>Sikap Kerja</strong></td>
-                    <td style="text-align: center;">4.0 / 5.0</td>
-                    <td style="text-align: center;"><span style="color:#059669;font-weight:bold;">Sangat Tinggi (92%)</span></td>
-                    <td>Sistematika kerja rapi, tekun, dan menunjukkan ketelitian yang konsisten.</td>
-                </tr>
-                <tr>
-                    <td><strong>Karakter Kepribadian</strong></td>
-                    <td style="text-align: center;">3.7 / 5.0</td>
-                    <td style="text-align: center;"><span style="color:#059669;font-weight:bold;">Tinggi (85%)</span></td>
-                    <td>Mudah beradaptasi, kooperatif, dan memiliki kestabilan emosi yang baik.</td>
-                </tr>
-                <tr>
-                    <td><strong>Potensi Kepemimpinan</strong></td>
-                    <td style="text-align: center;">3.5 / 5.0</td>
-                    <td style="text-align: center;"><span style="color:#d97706;font-weight:bold;">Cukup (80%)</span></td>
-                    <td>Memiliki inisiatif kerja mandiri, siap dikembangkan untuk peran supervisi.</td>
-                </tr>
-            </tbody>
-        </table>
+    <div style="padding: 14px 16px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; display: table; width: 100%; margin-top: 12px;">
+        <div style="display: table-cell; width: 50%; vertical-align: middle;">
+            <div style="font-size: 9.5px; color: #64748b; text-transform: uppercase;">Persentase Kecocokan</div>
+            <div style="font-size: 28px; font-weight: 800; color: #0f172a; margin-top: 2px;"><?= number_format( $match_pct, 2 ) ?>%</div>
+        </div>
+        <div style="display: table-cell; width: 50%; text-align: right; vertical-align: middle;">
+            <div style="font-size: 9.5px; color: #64748b; text-transform: uppercase; margin-bottom: 4px;">Hasil Rekomendasi</div>
+            <span style="display:inline-block;padding:6px 14px;background:<?= $rec_color ?>;color:#ffffff;font-weight:bold;font-size:12px;border-radius:4px;">
+                <?= $escape( $recommendation ) ?>
+            </span>
+        </div>
     </div>
 
     <div class="page-footer">
@@ -483,45 +490,91 @@ class Recruitment_Assessment_Report_Generator {
 <div class="page">
     <div class="page-header">
         <div class="page-header-left">
-            <h2 class="page-title">Kekuatan &amp; Saran Pengembangan</h2>
-            <div class="page-subtitle">Analisa Potensi Keunggulan dan Area Peningkatan Diri</div>
+            <h2 class="page-title">Laporan Psychograph Analytics</h2>
+            <div class="page-subtitle">Kekuatan, Area Pengembangan, dan Saran Pengembangan</div>
         </div>
         <div class="page-header-right"><small style="color:#c8102e;font-weight:bold;">PT Daya Adicipta Wisesa</small></div>
     </div>
 
-    <div style="margin-bottom: 18px;">
-        <strong style="color: #059669; font-size: 11px; text-transform: uppercase;">Kekuatan Utama (Key Strengths):</strong>
-        <ul style="padding-left: 18px; margin-top: 6px; line-height: 1.8;">
-            <li><strong>Ketelitian dan Ketekunan Kerja:</strong> Mampu menjaga konsistensi akurasi data dalam menyelesaikan tugas-tugas detail dengan tingkat kesalahan rendah.</li>
-            <li><strong>Daya Tangkap Informasi (Learning Agility):</strong> Cepat memahami instruksi baru dan alur kerja perusahaan yang telah terstandardisasi.</li>
-            <li><strong>Sikap Kooperatif dan Hubungan Interpersonal:</strong> Terbuka untuk bekerja sama dalam tim lintas departemen dan mudah membina hubungan positif dengan rekan kerja.</li>
+    <div style="margin-bottom: 16px;">
+        <strong style="color: #059669; font-size: 11px; text-transform: uppercase;">Kekuatan:</strong>
+        <ul style="padding-left: 18px; margin-top: 6px; line-height: 1.7; font-size: 9.8px;">
+            <?php foreach ( $psychograph['strengths'] as $str_item ) : ?>
+                <li><?= $escape( $str_item ) ?></li>
+            <?php endforeach; ?>
         </ul>
     </div>
 
-    <div style="margin-bottom: 18px;">
-        <strong style="color: #d97706; font-size: 11px; text-transform: uppercase;">Area Pengembangan (Areas for Improvement):</strong>
-        <ul style="padding-left: 18px; margin-top: 6px; line-height: 1.8;">
-            <li><strong>Keberanian Mengambil Keputusan Mandiri:</strong> Masih memerlukan konfirmasi berulang dari atasan untuk situasi kerja yang belum memiliki SOP baku.</li>
-            <li><strong>Fleksibilitas terhadap Perubahan Mendadak:</strong> Memerlukan sedikit waktu adaptasi ketika terjadi pergeseran prioritas tugas di tengah proses berjalan.</li>
-            <li><strong>Penyelarasan Rencana Jangka Panjang:</strong> Perlu lebih proaktif menyelaraskan rencana harian dengan visi strategis departemen.</li>
+    <div style="margin-bottom: 16px;">
+        <strong style="color: #d97706; font-size: 11px; text-transform: uppercase;">Area Pengembangan:</strong>
+        <ul style="padding-left: 18px; margin-top: 6px; line-height: 1.7; font-size: 9.8px;">
+            <?php foreach ( $psychograph['areas_for_improvement'] as $area_item ) : ?>
+                <li><?= $escape( $area_item ) ?></li>
+            <?php endforeach; ?>
         </ul>
     </div>
 
-    <div style="padding: 12px 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;">
-        <strong style="color: #0f172a; font-size: 11px; text-transform: uppercase;">Saran Pengembangan (Development Suggestions):</strong>
-        <div style="margin-top: 8px;">
-            <strong style="color: #1e40af; font-size: 10px;">Dari Sisi Perusahaan:</strong>
-            <p style="margin: 2px 0 8px; font-size: 9.5px; color: #475569; line-height: 1.6;">
-                1. Berikan pendampingan (mentoring) dari atasan langsung untuk melatih pengambilan keputusan pada skala tanggung jawab bertahap.<br>
-                2. Libatkan kandidat dalam proyek tim lintas fungsi agar wawasan mengenai dinamika operasional perusahaan semakin luas.
-            </p>
-            <strong style="color: #1e40af; font-size: 10px;">Dari Sisi Personal:</strong>
-            <p style="margin: 2px 0 0; font-size: 9.5px; color: #475569; line-height: 1.6;">
-                1. Melatih diri untuk menyusun skala prioritas kerja harian secara mandiri sebelum memulai aktivitas.<br>
-                2. Mengembangkan wawasan industri otomotif dan manajemen melalui pelatihan berkelanjutan di internal DAW.
-            </p>
+    <div style="padding: 10px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 12px;">
+        <strong style="color: #0f172a; font-size: 10.5px; text-transform: uppercase;">Saran Pengembangan:</strong>
+        <div style="margin-top: 6px;">
+            <strong style="color: #1e40af; font-size: 9.5px;">Dari sisi perusahaan:</strong>
+            <ol style="margin: 3px 0 8px; padding-left: 16px; font-size: 9px; color: #334155; line-height: 1.45;">
+                <?php foreach ( $psychograph['dev_company'] as $dc ) : ?>
+                    <li><?= $escape( $dc ) ?></li>
+                <?php endforeach; ?>
+            </ol>
+            <strong style="color: #1e40af; font-size: 9.5px;">Dari sisi personal:</strong>
+            <ol style="margin: 3px 0 0; padding-left: 16px; font-size: 9px; color: #334155; line-height: 1.45;">
+                <?php foreach ( $psychograph['dev_personal'] as $dp ) : ?>
+                    <li><?= $escape( $dp ) ?></li>
+                <?php endforeach; ?>
+            </ol>
         </div>
     </div>
+
+    <?php $swot = is_array( $psychograph['swot'] ?? null ) ? $psychograph['swot'] : [ 'strengths' => [], 'weaknesses' => [], 'opportunities' => [], 'threats' => [] ]; ?>
+    <strong style="color: #0f172a; font-size: 10.5px; text-transform: uppercase;">Analisis SWOT Kandidat:</strong>
+    <table style="width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 8.5px;">
+        <tr>
+            <td style="width: 49%; vertical-align: top; padding: 8px 10px; background: #ecfdf5; border: 1px solid #a7f3d0;">
+                <strong style="color: #065f46; font-size: 9.5px; text-transform: uppercase;">S — Strengths (Kekuatan)</strong>
+                <ul style="margin: 4px 0 0; padding-left: 14px; color: #064e3b; line-height: 1.4;">
+                    <?php foreach ( $swot['strengths'] as $s_item ) : ?>
+                        <li><?= $escape( $s_item ) ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            </td>
+            <td style="width: 2%;"></td>
+            <td style="width: 49%; vertical-align: top; padding: 8px 10px; background: #fffbeb; border: 1px solid #fde68a;">
+                <strong style="color: #92400e; font-size: 9.5px; text-transform: uppercase;">W — Weaknesses (Kelemahan)</strong>
+                <ul style="margin: 4px 0 0; padding-left: 14px; color: #78350f; line-height: 1.4;">
+                    <?php foreach ( $swot['weaknesses'] as $w_item ) : ?>
+                        <li><?= $escape( $w_item ) ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            </td>
+        </tr>
+        <tr><td colspan="3" style="height: 6px;"></td></tr>
+        <tr>
+            <td style="width: 49%; vertical-align: top; padding: 8px 10px; background: #eff6ff; border: 1px solid #bfdbfe;">
+                <strong style="color: #1e40af; font-size: 9.5px; text-transform: uppercase;">O — Opportunities (Peluang)</strong>
+                <ul style="margin: 4px 0 0; padding-left: 14px; color: #1e3a8a; line-height: 1.4;">
+                    <?php foreach ( $swot['opportunities'] as $o_item ) : ?>
+                        <li><?= $escape( $o_item ) ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            </td>
+            <td style="width: 2%;"></td>
+            <td style="width: 49%; vertical-align: top; padding: 8px 10px; background: #fef2f2; border: 1px solid #fecaca;">
+                <strong style="color: #991b1b; font-size: 9.5px; text-transform: uppercase;">T — Threats (Tantangan / Risiko)</strong>
+                <ul style="margin: 4px 0 0; padding-left: 14px; color: #7f1d1d; line-height: 1.4;">
+                    <?php foreach ( $swot['threats'] as $t_item ) : ?>
+                        <li><?= $escape( $t_item ) ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            </td>
+        </tr>
+    </table>
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
@@ -529,129 +582,51 @@ class Recruitment_Assessment_Report_Generator {
     </div>
 </div>
 
-<!-- ==================== HALAMAN 7: HASIL PEMERIKSAAN PSIKOLOGIS (MATRIKS 16 ASPEK) ==================== -->
+<!-- ==================== HALAMAN 7: HASIL PEMERIKSAAN PSIKOLOGIS (MATRIKS 13 ASPEK) ==================== -->
 <div class="page">
     <div class="page-header">
         <div class="page-header-left">
             <h2 class="page-title">Hasil Pemeriksaan Psikologis</h2>
-            <div class="page-subtitle">Psikogram Matriks Taraf (1: Sangat Rendah s/d 5: Sangat Tinggi)</div>
+            <div class="page-subtitle">Psikogram Matriks Taraf (1: Rendah s/d 5: Tinggi)</div>
         </div>
         <div class="page-header-right"><small style="color:#c8102e;font-weight:bold;">PT Daya Adicipta Wisesa</small></div>
     </div>
 
-    <table class="info-table" style="font-size: 8.5px;">
+    <table class="info-table" style="font-size: 8.2px;">
         <thead>
             <tr>
-                <th style="width: 22%;">Aspek Psikologis</th>
-                <th style="width: 28%;">Gambaran Taraf Rendah</th>
+                <th style="width: 19%;">Aspek Psikologis</th>
+                <th style="width: 31%;">Gambaran Individu Pada "Taraf" Rendah</th>
                 <th style="width: 3%; text-align: center;">1</th>
                 <th style="width: 3%; text-align: center;">2</th>
                 <th style="width: 3%; text-align: center;">3</th>
                 <th style="width: 3%; text-align: center;">4</th>
                 <th style="width: 3%; text-align: center;">5</th>
-                <th style="width: 35%;">Gambaran Taraf Tinggi</th>
+                <th style="width: 35%;">Gambaran Individu Pada "Taraf" Tinggi</th>
             </tr>
         </thead>
         <tbody>
-            <tr>
-                <td colspan="8" style="background:#f1f5f9;font-weight:bold;color:#c8102e;font-size:9px;">I. KEMAMPUAN INTELEKTUAL</td>
-            </tr>
-            <tr>
-                <td><strong>Logika Berpikir</strong></td>
-                <td>Hanya memahami hal konkrit dan praktis.</td>
-                <td></td><td></td><td></td><td style="text-align:center;"><span class="circle-active">✓</span></td><td></td>
-                <td>Mampu menganalisis masalah kompleks secara logis.</td>
-            </tr>
-            <tr>
-                <td><strong>Kemampuan Numerikal</strong></td>
-                <td>Lambat dan mudah keliru dalam perhitungan angka.</td>
-                <td></td><td></td><td></td><td style="text-align:center;"><span class="circle-active">✓</span></td><td></td>
-                <td>Cepat, teliti, dan tangkas mengolah data kuantitatif.</td>
-            </tr>
-            <tr>
-                <td><strong>Penalaran Abstrak</strong></td>
-                <td>Kesulitan menangkap hubungan simbolik/pola.</td>
-                <td></td><td></td><td style="text-align:center;"><span class="circle-active">✓</span></td><td></td><td></td>
-                <td>Mampu melihat pola tersembunyi dan berpikir konseptual.</td>
-            </tr>
-            <tr>
-                <td><strong>Pemecahan Masalah</strong></td>
-                <td>Cenderung bingung saat menghadapi kendala baru.</td>
-                <td></td><td></td><td></td><td style="text-align:center;"><span class="circle-active">✓</span></td><td></td>
-                <td>Cekatan menemukan alternatif solusi praktis.</td>
-            </tr>
-
-            <tr>
-                <td colspan="8" style="background:#f1f5f9;font-weight:bold;color:#c8102e;font-size:9px;">II. SIKAP KERJA</td>
-            </tr>
-            <tr>
-                <td><strong>Sistematika Kerja</strong></td>
-                <td>Bekerja tanpa rencana dan alur tidak rapi.</td>
-                <td></td><td></td><td></td><td style="text-align:center;"><span class="circle-active">✓</span></td><td></td>
-                <td>Terstruktur, teratur, dan patuh pada SOP kerja.</td>
-            </tr>
-            <tr>
-                <td><strong>Ketelitian Kerja</strong></td>
-                <td>Sering ceroboh dan melewatkan detail penting.</td>
-                <td></td><td></td><td></td><td style="text-align:center;"><span class="circle-active">✓</span></td><td></td>
-                <td>Sangat cermat dan teliti memeriksa hasil kerja.</td>
-            </tr>
-            <tr>
-                <td><strong>Ketahanan Kerja (Stress)</strong></td>
-                <td>Cepat lelah atau panik saat berada di bawah tekanan.</td>
-                <td></td><td></td><td></td><td style="text-align:center;"><span class="circle-active">✓</span></td><td></td>
-                <td>Stabil, tenang, dan pantang menyerah menghadapi target.</td>
-            </tr>
-            <tr>
-                <td><strong>Kecepatan Kerja</strong></td>
-                <td>Tempo kerja lambat dan sering tertinggal.</td>
-                <td></td><td></td><td style="text-align:center;"><span class="circle-active">✓</span></td><td></td><td></td>
-                <td>Tangkas menyelesaikan tugas dalam batas waktu ketat.</td>
-            </tr>
-
-            <tr>
-                <td colspan="8" style="background:#f1f5f9;font-weight:bold;color:#c8102e;font-size:9px;">III. KARAKTER KEPRIBADIAN</td>
-            </tr>
-            <tr>
-                <td><strong>Penyesuaian Diri</strong></td>
-                <td>Kaku dan lambat beradaptasi dengan lingkungan baru.</td>
-                <td></td><td></td><td style="text-align:center;"><span class="circle-active">✓</span></td><td></td><td></td>
-                <td>Fleksibel, luwes, dan cepat membaur dengan tim baru.</td>
-            </tr>
-            <tr>
-                <td><strong>Hubungan Interpersonal</strong></td>
-                <td>Cenderung tertutup atau pasif dalam relasi.</td>
-                <td></td><td></td><td></td><td style="text-align:center;"><span class="circle-active">✓</span></td><td></td>
-                <td>Hangat, komunikatif, dan disukai rekan kerja.</td>
-            </tr>
-            <tr>
-                <td><strong>Pengendalian Emosi</strong></td>
-                <td>Mudah tersinggung dan emosional saat tertekan.</td>
-                <td></td><td></td><td></td><td style="text-align:center;"><span class="circle-active">✓</span></td><td></td>
-                <td>Mampu mengendalikan diri dan bersikap dewasa.</td>
-            </tr>
-            <tr>
-                <td><strong>Motivasi Berprestasi</strong></td>
-                <td>Mudah puas dan tidak memiliki dorongan maju.</td>
-                <td></td><td></td><td></td><td style="text-align:center;"><span class="circle-active">✓</span></td><td></td>
-                <td>Memiliki target tinggi dan semangat belajar berkelanjutan.</td>
-            </tr>
-
-            <tr>
-                <td colspan="8" style="background:#f1f5f9;font-weight:bold;color:#c8102e;font-size:9px;">IV. POTENSI KEPEMIMPINAN</td>
-            </tr>
-            <tr>
-                <td><strong>Inisiatif Kerja</strong></td>
-                <td>Menunggu perintah dan pasif dalam bertindak.</td>
-                <td></td><td></td><td></td><td style="text-align:center;"><span class="circle-active">✓</span></td><td></td>
-                <td>Proaktif mengambil tindakan positif tanpa harus disuruh.</td>
-            </tr>
-            <tr>
-                <td><strong>Pengambilan Keputusan</strong></td>
-                <td>Ragu-ragu dan menghindari tanggung jawab keputusan.</td>
-                <td></td><td></td><td style="text-align:center;"><span class="circle-active">✓</span></td><td></td><td></td>
-                <td>Tegas, rasional, dan berani mengambil risiko terukur.</td>
-            </tr>
+            <?php foreach ( $psychograph['groups'] as $group_title => $items ) : ?>
+                <tr>
+                    <td colspan="8" style="background:#f1f5f9;font-weight:bold;color:#c8102e;font-size:8.8px;"><?= $escape( $group_title ) ?></td>
+                </tr>
+                <?php foreach ( $items as $item ) :
+                    $sc = (int) $item['score'];
+                ?>
+                    <tr>
+                        <td><strong><?= $escape( $item['label'] ) ?></strong></td>
+                        <td><?= $escape( $item['low_desc'] ) ?></td>
+                        <?php for ( $lvl = 1; $lvl <= 5; $lvl++ ) : ?>
+                            <td style="text-align:center;">
+                                <?php if ( $sc === $lvl ) : ?>
+                                    <span class="circle-active">✓</span>
+                                <?php endif; ?>
+                            </td>
+                        <?php endfor; ?>
+                        <td><?= $escape( $item['high_desc'] ) ?></td>
+                    </tr>
+                <?php endforeach; ?>
+            <?php endforeach; ?>
         </tbody>
     </table>
 
@@ -665,66 +640,81 @@ class Recruitment_Assessment_Report_Generator {
 <div class="page">
     <div class="page-header">
         <div class="page-header-left">
-            <h2 class="page-title">Learning Agility Index (LAI)</h2>
-            <div class="page-subtitle">Evaluasi Ketangkasan Belajar &amp; Kapasitas Kognitif Adaptif</div>
+            <h2 class="page-title">Laporan Learning Agility Index</h2>
+            <div class="page-subtitle">Nama Peserta: <?= $escape( $candidate_name ) ?> · Jabatan: <?= $escape( $job_title ) ?> · Selesai: <?= $escape( $completed_date ) ?></div>
         </div>
         <div class="page-header-right"><small style="color:#c8102e;font-weight:bold;">PT Daya Adicipta Wisesa</small></div>
     </div>
 
-    <p style="text-align: justify; font-size: 10px; margin-bottom: 20px;">
-        Learning Agility Index (LAI) mengukur kecepatan dan ketepatan individu dalam menyerap konsep baru, mengenali pola informasi, dan menerapkan pemahaman tersebut dalam pemecahan masalah operasional kerja nyata.
-    </p>
-
-    <table class="info-table">
+    <strong style="font-size: 10.5px; color: #0f172a; text-transform: uppercase;">Kriteria LAI</strong>
+    <table class="info-table" style="margin-top: 6px; margin-bottom: 6px;">
         <thead>
             <tr>
-                <th style="width: 25%;">Kriteria Dimensi</th>
-                <th style="width: 15%; text-align: center;">Skor Standar</th>
-                <th style="width: 18%; text-align: center;">Taraf / Kategori</th>
-                <th>Visualisasi Nilai</th>
+                <th style="width: 30%;">Kriteria Dimensi</th>
+                <th style="width: 14%; text-align: center;">Min / Max</th>
+                <th style="width: 12%; text-align: center;">Skor</th>
+                <th style="width: 44%;">Visualisasi Nilai</th>
             </tr>
         </thead>
         <tbody>
-            <tr>
-                <td><strong>Speed &amp; Accuracy</strong><br><small style="color:#64748b;">Kecepatan &amp; Ketelitian</small></td>
-                <td style="text-align: center; font-size: 13px; font-weight: bold; color: #0f172a;">107</td>
-                <td style="text-align: center;"><span style="color:#059669;font-weight:bold;">Di Atas Rata-rata</span></td>
-                <td>
-                    <div class="bar-bg"><div class="bar-fill" style="width: 78%;"></div></div>
-                </td>
-            </tr>
-            <tr>
-                <td><strong>Reasoning</strong><br><small style="color:#64748b;">Penalaran Logis</small></td>
-                <td style="text-align: center; font-size: 13px; font-weight: bold; color: #0f172a;">96</td>
-                <td style="text-align: center;"><span style="color:#059669;font-weight:bold;">Rata-rata</span></td>
-                <td>
-                    <div class="bar-bg"><div class="bar-fill" style="width: 66%;"></div></div>
-                </td>
-            </tr>
-            <tr>
-                <td><strong>Focus &amp; Attention</strong><br><small style="color:#64748b;">Fokus &amp; Daya Konsentrasi</small></td>
-                <td style="text-align: center; font-size: 13px; font-weight: bold; color: #0f172a;">97</td>
-                <td style="text-align: center;"><span style="color:#059669;font-weight:bold;">Rata-rata</span></td>
-                <td>
-                    <div class="bar-bg"><div class="bar-fill" style="width: 67%;"></div></div>
-                </td>
-            </tr>
-            <tr>
-                <td><strong>Numerical Ability</strong><br><small style="color:#64748b;">Kecakapan Numerik</small></td>
-                <td style="text-align: center; font-size: 13px; font-weight: bold; color: #0f172a;">104</td>
-                <td style="text-align: center;"><span style="color:#059669;font-weight:bold;">Di Atas Rata-rata</span></td>
-                <td>
-                    <div class="bar-bg"><div class="bar-fill" style="width: 74%;"></div></div>
-                </td>
-            </tr>
+            <?php foreach ( $psychograph['lai_criteria'] as $lc ) :
+                $lscore = (int) $lc['score'];
+                $lpct = min( 100, max( 0, (int) round( ( $lscore / 145.0 ) * 100 ) ) );
+                $lcolor = $lscore >= 123 ? '#059669' : ( $lscore >= 93 ? '#2563eb' : '#d97706' );
+            ?>
+                <tr>
+                    <td><strong><?= $escape( $lc['name'] ) ?></strong><br><small style="color:#64748b;"><?= $escape( $lc['sub'] ) ?></small></td>
+                    <td style="text-align: center; font-size: 8.5px; color: #475569;">Min: 0<br>Max: 145</td>
+                    <td style="text-align: center; font-size: 13px; font-weight: bold; color: #0f172a;"><?= $escape( (string) $lscore ) ?></td>
+                    <td>
+                        <div class="bar-bg"><div class="bar-fill" style="width: <?= $lpct ?>%; background: <?= $lcolor ?>;"></div></div>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
         </tbody>
     </table>
 
-    <div style="margin-top: 24px; padding: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;">
-        <strong style="color: #0f172a; font-size: 11px;">Kesimpulan Dimensi Agility:</strong>
-        <p style="margin: 6px 0 0; color: #334155; font-size: 10px; line-height: 1.6;">
-            Kandidat memiliki modal ketangkasan belajar yang solid. Kombinasi antara kecepatan memproses data numerik dan ketelitian yang di atas rata-rata populasi memungkinkan kandidat untuk menyelesaikan pekerjaan dengan efisiensi tinggi serta minim kesalahan fatal.
-        </p>
+    <div style="font-size: 8.5px; color: #475569; margin-bottom: 10px;">
+        <strong>Keterangan :</strong> Rendah : 55 – 92 &nbsp;|&nbsp; Sedang : 93 – 122 &nbsp;|&nbsp; Tinggi : 123 – 145
+    </div>
+
+    <table style="width: 100%; border-collapse: collapse; margin-bottom: 10px;">
+        <tr>
+            <td style="width: 49%; vertical-align: top; padding: 8px 10px; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 6px;">
+                <strong style="color: #065f46; font-size: 9.5px; text-transform: uppercase;">Kekuatan</strong>
+                <ol style="margin: 4px 0 0; padding-left: 16px; font-size: 8.8px; color: #064e3b; line-height: 1.5;">
+                    <?php foreach ( $psychograph['lai_strengths'] as $ls ) : ?>
+                        <li><?= $escape( $ls ) ?></li>
+                    <?php endforeach; ?>
+                </ol>
+            </td>
+            <td style="width: 2%;"></td>
+            <td style="width: 49%; vertical-align: top; padding: 8px 10px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px;">
+                <strong style="color: #92400e; font-size: 9.5px; text-transform: uppercase;">Area Pengembangan</strong>
+                <ol style="margin: 4px 0 0; padding-left: 16px; font-size: 8.8px; color: #78350f; line-height: 1.5;">
+                    <?php foreach ( $psychograph['lai_weaknesses'] as $lw ) : ?>
+                        <li><?= $escape( $lw ) ?></li>
+                    <?php endforeach; ?>
+                </ol>
+            </td>
+        </tr>
+    </table>
+
+    <div style="padding: 10px 14px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 10px; display: table; width: 100%;">
+        <div style="display: table-cell; width: 65%; vertical-align: middle;">
+            <strong style="font-size: 10.5px; color: #0f172a; text-transform: uppercase;">Hasil GTQ (Global Trainability Quotient)</strong>
+        </div>
+        <div style="display: table-cell; width: 35%; text-align: right; vertical-align: middle;">
+            <span style="font-size: 22px; font-weight: 800; color: #c8102e; vertical-align: middle; margin-right: 8px;"><?= $escape( (string) $psychograph['gtq'] ) ?></span>
+            <span style="display:inline-block;padding:3px 10px;background:#eff6ff;color:#1e40af;font-weight:bold;font-size:9.5px;border-radius:4px;">
+                <?= $escape( (string) $psychograph['gtq_label'] ) ?>
+            </span>
+        </div>
+    </div>
+
+    <div style="padding: 8px 12px; background: #f8fafc; border-left: 3px solid #c8102e; font-size: 8.5px; color: #334155; line-height: 1.5;">
+        <strong style="color: #0f172a; text-transform: uppercase;">Petunjuk Penggunaan Laporan LAI</strong><br>
+        LAI merupakan pengukuran kecerdasan yang menilai kecepatan seseorang dalam mengumpulkan dan memproses pengetahuan (<em>fluid intelligence</em>), potensi beradaptasi dalam situasi baru, konsentrasi, serta kecepatan pemrosesan mental. Skor yang dimunculkan berupa GTQ (<em>Global Trainability Quotient</em>) dibandingkan dengan populasi yang telah menyelesaikan tes.
     </div>
 
     <div class="page-footer">
@@ -737,66 +727,90 @@ class Recruitment_Assessment_Report_Generator {
 <div class="page">
     <div class="page-header">
         <div class="page-header-left">
-            <h2 class="page-title">Tes Kemampuan Intelektual (TIKI / IQ)</h2>
-            <div class="page-subtitle">Rincian Evaluasi Jawaban Benar, Salah, dan Taraf Kecerdasan</div>
+            <h2 class="page-title">Laporan Test Intelegensi Kolektif Indonesia (TIKI)</h2>
+            <div class="page-subtitle">Nama Peserta: <?= $escape( $candidate_name ) ?> · Jabatan: <?= $escape( $job_title ) ?> · Selesai: <?= $escape( $completed_date ) ?></div>
         </div>
         <div class="page-header-right"><small style="color:#c8102e;font-weight:bold;">PT Daya Adicipta Wisesa</small></div>
     </div>
 
-    <div style="display: table; width: 100%; margin-bottom: 20px;">
-        <div style="display: table-cell; width: 50%; padding-right: 12px;">
-            <div style="padding: 16px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; text-align: center;">
-                <span style="font-size: 10px; color: #64748b; text-transform: uppercase;">Estimasi Skor IQ (Standar TIKI)</span>
-                <div style="font-size: 36px; font-weight: 800; color: #c8102e; margin: 4px 0;"><?= $escape( (string) $score_iq ) ?></div>
-                <span style="display:inline-block;padding:3px 10px;background:<?= $escape( $iq_info['badge_bg'] ) ?>;color:<?= $escape( $iq_info['badge_color'] ) ?>;font-weight:bold;font-size:10.5px;border-radius:4px;">
-                    <?= $escape( $iq_info['label'] ) ?>
-                </span>
-            </div>
-        </div>
-        <div style="display: table-cell; width: 50%; padding-left: 12px;">
-            <div style="padding: 16px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px;">
-                <span style="font-size: 10px; color: #64748b; text-transform: uppercase;">Statistik Ujian Kognitif</span>
-                <div style="margin-top: 8px; font-size: 11px;">
-                    <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
-                        <span>Total Soal:</span><strong><?= $escape( (string) $total_questions ) ?> Butir</strong>
-                    </div>
-                    <div style="display:flex;justify-content:space-between;margin-bottom:4px;color:#059669;">
-                        <span>Jawaban Benar:</span><strong><?= $escape( (string) $total_correct ) ?> Soal</strong>
-                    </div>
-                    <div style="display:flex;justify-content:space-between;margin-bottom:4px;color:#dc2626;">
-                        <span>Jawaban Salah:</span><strong><?= $escape( (string) $total_wrong ) ?> Soal</strong>
-                    </div>
-                    <div style="display:flex;justify-content:space-between;color:#0f172a;border-top:1px dashed #cbd5e1;padding-top:4px;">
-                        <span>Tingkat Akurasi:</span><strong><?= number_format( $accuracy, 1 ) ?>%</strong>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <strong style="font-size: 11px; color: #0f172a; text-transform: uppercase;">Rincian Nilai Per Subtes Kognitif:</strong>
-    <table class="info-table" style="margin-top: 8px;">
+    <strong style="font-size: 10.5px; color: #0f172a; text-transform: uppercase;">Kriteria TIKI</strong>
+    <table class="info-table" style="margin-top: 6px; margin-bottom: 8px;">
         <thead>
             <tr>
-                <th style="width: 30%;">Subtes Kognitif</th>
-                <th style="width: 35%;">Aspek yang Diukur</th>
-                <th style="width: 15%; text-align: center;">Skor / Benar</th>
-                <th style="width: 20%; text-align: center;">Taraf Kompetensi</th>
+                <th style="width: 34%;">Subtes &amp; Aspek yang Diukur</th>
+                <th style="width: 14%; text-align: center;">Min / Max</th>
+                <th style="width: 12%; text-align: center;">Skor</th>
+                <th style="width: 40%;">Visualisasi Nilai</th>
             </tr>
         </thead>
         <tbody>
-            <?php foreach ( $subtests as $sub ) : 
-                $sub_color = 'Tinggi' === $sub['taraf'] ? '#059669' : ( 'Sedang' === $sub['taraf'] ? '#2563eb' : ( 'Cukup' === $sub['taraf'] ? '#d97706' : '#dc2626' ) );
+            <?php foreach ( $subtests as $sub ) :
+                $sub_correct = (int) ( $sub['correct'] ?? 0 );
+                $sub_total   = max( 1, (int) ( $sub['total'] ?? 1 ) );
+                $sub_pct     = min( 100, max( 0, (int) round( ( $sub_correct / $sub_total ) * 100 ) ) );
+                $bar_color   = $sub_pct >= 75 ? '#059669' : ( $sub_pct >= 45 ? '#2563eb' : '#d97706' );
             ?>
                 <tr>
-                    <td><strong><?= $escape( $sub['name'] ) ?></strong><br><small style="color:#64748b;"><?= $escape( $sub['sub_name'] ) ?></small></td>
-                    <td><?= $escape( $sub['aspect'] ) ?></td>
-                    <td style="text-align: center; font-weight: bold;"><?= $escape( (string) $sub['correct'] ) ?> / <?= $escape( (string) $sub['total'] ) ?></td>
-                    <td style="text-align: center;"><span style="color:<?= $sub_color ?>;font-weight:bold;"><?= $escape( $sub['taraf'] ) ?></span></td>
+                    <td>
+                        <strong><?= $escape( $sub['name'] ) ?></strong><br>
+                        <small style="color:#64748b;"><?= $escape( $sub['aspect'] ) ?></small>
+                    </td>
+                    <td style="text-align: center; font-size: 9px; color:#475569;">Min: 0<br>Max: <?= $escape( (string) $sub_total ) ?></td>
+                    <td style="text-align: center; font-size: 13px; font-weight: bold; color: #0f172a;"><?= $escape( (string) $sub_correct ) ?></td>
+                    <td>
+                        <div class="bar-bg"><div class="bar-fill" style="width: <?= $sub_pct ?>%; background: <?= $bar_color ?>;"></div></div>
+                        <small style="color:#64748b;font-size:8px;"><?= $escape( (string) $sub['taraf'] ) ?> (<?= $sub_pct ?>% · <?= $escape( (string) $total_correct ) ?>/<?= $escape( (string) $total_questions ) ?> total benar)</small>
+                    </td>
                 </tr>
             <?php endforeach; ?>
         </tbody>
     </table>
+
+    <div style="font-size: 8.5px; color: #475569; margin-bottom: 10px;">
+        <strong>Keterangan :</strong> Rendah : 0 – 12 &nbsp;|&nbsp; Sedang : 13 – 22 &nbsp;|&nbsp; Tinggi : 23 – 30
+    </div>
+
+    <table style="width: 100%; border-collapse: collapse; margin-bottom: 12px;">
+        <tr>
+            <td style="width: 49%; vertical-align: top; padding: 10px 12px; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 6px;">
+                <strong style="color: #065f46; font-size: 10px; text-transform: uppercase;">Kelebihan</strong>
+                <ol style="margin: 6px 0 0; padding-left: 16px; font-size: 9px; color: #064e3b; line-height: 1.55;">
+                    <?php foreach ( $tiki_sw['kelebihan'] as $item ) : ?>
+                        <li><?= $escape( $item ) ?></li>
+                    <?php endforeach; ?>
+                </ol>
+            </td>
+            <td style="width: 2%;"></td>
+            <td style="width: 49%; vertical-align: top; padding: 10px 12px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px;">
+                <strong style="color: #92400e; font-size: 10px; text-transform: uppercase;">Kekurangan</strong>
+                <ol style="margin: 6px 0 0; padding-left: 16px; font-size: 9px; color: #78350f; line-height: 1.55;">
+                    <?php foreach ( $tiki_sw['kekurangan'] as $item ) : ?>
+                        <li><?= $escape( $item ) ?></li>
+                    <?php endforeach; ?>
+                </ol>
+            </td>
+        </tr>
+    </table>
+
+    <div style="padding: 12px 16px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 12px; display: table; width: 100%;">
+        <div style="display: table-cell; width: 65%; vertical-align: middle;">
+            <strong style="font-size: 11px; color: #0f172a; text-transform: uppercase;">Taraf Kecerdasan IQ</strong>
+            <div style="font-size: 9.5px; color: #475569; margin-top: 2px;">
+                Akurasi Total: <strong><?= number_format( $accuracy, 1 ) ?>%</strong> (<?= $escape( (string) $total_correct ) ?> benar, <?= $escape( (string) $total_wrong ) ?> salah dari <?= $escape( (string) $total_questions ) ?> soal)
+            </div>
+        </div>
+        <div style="display: table-cell; width: 35%; text-align: right; vertical-align: middle;">
+            <span style="font-size: 26px; font-weight: 800; color: #c8102e; vertical-align: middle; margin-right: 8px;"><?= $escape( (string) $score_iq ) ?></span>
+            <span style="display:inline-block;padding:3px 10px;background:<?= $escape( $iq_info['badge_bg'] ) ?>;color:<?= $escape( $iq_info['badge_color'] ) ?>;font-weight:bold;font-size:9.5px;border-radius:4px;">
+                <?= $escape( $iq_info['label'] ) ?>
+            </span>
+        </div>
+    </div>
+
+    <div style="padding: 10px 14px; background: #f8fafc; border-left: 3px solid #c8102e; font-size: 9px; color: #334155; line-height: 1.55;">
+        <strong style="color: #0f172a; text-transform: uppercase;">Petunjuk Penggunaan Laporan TIKI</strong><br>
+        TIKI merupakan sebuah pengukuran kecerdasan yang telah umum digunakan untuk menganalisis potensi dalam mengaplikasikan pengetahuan. TIKI mengukur <em>crystallized intelligence</em>, yaitu kecerdasan yang terkait dengan pengalaman dan pendidikan. Tes ini bertujuan untuk mengukur potensi individu berdasarkan daya tangkap, logika berpikir, ketelitian, potensi menghitung, dan daya abstraksi sesuai dengan standar populasi Indonesia. Skor yang dimunculkan berupa IQ (<em>Intelligence Quotient</em>) di mana hasilnya dibandingkan dengan populasi yang telah menyelesaikan tes.
+    </div>
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
@@ -808,42 +822,55 @@ class Recruitment_Assessment_Report_Generator {
 <div class="page">
     <div class="page-header">
         <div class="page-header-left">
-            <h2 class="page-title">Work Personality Analytics (DISC)</h2>
+            <h2 class="page-title">Laporan Work Personality Analytics (DISC)</h2>
             <div class="page-subtitle">Petunjuk Penggunaan &amp; Kerangka Profil Kepribadian Kerja</div>
         </div>
         <div class="page-header-right"><small style="color:#c8102e;font-weight:bold;">PT Daya Adicipta Wisesa</small></div>
     </div>
 
-    <p style="text-align: justify; font-size: 10px; margin-bottom: 16px;">
-        Work Personality Analytics (WPA / DISC) merupakan instrumen asesmen kepribadian terstandarisasi yang mengukur perilaku dan kecenderungan respon kerja seseorang dengan menggunakan empat faktor utama:
+    <p style="text-align: justify; font-size: 9.5px; margin-bottom: 10px;">
+        WPA merupakan sebuah pengukuran kepribadian yang mengukur perilaku kerja dengan menggunakan 4 faktor untuk menentukan gaya kepribadian seseorang: <strong>Dominance</strong>, <strong>Influence</strong>, <strong>Steadiness</strong>, dan <strong>Compliance</strong>. WPA menghasilkan profil kepribadian individu, area kekuatan, dan area pengembangan. Profil WPA memunculkan 3 grafik, yaitu <strong>Grafik MOST</strong> (gaya perilaku berdasarkan tuntutan pekerjaan), <strong>Grafik LEAST</strong> (gaya perilaku dalam kondisi penuh tekanan), dan <strong>Grafik CHANGE</strong> (kondisi diri sebenarnya).
     </p>
 
-    <table class="info-table">
+    <table class="info-table" style="margin-bottom: 10px;">
         <tr>
-            <td style="width: 25%; font-weight: bold; color: #dc2626;">Dominance (D)</td>
-            <td>Mengukur ketegasan, orientasi hasil cepat, keberanian menghadapi tantangan, dan dorongan untuk mengendalikan situasi kerja.</td>
+            <td style="width: 22%; font-weight: bold; color: #dc2626;">Dominance (D)</td>
+            <td>Mengukur ketegasan, orientasi hasil cepat, keberanian menghadapi tantangan, dan dorongan mengendalikan situasi kerja.</td>
         </tr>
         <tr>
-            <td style="width: 25%; font-weight: bold; color: #2563eb;">Influence (I)</td>
+            <td style="font-weight: bold; color: #2563eb;">Influence (I)</td>
             <td>Mengukur kemampuan persuasif, antusiasme, komunikasi verbal, dan kemampuan membangun jejaring sosial yang luas.</td>
         </tr>
         <tr>
-            <td style="width: 25%; font-weight: bold; color: #059669;">Steadiness (S)</td>
+            <td style="font-weight: bold; color: #059669;">Steadiness (S)</td>
             <td>Mengukur kesabaran, loyalitas, kerja sama tim, stabilitas emosi, dan kecenderungan menciptakan suasana kerja yang harmonis.</td>
         </tr>
         <tr>
-            <td style="width: 25%; font-weight: bold; color: #7c3aed;">Compliance (C)</td>
+            <td style="font-weight: bold; color: #7c3aed;">Compliance (C)</td>
             <td>Mengukur kepatuhan terhadap aturan, ketelitian, pemikiran analitis, kehati-hatian, dan komitmen terhadap standar kualitas tinggi.</td>
         </tr>
     </table>
 
-    <div style="margin-top: 18px;">
-        <strong style="color: #0f172a; font-size: 11px; text-transform: uppercase;">Konsep Tiga Grafik Dinamika DISC:</strong>
-        <ul style="padding-left: 18px; line-height: 1.8; margin-top: 6px;">
-            <li><strong>Grafik MOST (Perilaku Masker / Tuntutan Tugas):</strong> Menampilkan gaya perilaku yang ditampilkan individu dalam merespon tuntutan lingkungan kerja dan persepsinya terhadap ekspektasi organisasi.</li>
-            <li><strong>Grafik LEAST (Perilaku Dalam Kondisi Tertekan):</strong> Menampilkan gaya perilaku asli yang muncul secara spontan saat individu menghadapi situasi krisis, konflik, atau stres kerja tinggi.</li>
-            <li><strong>Grafik CHANGE (Kondisi Diri Sebenarnya):</strong> Menampilkan integrasi kepribadian autentik individu dalam kondisi normal dan seimbang.</li>
-        </ul>
+    <div style="margin-top: 8px;">
+        <strong style="color: #0f172a; font-size: 10px; text-transform: uppercase;">Kondisi Profil Khusus (Advance / Invalid Profile) pada Grafik CHANGE:</strong>
+        <table class="info-table" style="margin-top: 6px; font-size: 9px;">
+            <tr>
+                <td style="width: 18%; font-weight: bold; color: #92400e;">Uppershift</td>
+                <td>Kondisi ketika seluruh garis pada grafik <em>change</em> berada di atas angka 0. Mengindikasikan peserta berusaha menampilkan diri sebagai orang yang mampu bekerja apa pun sesuai tuntutan (sering muncul pada posisi baru).</td>
+            </tr>
+            <tr>
+                <td style="font-weight: bold; color: #92400e;">Undershift</td>
+                <td>Kondisi ketika seluruh garis pada grafik <em>change</em> berada di bawah angka 0. Mengindikasikan peserta merasa demotivasi atau terbebani ekspektasi tanggung jawab jabatan yang dirasa terlalu tinggi.</td>
+            </tr>
+            <tr>
+                <td style="font-weight: bold; color: #92400e;">Tight</td>
+                <td>Kondisi ketika seluruh garis pada grafik <em>change</em> berada pada rentang -2 sampai 2. Mengindikasikan peserta merasa tidak dapat mengekspresikan diri yang sebenarnya (misalnya karena tanggung jawab tanpa otoritas atau atasan yang agresif).</td>
+            </tr>
+            <tr>
+                <td style="font-weight: bold; color: #92400e;">Overshift</td>
+                <td>Kondisi ketika grafik <em>change</em> menunjukkan fluktuasi sangat ekstrem antara puncak tertinggi dan titik terendah, menandakan ketegangan antara perilaku alami dan tuntutan kerja.</td>
+            </tr>
+        </table>
     </div>
 
     <div class="page-footer">
@@ -856,61 +883,76 @@ class Recruitment_Assessment_Report_Generator {
 <div class="page">
     <div class="page-header">
         <div class="page-header-left">
-            <h2 class="page-title">Grafik Profil Kepribadian (DISC)</h2>
-            <div class="page-subtitle">Nama Peserta: <?= $escape( $candidate_name ) ?> · Tipe: <?= $escape( '' !== $disc_type ? $disc_type : 'Belum Ada Data DISC' ) ?></div>
+            <h2 class="page-title">Laporan Work Personality Analytics (DISC)</h2>
+            <div class="page-subtitle">Nama Peserta: <?= $escape( $candidate_name ) ?> · Jabatan: <?= $escape( $job_title ) ?> · Selesai: <?= $escape( $disc_completed_date ) ?></div>
         </div>
         <div class="page-header-right"><small style="color:#c8102e;font-weight:bold;">PT Daya Adicipta Wisesa</small></div>
     </div>
 
-    <div style="text-align: center; margin: 15px 0;">
-        <span style="display:inline-block;padding:6px 18px;background:#e0e7ff;color:#3730a3;font-weight:bold;font-size:13px;border-radius:20px;">
-            Tipe Dominan: <?= $escape( '' !== $disc_type ? $disc_type : 'Belum Dinilai' ) ?>
-        </span>
-    </div>
+    <?php if ( ! empty( $disc_eval['has_data'] ) ) : ?>
+        <table style="width: 100%; border-collapse: collapse; margin-bottom: 14px;">
+            <tr>
+                <td style="width: 32%; vertical-align: top; text-align: center; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px;">
+                    <?= $this->render_disc_svg( 'MOST', $disc_eval['most_graph'], '#dc2626' ) ?>
+                </td>
+                <td style="width: 2%;"></td>
+                <td style="width: 32%; vertical-align: top; text-align: center; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px;">
+                    <?= $this->render_disc_svg( 'LEAST', $disc_eval['least_graph'], '#2563eb' ) ?>
+                </td>
+                <td style="width: 2%;"></td>
+                <td style="width: 32%; vertical-align: top; text-align: center; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px;">
+                    <?= $this->render_disc_svg( 'CHANGE', $disc_eval['change_graph'], '#059669' ) ?>
+                </td>
+            </tr>
+        </table>
 
-    <table class="disc-chart-table">
-        <thead>
-            <tr>
-                <th style="width: 25%;">Dimensi Faktor</th>
-                <th style="width: 25%;">Grafik MOST (Tuntutan)</th>
-                <th style="width: 25%;">Grafik LEAST (Tertekan)</th>
-                <th style="width: 25%;">Grafik CHANGE (Autentik)</th>
-            </tr>
-        </thead>
-        <tbody>
-            <tr>
-                <td><strong style="color:#dc2626;">Dominance (D)</strong></td>
-                <td>Skor 14 (Sedang)</td>
-                <td>Skor 8 (Rendah)</td>
-                <td>Skor 11 (Sedang)</td>
-            </tr>
-            <tr>
-                <td><strong style="color:#2563eb;">Influence (I)</strong></td>
-                <td style="font-weight:bold;color:#2563eb;">Skor 26 (Tinggi)</td>
-                <td>Skor 12 (Sedang)</td>
-                <td style="font-weight:bold;color:#2563eb;">Skor 28 (Sangat Tinggi)</td>
-            </tr>
-            <tr>
-                <td><strong style="color:#059669;">Steadiness (S)</strong></td>
-                <td style="font-weight:bold;color:#059669;">Skor 24 (Tinggi)</td>
-                <td>Skor 10 (Sedang)</td>
-                <td style="font-weight:bold;color:#059669;">Skor 26 (Tinggi)</td>
-            </tr>
-            <tr>
-                <td><strong style="color:#7c3aed;">Compliance (C)</strong></td>
-                <td>Skor 16 (Sedang)</td>
-                <td>Skor 14 (Sedang)</td>
-                <td>Skor 15 (Sedang)</td>
-            </tr>
-        </tbody>
-    </table>
+        <table class="disc-chart-table">
+            <thead>
+                <tr>
+                    <th style="width: 25%;">Dimensi Faktor</th>
+                    <th style="width: 25%;">MOST (Tuntutan)</th>
+                    <th style="width: 25%;">LEAST (Tertekan)</th>
+                    <th style="width: 25%;">CHANGE (Autentik)</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php
+                $disc_dims = [
+                    'D' => [ 'label' => 'Dominance (D)', 'color' => '#dc2626' ],
+                    'I' => [ 'label' => 'Influence (I)', 'color' => '#2563eb' ],
+                    'S' => [ 'label' => 'Steadiness (S)', 'color' => '#059669' ],
+                    'C' => [ 'label' => 'Compliance (C)', 'color' => '#7c3aed' ],
+                ];
+                foreach ( $disc_dims as $dk => $dmeta ) : ?>
+                    <tr>
+                        <td><strong style="color:<?= $dmeta['color'] ?>;"><?= $escape( $dmeta['label'] ) ?></strong></td>
+                        <td>Skor <?= $escape( (string) $disc_eval['most_graph'][ $dk ] ) ?> <small style="color:#64748b;">(Raw: <?= $escape( (string) $disc_eval['most_raw'][ $dk ] ) ?>)</small></td>
+                        <td>Skor <?= $escape( (string) $disc_eval['least_graph'][ $dk ] ) ?> <small style="color:#64748b;">(Raw: <?= $escape( (string) $disc_eval['least_raw'][ $dk ] ) ?>)</small></td>
+                        <td><strong>Skor <?= $escape( (string) $disc_eval['change_graph'][ $dk ] ) ?></strong> <small style="color:#64748b;">(Diff: <?= $escape( (string) $disc_eval['change_raw'][ $dk ] ) ?>)</small></td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
 
-    <div style="margin-top: 25px; padding: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;">
-        <strong style="font-size: 11px; color: #0f172a;">Analisis Garis Profil DISC:</strong>
-        <p style="margin: 6px 0 0; font-size: 10px; color: #334155; line-height: 1.6; text-align: justify;">
-            Profil menunjukkan pola puncak pada dimensi <strong>Influence (I)</strong> dan <strong>Steadiness (S)</strong>, dengan dimensi Dominance dan Compliance berada pada taraf proporsional. Karakteristik ini menandakan individu yang komunikatif, hangat, memiliki kepekaan rasa empati tinggi, mampu menciptakan keharmonisan dalam kelompok, dan tetap menjaga kepatuhan terhadap norma kerja perusahaan.
-        </p>
-    </div>
+        <div style="text-align: center; margin-top: 14px; padding: 12px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px;">
+            <div style="font-size: 9.5px; color: #64748b; text-transform: uppercase;">Uraian Kepribadian · Tipe Personality</div>
+            <div style="font-size: 18px; font-weight: 800; color: #c8102e; margin-top: 4px;">
+                <?= $escape( (string) $disc_eval['type_label'] ) ?>
+            </div>
+            <div style="font-size: 9px; color: #475569; margin-top: 2px;">
+                Dihitung dari <?= $escape( (string) $disc_eval['answered'] ) ?> nomor jawaban DISC peserta.
+            </div>
+        </div>
+    <?php else : ?>
+        <div class="callout" style="margin-top: 30px; text-align: center; padding: 24px;">
+            <strong>Belum Ada Data Jawaban DISC Online</strong><br>
+            <?php if ( '' !== $disc_type ) : ?>
+                <div style="margin-top: 8px;">Tipe DISC tercatat (Manual/Offline): <strong><?= $escape( $disc_type ) ?></strong></div>
+            <?php else : ?>
+                <div style="margin-top: 6px; color: #64748b;">Kandidat belum menyelesaikan subtes WPA (DISC) atau jawaban belum tersimpan di Oracle.</div>
+            <?php endif; ?>
+        </div>
+    <?php endif; ?>
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
@@ -922,39 +964,61 @@ class Recruitment_Assessment_Report_Generator {
 <div class="page">
     <div class="page-header">
         <div class="page-header-left">
-            <h2 class="page-title">Dinamika Kepribadian (DISC)</h2>
-            <div class="page-subtitle">Uraian Karakteristik, Komunikasi, dan Gaya Interaksi Kerja</div>
+            <h2 class="page-title">Uraian Kepribadian (DISC)</h2>
+            <div class="page-subtitle">Tipe Personality: <?= $escape( (string) ( $disc_eval['type_label'] ?? $disc_type ) ) ?> · <?= $escape( $candidate_name ) ?></div>
         </div>
         <div class="page-header-right"><small style="color:#c8102e;font-weight:bold;">PT Daya Adicipta Wisesa</small></div>
     </div>
 
-    <div style="margin-bottom: 16px;">
-        <strong style="color: #c8102e; font-size: 11px; text-transform: uppercase;">Karakteristik Umum &amp; Motivasi:</strong>
-        <p style="margin: 4px 0 10px; font-size: 10px; line-height: 1.7; text-align: justify; color: #1e293b;">
-            Sdr. <?= $escape( $candidate_name ) ?> senang menghadapi tantangan baru, membina relasi pertemanan, dan menjalin interaksi hangat dengan orang lain. Ia termotivasi oleh pengakuan positif, lingkungan kerja yang ramah, serta kesempatan untuk berkolaborasi secara aktif dalam kelompok. Dirinya bersedia membantu rekan kerja yang membutuhkan dan menunjukkan loyalitas tinggi terhadap organisasi.
-        </p>
-    </div>
+    <?php if ( ! empty( $disc_eval['has_data'] ) && ! empty( $disc_eval['narrative'] ) ) :
+        $narr = $disc_eval['narrative'];
+    ?>
+        <div style="margin-bottom: 12px;">
+            <strong style="color: #c8102e; font-size: 10.5px; text-transform: uppercase;">Karakteristik Umum &amp; Motivasi:</strong>
+            <p style="margin: 4px 0 8px; font-size: 9.8px; line-height: 1.65; text-align: justify; color: #1e293b;">
+                <?= $escape( (string) $narr['general'] ) ?>
+            </p>
+        </div>
 
-    <div style="margin-bottom: 16px;">
-        <strong style="color: #c8102e; font-size: 11px; text-transform: uppercase;">Gaya Komunikasi &amp; Hubungan Interpersonal:</strong>
-        <p style="margin: 4px 0 10px; font-size: 10px; line-height: 1.7; text-align: justify; color: #1e293b;">
-            Dalam berkomunikasi, kandidat menyampaikan pandangan secara persuasif, sopan, dan ekspresif. Ia mampu mencairkan suasana kaku dan mendengarkan masukan dari pihak lain dengan sabar. Dalam situasi rapat atau diskusi kelompok, dirinya cenderung mencari titik temu yang memuaskan semua pihak guna menghindari gesekan sosial.
-        </p>
-    </div>
+        <div style="margin-bottom: 12px;">
+            <strong style="color: #c8102e; font-size: 10.5px; text-transform: uppercase;">Gaya Komunikasi &amp; Hubungan Interpersonal:</strong>
+            <p style="margin: 4px 0 8px; font-size: 9.8px; line-height: 1.65; text-align: justify; color: #1e293b;">
+                <?= $escape( (string) $narr['communication'] ) ?>
+            </p>
+        </div>
 
-    <div style="margin-bottom: 16px;">
-        <strong style="color: #c8102e; font-size: 11px; text-transform: uppercase;">Lingkungan Kerja yang Ideal:</strong>
-        <p style="margin: 4px 0 10px; font-size: 10px; line-height: 1.7; text-align: justify; color: #1e293b;">
-            Lingkungan kerja yang suportif, minim konflik antar-personal, memiliki kejelasan struktur arahan, serta memberikan ruang untuk berinteraksi dengan pelanggan, mitra dealer, atau rekan kerja tim.
-        </p>
-    </div>
+        <div style="margin-bottom: 12px;">
+            <strong style="color: #c8102e; font-size: 10.5px; text-transform: uppercase;">Lingkungan Kerja yang Ideal:</strong>
+            <p style="margin: 4px 0 8px; font-size: 9.8px; line-height: 1.65; text-align: justify; color: #1e293b;">
+                <?= $escape( (string) $narr['environment'] ) ?>
+            </p>
+        </div>
 
-    <div style="margin-bottom: 16px;">
-        <strong style="color: #c8102e; font-size: 11px; text-transform: uppercase;">Respon Terhadap Tekanan Kerja:</strong>
-        <p style="margin: 4px 0 10px; font-size: 10px; line-height: 1.7; text-align: justify; color: #1e293b;">
-            Saat berada di bawah tekanan tinggi, kandidat tetap berupaya menjaga keharmonisan tim namun terkadang enggan bersikap konfrontatif secara langsung. Dukungan moral dan komunikasi terbuka dari atasan akan sangat membantunya dalam menjaga stabilitas kinerja.
-        </p>
-    </div>
+        <div style="margin-bottom: 14px;">
+            <strong style="color: #c8102e; font-size: 10.5px; text-transform: uppercase;">Respon Terhadap Tekanan Kerja:</strong>
+            <p style="margin: 4px 0 8px; font-size: 9.8px; line-height: 1.65; text-align: justify; color: #1e293b;">
+                <?= $escape( (string) $narr['pressure'] ) ?>
+            </p>
+        </div>
+
+        <?php if ( ! empty( $narr['is_advance'] ) ) : ?>
+            <div style="padding: 10px 14px; background: #fffbeb; border: 1px solid #f59e0b; border-left: 4px solid #d97706; border-radius: 4px; font-size: 9px; color: #78350f; line-height: 1.55;">
+                <strong style="color: #92400e; text-transform: uppercase;">ADVANCE / INVALID PROFILE</strong>
+                <p style="margin: 4px 0;">
+                    *Pada profil Change ditemukan indikasi kondisi khusus (<em>Advance/Invalid</em>) yang memerlukan penelaahan lebih lanjut dari psikolog/assessor:
+                </p>
+                <ul style="margin: 4px 0 0; padding-left: 16px;">
+                    <?php foreach ( $narr['advance_notes'] as $anote ) : ?>
+                        <li><?= $escape( $anote ) ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            </div>
+        <?php endif; ?>
+    <?php else : ?>
+        <div class="callout" style="margin-top: 30px; text-align: center; padding: 24px;">
+            Uraian dinamika kepribadian DISC akan ditampilkan otomatis setelah kandidat menyelesaikan tes DISC online.
+        </div>
+    <?php endif; ?>
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
@@ -966,33 +1030,36 @@ class Recruitment_Assessment_Report_Generator {
 <div class="page">
     <div class="page-header">
         <div class="page-header-left">
-            <h2 class="page-title">Work Behavioural Assessment (PAPI)</h2>
+            <h2 class="page-title">Laporan Work Behavioural Assessment (PAPI)</h2>
             <div class="page-subtitle">Petunjuk Penggunaan &amp; 20 Skala Perilaku Kerja PAPI Kostick</div>
         </div>
         <div class="page-header-right"><small style="color:#c8102e;font-weight:bold;">PT Daya Adicipta Wisesa</small></div>
     </div>
 
-    <p style="text-align: justify; font-size: 10px; margin-bottom: 16px;">
-        Work Behavioural Assessment (WBA / PAPI Kostick) dirancang khusus untuk memetakan kecenderungan perilaku kerja dan preferensi kepribadian yang relevan di tempat kerja. Alat tes ini mengukur 2 (dua) elemen utama:
+    <p style="text-align: justify; font-size: 10px; margin-bottom: 14px;">
+        WBA merupakan sebuah pengukuran kepribadian yang dirancang khusus untuk memperoleh kecenderungan perilaku dan preferensi yang sesuai dengan tempat kerja. Terdapat 2 (dua) elemen besar yang diukur dengan alat tes ini, yaitu:
     </p>
 
     <div style="padding: 10px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 14px;">
         <strong style="color: #0f172a; font-size: 10.5px;">1. Peran (Roles):</strong>
         <p style="margin: 2px 0 8px; font-size: 9.5px; color: #475569;">
-            Mengukur persepsi dan kesiapan individu dalam menjalankan tanggung jawab kerja tertentu di lingkungan organisasi.
+            Menilai persepsi individu terhadap situasi kerja dan bagaimana ia menjalankan tanggung jawab di lingkungan organisasi.
         </p>
         <strong style="color: #0f172a; font-size: 10.5px;">2. Kebutuhan (Needs):</strong>
         <p style="margin: 2px 0 0; font-size: 9.5px; color: #475569;">
-            Mengukur dorongan motivasional internal dan preferensi lingkungan kerja yang dibutuhkan untuk mencapai performa optimal.
+            Menilai preferensi serta dorongan motivasional internal untuk berperilaku dengan cara tertentu di tempat kerja.
         </p>
     </div>
 
-    <div style="margin-top: 14px;">
-        <strong style="color: #c8102e; font-size: 11px; text-transform: uppercase;">Sistem Skala Skor 0 s/d 9:</strong>
-        <ul style="padding-left: 18px; line-height: 1.8; margin-top: 6px;">
-            <li><strong>Skor 0 – 3 (Rendah):</strong> Indikasi kecenderungan rendah pada aspek tersebut; dapat menjadi area pengembangan jika posisi kerja membutuhkannya.</li>
-            <li><strong>Skor 4 – 7 (Optimal / Rentang Diterima):</strong> Keseimbangan yang baik dan sehat antara peran dan kebutuhan kerja.</li>
-            <li><strong>Skor 8 – 9 (Tinggi / Ekstrem):</strong> Dorongan yang sangat kuat; memiliki sisi positif (+) berupa energi tinggi dan sisi negatif (-) jika tidak diimbangi kontrol diri.</li>
+    <div style="margin-top: 12px;">
+        <strong style="color: #c8102e; font-size: 10.5px; text-transform: uppercase;">Visual Cakram &amp; Sistem Skala Skor 0 s/d 9:</strong>
+        <p style="font-size: 9.5px; color: #334155; margin: 4px 0 8px; text-align: justify;">
+            Laporan hasil tes disampaikan dalam bentuk visual berupa cakram (20 aspek) dengan rentang skor 0 hingga 9, di mana 0 adalah skor terendah dan 9 adalah skor tertinggi.
+        </p>
+        <ul style="padding-left: 18px; line-height: 1.75; margin-top: 4px; font-size: 9.5px;">
+            <li><strong>Skor 0 – 3 (Rendah / Areas for Development):</strong> Kecenderungan relatif kurang menonjol pada aspek tersebut.</li>
+            <li><strong>Skor 4 – 5 (Sedang / Acceptable Range):</strong> Kecenderungan relatif moderat atau cukup seimbang.</li>
+            <li><strong>Skor 6 – 9 (Tinggi / Optimal Range):</strong> Kecenderungan relatif lebih menonjol. Pada skor ekstrem, tanda <strong>(+)</strong> menunjukkan potensi kekuatan dan tanda <strong>(-)</strong> menunjukkan potensi risiko yang perlu diwaspadai.</li>
         </ul>
     </div>
 
@@ -1002,90 +1069,58 @@ class Recruitment_Assessment_Report_Generator {
     </div>
 </div>
 
-<!-- ==================== HALAMAN 14: MATRIKS SKOR 20 ASPEK PAPI KOSTICK ==================== -->
+<!-- ==================== HALAMAN 14: CAKRAM & MATRIKS SKOR 20 ASPEK PAPI KOSTICK ==================== -->
 <div class="page">
     <div class="page-header">
         <div class="page-header-left">
-            <h2 class="page-title">Matriks Skor 20 Aspek PAPI Kostick</h2>
-            <div class="page-subtitle">Nama Peserta: <?= $escape( $candidate_name ) ?> · Jabatan: <?= $escape( $job_title ) ?></div>
+            <h2 class="page-title">Laporan Work Behavioural Assessment (PAPI)</h2>
+            <div class="page-subtitle">Nama Peserta: <?= $escape( $candidate_name ) ?> · Jabatan: <?= $escape( $job_title ) ?> · Selesai: <?= $escape( $papi_completed_date ) ?></div>
         </div>
         <div class="page-header-right"><small style="color:#c8102e;font-weight:bold;">PT Daya Adicipta Wisesa</small></div>
     </div>
 
-    <table class="papi-table">
-        <thead>
-            <tr>
-                <th style="width: 5%;">N</th><th style="width: 5%;">G</th><th style="width: 5%;">A</th><th style="width: 5%;">L</th>
-                <th style="width: 5%;">P</th><th style="width: 5%;">I</th><th style="width: 5%;">T</th><th style="width: 5%;">V</th>
-                <th style="width: 5%;">X</th><th style="width: 5%;">S</th><th style="width: 5%;">B</th><th style="width: 5%;">O</th>
-                <th style="width: 5%;">R</th><th style="width: 5%;">D</th><th style="width: 5%;">C</th><th style="width: 5%;">Z</th>
-                <th style="width: 5%;">E</th><th style="width: 5%;">K</th><th style="width: 5%;">F</th><th style="width: 5%;">W</th>
-            </tr>
-        </thead>
-        <tbody>
-            <tr style="font-size: 13px; font-weight: bold; background: #fff;">
-                <td style="color:#059669;">6</td><td style="color:#059669;">7</td><td style="color:#059669;">5</td><td>4</td>
-                <td>4</td><td>2</td><td>4</td><td>5</td>
-                <td>2</td><td style="color:#059669;">7</td><td style="color:#2563eb;">8</td><td style="color:#059669;">6</td>
-                <td>3</td><td style="color:#059669;">6</td><td>3</td><td>2</td>
-                <td>4</td><td>3</td><td style="color:#059669;">5</td><td>4</td>
-            </tr>
-        </tbody>
-    </table>
+    <?php if ( ! empty( $papi_eval['has_data'] ) ) :
+        $pscores = $papi_eval['scores'];
+    ?>
+        <div style="text-align: center; margin-bottom: 10px;">
+            <?= $this->render_papi_wheel_svg( $pscores ) ?>
+        </div>
 
-    <div style="margin: 15px 0 20px;">
-        <span style="display:inline-block;margin-right:15px;font-size:9.5px;"><span style="display:inline-block;width:10px;height:10px;background:#059669;margin-right:4px;"></span> Optimal Range (4-7)</span>
-        <span style="display:inline-block;margin-right:15px;font-size:9.5px;"><span style="display:inline-block;width:10px;height:10px;background:#2563eb;margin-right:4px;"></span> High / Ekstrem (8-9)</span>
-        <span style="display:inline-block;font-size:9.5px;"><span style="display:inline-block;width:10px;height:10px;background:#cbd5e1;margin-right:4px;"></span> Low (0-3)</span>
-    </div>
+        <table class="papi-table">
+            <thead>
+                <tr>
+                    <?php foreach ( Recruitment_Psychotest_Scoring_Service::PAPI_DIMENSIONS as $dim ) : ?>
+                        <th style="width: 5%;"><?= $escape( $dim ) ?></th>
+                    <?php endforeach; ?>
+                </tr>
+            </thead>
+            <tbody>
+                <tr style="font-size: 12px; font-weight: bold; background: #fff;">
+                    <?php foreach ( Recruitment_Psychotest_Scoring_Service::PAPI_DIMENSIONS as $dim ) :
+                        $val = (int) ( $pscores[ $dim ] ?? 0 );
+                        $cell_color = $val >= 6 ? '#059669' : ( $val >= 4 ? '#2563eb' : '#d97706' );
+                    ?>
+                        <td style="color: <?= $cell_color ?>;"><?= $escape( (string) $val ) ?></td>
+                    <?php endforeach; ?>
+                </tr>
+            </tbody>
+        </table>
 
-    <strong style="font-size: 11px; color: #0f172a; text-transform: uppercase;">Pemetaan Berdasarkan Kelompok Bidang Kerja:</strong>
-    <table class="info-table" style="margin-top: 8px;">
-        <thead>
-            <tr>
-                <th style="width: 25%;">Kelompok Dimensi</th>
-                <th style="width: 15%; text-align: center;">Skala Aspek</th>
-                <th>Rangkuman Interpretasi Hasil</th>
-            </tr>
-        </thead>
-        <tbody>
-            <tr>
-                <td><strong>Arah Kerja</strong></td>
-                <td style="text-align: center;">N: 6, G: 7, A: 5</td>
-                <td>Komitmen tinggi menyelesaikan tugas, pekerja keras dengan tujuan terarah, realistis terhadap target.</td>
-            </tr>
-            <tr>
-                <td><strong>Kepemimpinan</strong></td>
-                <td style="text-align: center;">L: 4, P: 4, I: 2</td>
-                <td>Lebih nyaman sebagai eksekutor yang berkoordinasi baik dibandingkan mengontrol bawahan secara otoriter.</td>
-            </tr>
-            <tr>
-                <td><strong>Aktivitas &amp; Tempo</strong></td>
-                <td style="text-align: center;">T: 4, V: 5</td>
-                <td>Tempo kerja terjaga stabil, dapat menangani rutinitas kantor dengan stamina kerja prima.</td>
-            </tr>
-            <tr>
-                <td><strong>Sikap Sosial</strong></td>
-                <td style="text-align: center;">X: 2, S: 7, B: 8, O: 6</td>
-                <td>Sangat senang berbaur dalam tim kerja, hangat, peka akan kebutuhan orang lain, rendah hati (tidak pamer).</td>
-            </tr>
-            <tr>
-                <td><strong>Gaya Kerja</strong></td>
-                <td style="text-align: center;">R: 3, D: 6, C: 3</td>
-                <td>Tertarik menangani pekerjaan detail secara cermat, pragmatis, dan fleksibel terhadap alur kerja.</td>
-            </tr>
-            <tr>
-                <td><strong>Temperamen</strong></td>
-                <td style="text-align: center;">Z: 2, E: 4, K: 3</td>
-                <td>Penyabar, tidak mudah tersulut amarah, mampu menjaga ketenangan dalam menyelesaikan sengketa.</td>
-            </tr>
-            <tr>
-                <td><strong>Posisi Kerja</strong></td>
-                <td style="text-align: center;">F: 5, W: 4</td>
-                <td>Loyal terhadap atasan, menghormati arahan pimpinan, dan dapat bekerja mandiri dalam batas kewenangan.</td>
-            </tr>
-        </tbody>
-    </table>
+        <div style="margin: 10px 0 12px; text-align: center;">
+            <span style="display:inline-block;margin-right:15px;font-size:9px;"><span style="display:inline-block;width:9px;height:9px;background:#059669;margin-right:4px;"></span> Optimal Range (6–9)</span>
+            <span style="display:inline-block;margin-right:15px;font-size:9px;"><span style="display:inline-block;width:9px;height:9px;background:#2563eb;margin-right:4px;"></span> Acceptable Range (4–5)</span>
+            <span style="display:inline-block;font-size:9px;"><span style="display:inline-block;width:9px;height:9px;background:#d97706;margin-right:4px;"></span> Areas for Development (0–3)</span>
+        </div>
+
+        <div class="callout" style="font-size: 9px; margin-top: 6px;">
+            Dihitung dari <strong><?= $escape( (string) $papi_eval['answered'] ) ?></strong> pasang pernyataan PAPI Kostick yang dijawab kandidat. Uraian interpretasi lengkap per aspek disajikan pada halaman 15 dan 16.
+        </div>
+    <?php else : ?>
+        <div class="callout" style="margin-top: 30px; text-align: center; padding: 24px;">
+            <strong>Belum Ada Data Jawaban PAPI Kostick Online</strong><br>
+            <div style="margin-top: 6px; color: #64748b;">Kandidat belum menyelesaikan subtes WBA (PAPI Kostick) atau jawaban belum tersimpan di Oracle.</div>
+        </div>
+    <?php endif; ?>
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
@@ -1097,61 +1132,46 @@ class Recruitment_Assessment_Report_Generator {
 <div class="page">
     <div class="page-header">
         <div class="page-header-left">
-            <h2 class="page-title">Interpretasi WBA / PAPI Kostick (1)</h2>
-            <div class="page-subtitle">Arah Kerja, Gaya Kerja, dan Aktivitas Tempo</div>
+            <h2 class="page-title">Laporan Work Behavioural Assessment (1)</h2>
+            <div class="page-subtitle">Arah Kerja, Gaya Kerja, Aktivitas/Tempo Kerja, dan Sikap Sebagai Bawahan</div>
         </div>
         <div class="page-header-right"><small style="color:#c8102e;font-weight:bold;">PT Daya Adicipta Wisesa</small></div>
     </div>
 
-    <div style="margin-bottom: 16px;">
-        <strong style="color: #c8102e; font-size: 11px; text-transform: uppercase;">1. Arah Kerja (Work Direction):</strong>
-        <table class="info-table" style="margin-top: 6px;">
-            <tr>
-                <td style="width: 12%; font-weight: bold; text-align: center;">N (6)</td>
-                <td><strong>Kebutuhan Menyelesaikan Tugas:</strong> Memiliki komitmen tinggi, lebih suka menuntaskan tugas satu per satu hingga tuntas secara bertanggung jawab.</td>
-            </tr>
-            <tr>
-                <td style="font-weight: bold; text-align: center;">G (7)</td>
-                <td><strong>Peran Pekerja Keras:</strong> Memiliki etos kerja tinggi, tekun, dan berusaha mencapai sasaran kerja yang telah disepakati bersama.</td>
-            </tr>
-            <tr>
-                <td style="font-weight: bold; text-align: center;">A (5)</td>
-                <td><strong>Kebutuhan Berprestasi:</strong> Tahu target yang ingin diraih, realistis akan kemampuan diri, dan memiliki dorongan berprestasi yang sehat.</td>
-            </tr>
-        </table>
-    </div>
-
-    <div style="margin-bottom: 16px;">
-        <strong style="color: #c8102e; font-size: 11px; text-transform: uppercase;">2. Gaya Kerja (Work Style):</strong>
-        <table class="info-table" style="margin-top: 6px;">
-            <tr>
-                <td style="width: 12%; font-weight: bold; text-align: center;">R (3)</td>
-                <td><strong>Tipe Teoretis vs Praktis:</strong> Bersifat praktis dan pragmatis, mengandalkan pengalaman nyata dan intuisi logis dalam memecahkan masalah.</td>
-            </tr>
-            <tr>
-                <td style="font-weight: bold; text-align: center;">D (6)</td>
-                <td><strong>Peran Minat Detail:</strong> Memiliki minat tinggi dalam menangani pekerjaan detail secara mandiri, teliti, dan cermat mengoreksi data.</td>
-            </tr>
-            <tr>
-                <td style="font-weight: bold; text-align: center;">C (3)</td>
-                <td><strong>Peran Keteraturan Kerja:</strong> Fleksibel dan adaptif dalam menghadapi dinamika kerja harian tanpa kaku terpaku pada rutinitas tunggal.</td>
-            </tr>
-        </table>
-    </div>
-
-    <div style="margin-bottom: 16px;">
-        <strong style="color: #c8102e; font-size: 11px; text-transform: uppercase;">3. Aktivitas &amp; Tempo Kerja (Activity):</strong>
-        <table class="info-table" style="margin-top: 6px;">
-            <tr>
-                <td style="width: 12%; font-weight: bold; text-align: center;">T (4)</td>
-                <td><strong>Peran Tempo Sibuk:</strong> Bekerja dengan ritme yang stabil dan terukur, tidak terburu-buru namun tetap memenuhi tenggat waktu.</td>
-            </tr>
-            <tr>
-                <td style="font-weight: bold; text-align: center;">V (5)</td>
-                <td><strong>Kebutuhan Aktivitas Fisik:</strong> Memiliki energi kerja yang cukup untuk berpindah tugas atau melakukan koordinasi lapangan bila dibutuhkan.</td>
-            </tr>
-        </table>
-    </div>
+    <?php if ( ! empty( $papi_eval['has_data'] ) ) :
+        $pinterp = $papi_eval['interpretations'];
+        $page15_groups = [
+            '1. Arah Kerja'                        => [ 'N', 'G', 'A' ],
+            '2. Gaya Kerja'                        => [ 'R', 'D', 'C' ],
+            '3. Aktivitas / Tempo Kerja'           => [ 'T', 'V' ],
+            '4. Keikutsertaan / Sikap Sebagai Bawahan' => [ 'F', 'W' ],
+        ];
+        foreach ( $page15_groups as $glabel => $gdims ) : ?>
+            <div style="margin-bottom: 10px;">
+                <strong style="color: #c8102e; font-size: 10px; text-transform: uppercase;"><?= $escape( $glabel ) ?></strong>
+                <table class="info-table" style="margin-top: 4px; margin-bottom: 4px;">
+                    <?php foreach ( $gdims as $dim ) :
+                        $item = $pinterp[ $dim ];
+                    ?>
+                        <tr>
+                            <td style="width: 11%; font-weight: bold; text-align: center; font-size: 10px;"><?= $escape( $dim ) ?> (<?= $escape( (string) $item['score'] ) ?>)</td>
+                            <td style="font-size: 9px; line-height: 1.45;">
+                                <strong><?= $escape( $item['name'] ) ?>:</strong> <?= $escape( $item['text'] ) ?>
+                                <?php if ( ! empty( $item['extreme'] ) ) : ?>
+                                    <br><span style="color:#059669;"><strong>(+)</strong> <?= $escape( $item['strength'] ) ?></span>
+                                    <br><span style="color:#b45309;"><strong>(-)</strong> <?= $escape( $item['risk'] ) ?></span>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </table>
+            </div>
+        <?php endforeach;
+    else : ?>
+        <div class="callout" style="margin-top: 30px; text-align: center; padding: 24px;">
+            Interpretasi Arah Kerja, Gaya Kerja, Aktivitas, dan Followership akan tampil otomatis setelah kandidat menyelesaikan tes PAPI Kostick.
+        </div>
+    <?php endif; ?>
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
@@ -1163,65 +1183,45 @@ class Recruitment_Assessment_Report_Generator {
 <div class="page">
     <div class="page-header">
         <div class="page-header-left">
-            <h2 class="page-title">Interpretasi WBA / PAPI Kostick (2)</h2>
-            <div class="page-subtitle">Sikap Sosial, Sifat Temperamen, dan Posisi Atasan-Bawahan</div>
+            <h2 class="page-title">Laporan Work Behavioural Assessment (2)</h2>
+            <div class="page-subtitle">Sikap Sosial, Tempramen, dan Kepemimpinan</div>
         </div>
         <div class="page-header-right"><small style="color:#c8102e;font-weight:bold;">PT Daya Adicipta Wisesa</small></div>
     </div>
 
-    <div style="margin-bottom: 16px;">
-        <strong style="color: #c8102e; font-size: 11px; text-transform: uppercase;">4. Sikap Sosial (Social Nature):</strong>
-        <table class="info-table" style="margin-top: 6px;">
-            <tr>
-                <td style="width: 12%; font-weight: bold; text-align: center;">O (6)</td>
-                <td><strong>Kebutuhan Kedekatan &amp; Kasih Sayang:</strong> Peka akan kebutuhan rekan kerja, menjalin persahabatan tulus, dan peduli terhadap kenyamanan tim.</td>
-            </tr>
-            <tr>
-                <td style="font-weight: bold; text-align: center;">B (8)</td>
-                <td><strong>Kebutuhan Menjadi Bagian Kelompok (+ Ekstrem):</strong> Sangat menyukai kerja tim, loyal terhadap kebersamaan, dan siap berkorban demi keutuhan kelompok kerja.</td>
-            </tr>
-            <tr>
-                <td style="font-weight: bold; text-align: center;">S (7)</td>
-                <td><strong>Peran Hubungan Sosial:</strong> Percaya diri dalam pergaulan, komunikatif, dan mampu mencairkan suasana dalam relasi profesional.</td>
-            </tr>
-            <tr>
-                <td style="font-weight: bold; text-align: center;">X (2)</td>
-                <td><strong>Kebutuhan Untuk Diperhatikan:</strong> Sederhana, cenderung bersahaja, tidak suka pamer atau menonjolkan diri secara berlebihan.</td>
-            </tr>
-        </table>
-    </div>
-
-    <div style="margin-bottom: 16px;">
-        <strong style="color: #c8102e; font-size: 11px; text-transform: uppercase;">5. Sifat Temperamen (Temperament):</strong>
-        <table class="info-table" style="margin-top: 6px;">
-            <tr>
-                <td style="width: 12%; font-weight: bold; text-align: center;">Z (2)</td>
-                <td><strong>Kebutuhan Perubahan:</strong> Menyukai lingkungan yang stabil dan dapat diprediksi; membutuhkan sosialisasi awal sebelum perubahan besar diterapkan.</td>
-            </tr>
-            <tr>
-                <td style="font-weight: bold; text-align: center;">E (4)</td>
-                <td><strong>Peran Pengendalian Emosi:</strong> Tenang dan matang; mampu menjaga emosi tetap terkendali dalam situasi kerja yang menuntut.</td>
-            </tr>
-            <tr>
-                <td style="font-weight: bold; text-align: center;">K (3)</td>
-                <td><strong>Kebutuhan Bertindak Agresif:</strong> Menghindari agresi atau konflik tajam; lebih mengutamakan diplomasi damai.</td>
-            </tr>
-        </table>
-    </div>
-
-    <div style="margin-bottom: 16px;">
-        <strong style="color: #c8102e; font-size: 11px; text-transform: uppercase;">6. Hubungan Atasan-Bawahan (Followership):</strong>
-        <table class="info-table" style="margin-top: 6px;">
-            <tr>
-                <td style="width: 12%; font-weight: bold; text-align: center;">F (5)</td>
-                <td><strong>Kebutuhan Dukungan Atasan:</strong> Menghormati atasan, kooperatif, dan siap menerima evaluasi konstruktif untuk kemajuan kerja.</td>
-            </tr>
-            <tr>
-                <td style="font-weight: bold; text-align: center;">W (4)</td>
-                <td><strong>Kebutuhan Aturan Jelas:</strong> Menghargai panduan kerja dan arahan pimpinan dengan baik.</td>
-            </tr>
-        </table>
-    </div>
+    <?php if ( ! empty( $papi_eval['has_data'] ) ) :
+        $pinterp = $papi_eval['interpretations'];
+        $page16_groups = [
+            '5. Sikap Sosial' => [ 'O', 'B', 'S', 'X' ],
+            '6. Tempramen'    => [ 'Z', 'E', 'K' ],
+            '7. Kepemimpinan' => [ 'L', 'P', 'I' ],
+        ];
+        foreach ( $page16_groups as $glabel => $gdims ) : ?>
+            <div style="margin-bottom: 12px;">
+                <strong style="color: #c8102e; font-size: 10px; text-transform: uppercase;"><?= $escape( $glabel ) ?></strong>
+                <table class="info-table" style="margin-top: 4px; margin-bottom: 4px;">
+                    <?php foreach ( $gdims as $dim ) :
+                        $item = $pinterp[ $dim ];
+                    ?>
+                        <tr>
+                            <td style="width: 11%; font-weight: bold; text-align: center; font-size: 10px;"><?= $escape( $dim ) ?> (<?= $escape( (string) $item['score'] ) ?>)</td>
+                            <td style="font-size: 9px; line-height: 1.45;">
+                                <strong><?= $escape( $item['name'] ) ?>:</strong> <?= $escape( $item['text'] ) ?>
+                                <?php if ( ! empty( $item['extreme'] ) ) : ?>
+                                    <br><span style="color:#059669;"><strong>(+)</strong> <?= $escape( $item['strength'] ) ?></span>
+                                    <br><span style="color:#b45309;"><strong>(-)</strong> <?= $escape( $item['risk'] ) ?></span>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </table>
+            </div>
+        <?php endforeach;
+    else : ?>
+        <div class="callout" style="margin-top: 30px; text-align: center; padding: 24px;">
+            Interpretasi Sikap Sosial, Tempramen, dan Kepemimpinan akan tampil otomatis setelah kandidat menyelesaikan tes PAPI Kostick.
+        </div>
+    <?php endif; ?>
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
@@ -1407,6 +1407,9 @@ class Recruitment_Assessment_Report_Generator {
         $safe_name = function_exists( 'sanitize_file_name' )
             ? sanitize_file_name( $filename )
             : preg_replace( '/[^A-Za-z0-9_\.-]/', '-', $filename );
+        while ( ob_get_level() > 0 ) {
+            ob_end_clean();
+        }
         $dompdf->stream( $safe_name, [ 'Attachment' => true ] );
         exit;
     }
@@ -1472,5 +1475,115 @@ class Recruitment_Assessment_Report_Generator {
             'badge_color' => '#991b1b',
             'taraf' => 'Sangat Rendah',
         ];
+    }
+
+    /**
+     * Render a Dompdf-compatible SVG line chart for DISC (MOST, LEAST, or CHANGE).
+     *
+     * @param string $title
+     * @param array<string, float|int> $values Keys: D, I, S, C (-8..+8)
+     * @param string $stroke
+     * @return string
+     */
+    private function render_disc_svg( string $title, array $values, string $stroke ): string {
+        $w = 195;
+        $h = 205;
+        $pad_l = 28;
+        $pad_r = 16;
+        $pad_t = 28;
+        $pad_b = 24;
+        $plot_w = $w - $pad_l - $pad_r;
+        $plot_h = $h - $pad_t - $pad_b;
+        $dims = [ 'D', 'I', 'S', 'C' ];
+
+        $map_y = static function ( float $val ) use ( $pad_t, $plot_h ): float {
+            $clamped = max( -8.0, min( 8.0, $val ) );
+            return $pad_t + ( ( 8.0 - $clamped ) / 16.0 ) * $plot_h;
+        };
+
+        $svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' . $w . '" height="' . $h . '" viewBox="0 0 ' . $w . ' ' . $h . '">';
+        $svg .= '<text x="' . ( $w / 2 ) . '" y="15" text-anchor="middle" font-size="11" font-weight="bold" fill="#0f172a">' . htmlspecialchars( $title, ENT_QUOTES, 'UTF-8' ) . '</text>';
+
+        foreach ( [ 8, 4, 0, -4, -8 ] as $tick ) {
+            $ty = round( $map_y( (float) $tick ), 1 );
+            $is_zero = ( 0 === $tick );
+            $svg .= '<line x1="' . $pad_l . '" y1="' . $ty . '" x2="' . ( $w - $pad_r ) . '" y2="' . $ty . '" stroke="' . ( $is_zero ? '#475569' : '#e2e8f0' ) . '" stroke-width="' . ( $is_zero ? '1.3' : '0.8' ) . '"/>';
+            $svg .= '<text x="' . ( $pad_l - 4 ) . '" y="' . ( $ty + 3 ) . '" text-anchor="end" font-size="8" fill="#64748b">' . $tick . '</text>';
+        }
+
+        $points = [];
+        foreach ( $dims as $idx => $d ) {
+            $px = round( $pad_l + ( $idx / 3 ) * $plot_w, 1 );
+            $val = (float) ( $values[ $d ] ?? 0 );
+            $py = round( $map_y( $val ), 1 );
+            $points[] = [ 'x' => $px, 'y' => $py, 'd' => $d, 'val' => $val ];
+            $svg .= '<line x1="' . $px . '" y1="' . $pad_t . '" x2="' . $px . '" y2="' . ( $pad_t + $plot_h ) . '" stroke="#f1f5f9" stroke-width="0.8"/>';
+            $svg .= '<text x="' . $px . '" y="' . ( $h - 6 ) . '" text-anchor="middle" font-size="10" font-weight="bold" fill="#334155">' . $d . '</text>';
+        }
+
+        $poly = implode( ' ', array_map( static fn ( array $pt ): string => $pt['x'] . ',' . $pt['y'], $points ) );
+        $svg .= '<polyline fill="none" stroke="' . $stroke . '" stroke-width="2.2" points="' . $poly . '"/>';
+
+        foreach ( $points as $pt ) {
+            $svg .= '<circle cx="' . $pt['x'] . '" cy="' . $pt['y'] . '" r="3.6" fill="' . $stroke . '" stroke="#ffffff" stroke-width="1"/>';
+            $svg .= '<text x="' . $pt['x'] . '" y="' . ( $pt['y'] - 6 ) . '" text-anchor="middle" font-size="8" font-weight="bold" fill="#0f172a">' . $pt['val'] . '</text>';
+        }
+
+        $svg .= '</svg>';
+        return $svg;
+    }
+
+    /**
+     * Render a Dompdf-compatible 20-spoke SVG Cakram (Wheel Chart) for PAPI Kostick.
+     *
+     * @param array<string, int> $scores
+     * @return string
+     */
+    private function render_papi_wheel_svg( array $scores ): string {
+        $size = 280;
+        $cx = $size / 2;
+        $cy = $size / 2;
+        $max_r = 104.0;
+        $dims = Recruitment_Psychotest_Scoring_Service::PAPI_DIMENSIONS;
+        $count = count( $dims );
+
+        $svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' . $size . '" height="' . $size . '" viewBox="0 0 ' . $size . ' ' . $size . '">';
+
+        // Concentric rings at 3, 6, 9
+        foreach ( [ 3, 6, 9 ] as $ring ) {
+            $r = round( ( $ring / 9.0 ) * $max_r, 1 );
+            $svg .= '<circle cx="' . $cx . '" cy="' . $cy . '" r="' . $r . '" fill="none" stroke="' . ( 9 === $ring ? '#94a3b8' : '#e2e8f0' ) . '" stroke-width="1"/>';
+        }
+
+        $poly_pts = [];
+        foreach ( $dims as $idx => $dim ) {
+            $angle = deg2rad( ( -90.0 ) + ( 360.0 / $count ) * $idx );
+            $cos = cos( $angle );
+            $sin = sin( $angle );
+
+            $x_outer = round( $cx + $max_r * $cos, 1 );
+            $y_outer = round( $cy + $max_r * $sin, 1 );
+            $svg .= '<line x1="' . $cx . '" y1="' . $cy . '" x2="' . $x_outer . '" y2="' . $y_outer . '" stroke="#e2e8f0" stroke-width="0.9"/>';
+
+            $lx = round( $cx + ( $max_r + 16 ) * $cos, 1 );
+            $ly = round( $cy + ( $max_r + 16 ) * $sin + 3.5, 1 );
+            $svg .= '<text x="' . $lx . '" y="' . $ly . '" text-anchor="middle" font-size="9" font-weight="bold" fill="#0f172a">' . $dim . '</text>';
+
+            $val = max( 0, min( 9, (int) ( $scores[ $dim ] ?? 0 ) ) );
+            $vr = ( $val / 9.0 ) * $max_r;
+            $vx = round( $cx + $vr * $cos, 1 );
+            $vy = round( $cy + $vr * $sin, 1 );
+            $poly_pts[] = [ 'x' => $vx, 'y' => $vy, 'val' => $val ];
+        }
+
+        $poly_str = implode( ' ', array_map( static fn ( array $p ): string => $p['x'] . ',' . $p['y'], $poly_pts ) );
+        $svg .= '<polygon points="' . $poly_str . '" fill="#c8102e" fill-opacity="0.18" stroke="#c8102e" stroke-width="2"/>';
+
+        foreach ( $poly_pts as $p ) {
+            $svg .= '<circle cx="' . $p['x'] . '" cy="' . $p['y'] . '" r="3" fill="#c8102e" stroke="#ffffff" stroke-width="0.8"/>';
+        }
+
+        $svg .= '</svg>';
+        return $svg;
     }
 }

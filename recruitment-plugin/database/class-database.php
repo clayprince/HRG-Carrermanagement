@@ -4807,6 +4807,16 @@ class Recruitment_Database {
         if ( $this->has_error() ) {
             return [ 'success' => false, 'error' => 'Bank soal tidak dapat dibaca dari Oracle.' ];
         }
+        $iq_subtest_aliases = [
+            'iq_numbers'             => 'quantitative_reasoning',
+            'quantitative_reasoning' => 'iq_numbers',
+            'iq_assembly'            => 'spatial_ability',
+            'spatial_ability'        => 'iq_assembly',
+            'iq_words'               => 'verbal_analogy',
+            'verbal_analogy'         => 'iq_words',
+            'iq_abstraction'         => 'inductive_reasoning',
+            'inductive_reasoning'    => 'iq_abstraction',
+        ];
         $test_id = 0;
         $fallback_test_id = 0;
         foreach ( $catalog as $test ) {
@@ -4816,7 +4826,12 @@ class Recruitment_Database {
             if ( 0 === $fallback_test_id ) {
                 $fallback_test_id = (int) $test['ID'];
             }
-            if ( '' === $subtest || $subtest === $test['subtest'] ) {
+            $catalog_subtest = (string) ( $test['subtest'] ?? '' );
+            if (
+                '' === $subtest
+                || $subtest === $catalog_subtest
+                || ( isset( $iq_subtest_aliases[ $subtest ] ) && $iq_subtest_aliases[ $subtest ] === $catalog_subtest )
+            ) {
                 $test_id = (int) $test['ID'];
                 break;
             }
@@ -9046,7 +9061,8 @@ class Recruitment_Database {
         $profile_details = is_array( $profile['profile_details'] ?? null ) ? $profile['profile_details'] : [];
         $offline_data = is_array( $profile_details['offline_psychotest'] ?? null ) ? $profile_details['offline_psychotest'] : [];
 
-        // 1. Ambil data riil jawaban dari HRS_RESPON_PSIKOTES (source of truth transaksi tes)
+        // 1. Ambil data riil jawaban tes bernilai (IQ/TIKI & Pauli) dari HRS_RESPON_PSIKOTES
+        // Abaikan soal kepribadian (DISC/PAPI) agar tidak terhitung sebagai jawaban salah.
         $total_answered = 0;
         $total_correct = 0;
         $total_wrong = 0;
@@ -9061,7 +9077,15 @@ class Recruitment_Database {
                     NVL(SUM(CASE WHEN r.NILAI_DIPEROLEH <= 0 THEN 1 ELSE 0 END), 0) AS "wrong_cnt",
                     NVL(SUM(r.NILAI_DIPEROLEH), 0) AS "sum_score"
                 FROM HRS_RESPON_PSIKOTES r
-                WHERE r.KANDIDAT_ID = :candidate_id',
+                JOIN HRS_PERTANYAAN_PSIKOTES q ON q.PERTANYAAN_PSIKOTES_ID = r.PERTANYAAN_PSIKOTES_ID
+                JOIN HRS_TES_PSIKOLOGI t ON t.TES_PSIKOLOGI_ID = q.TES_PSIKOLOGI_ID
+                WHERE r.KANDIDAT_ID = :candidate_id
+                  AND UPPER(NVL(q.JENIS_PERTANYAAN, \'MULTIPLE_CHOICE\')) <> \'PAIRED\'
+                  AND UPPER(t.JUDUL) NOT LIKE \'%DISC%\'
+                  AND UPPER(t.JUDUL) NOT LIKE \'%PAPI%\'
+                  AND UPPER(t.JUDUL) NOT LIKE \'%WPA%\'
+                  AND UPPER(t.JUDUL) NOT LIKE \'%WBA%\'
+                  AND UPPER(t.JUDUL) NOT LIKE \'%KOSTICK%\'',
                 [ 'candidate_id' => $kandidat_id ]
             );
             if ( ! empty( $response_stats[0]['total_resp'] ) && (int) $response_stats[0]['total_resp'] > 0 ) {
@@ -9083,27 +9107,36 @@ class Recruitment_Database {
 
         try {
             $sub_rows = $this->fetch_all(
-                'SELECT t.TES_PSIKOLOGI_ID, t.JUDUL, NVL(h.NILAI, 0) as "nilai",
+                'SELECT t.TES_PSIKOLOGI_ID, t.JUDUL, NVL(t.JUMLAH_SOAL, 0) as "jumlah_soal", NVL(h.NILAI, 0) as "nilai",
                        COUNT(r.RESPON_PSIKOTES_ID) as "jawab",
                        NVL(SUM(CASE WHEN r.NILAI_DIPEROLEH > 0 THEN 1 ELSE 0 END), 0) as "benar"
                 FROM HRS_TES_PSIKOLOGI t
                 JOIN HRS_HASIL_TES_PSIKOLOGI h ON h.TES_PSIKOLOGI_ID = t.TES_PSIKOLOGI_ID AND h.KANDIDAT_ID = :candidate_id
                 LEFT JOIN HRS_RESPON_PSIKOTES r ON r.HASIL_TES_PSIKOLOGI_ID = h.HASIL_TES_PSIKOLOGI AND r.KANDIDAT_ID = :candidate_id2
-                GROUP BY t.TES_PSIKOLOGI_ID, t.JUDUL, h.NILAI',
+                GROUP BY t.TES_PSIKOLOGI_ID, t.JUDUL, t.JUMLAH_SOAL, h.NILAI',
                 [ 'candidate_id' => $kandidat_id, 'candidate_id2' => $kandidat_id ]
             );
             if ( ! empty( $sub_rows ) ) {
                 $has_hasil_test = true;
                 foreach ( $sub_rows as $sr ) {
                     $tid = (int) ( $sr['TES_PSIKOLOGI_ID'] ?? $sr['tes_psikologi_id'] ?? 0 );
+                    $judul_upper = strtoupper( (string) ( $sr['JUDUL'] ?? $sr['judul'] ?? '' ) );
                     $b = (int) ( $sr['benar'] ?? $sr['BENAR'] ?? 0 );
                     $j = (int) ( $sr['jawab'] ?? $sr['JAWAB'] ?? 0 );
+                    $jumlah_soal = (int) ( $sr['jumlah_soal'] ?? $sr['JUMLAH_SOAL'] ?? 0 );
                     $sc = (float) ( $sr['nilai'] ?? $sr['NILAI'] ?? 0 );
-                    if ( in_array( $tid, [ 3, 4, 5, 6 ], true ) ) {
-                        $iq_correct += $b;
-                        $iq_answered += max( 1, $j );
-                    } elseif ( 21 === $tid ) {
+                    $is_iq_subtest = in_array( $tid, [ 3, 4, 5, 6 ], true )
+                        || ( false !== strpos( $judul_upper, 'BERHITUNG' )
+                            || false !== strpos( $judul_upper, 'GABUNGAN' )
+                            || false !== strpos( $judul_upper, 'HUBUNGAN' )
+                            || false !== strpos( $judul_upper, 'ABSTRAKSI' )
+                            || false !== strpos( $judul_upper, 'TIKI' )
+                            || false !== strpos( $judul_upper, 'IQ' ) );
+                    if ( 21 === $tid || false !== strpos( $judul_upper, 'PAULI' ) ) {
                         $score_pauli = "{$sc} (Benar: {$b})";
+                    } elseif ( $is_iq_subtest ) {
+                        $iq_correct += $b;
+                        $iq_answered += max( 1, $jumlah_soal, $j );
                     }
                 }
             }
@@ -9111,28 +9144,21 @@ class Recruitment_Database {
             // Non-blocking
         }
 
-        // 3. Hitung jumlah soal aktif di bank soal (sinkron dengan bank soal riil)
+        // 3. Hitung jumlah soal aktif pada subtes bernilai (IQ/TIKI) di bank soal
         $total_questions = 0;
         try {
-            if ( $has_hasil_test ) {
-                $bank_stmt = $this->fetch_all(
-                    'SELECT COUNT(DISTINCT q.PERTANYAAN_PSIKOTES_ID) AS "bank_q"
-                    FROM HRS_PERTANYAAN_PSIKOTES q
-                    JOIN HRS_HASIL_TES_PSIKOLOGI h ON h.TES_PSIKOLOGI_ID = q.TES_PSIKOLOGI_ID
-                    WHERE h.KANDIDAT_ID = :candidate_id AND NVL(q.IS_ACTIVE, 1) = 1',
-                    [ 'candidate_id' => $kandidat_id ]
-                );
-                $total_questions = (int) ( $bank_stmt[0]['bank_q'] ?? 0 );
-            }
-            if ( $total_questions <= 0 ) {
-                $bank_stmt = $this->fetch_all(
-                    'SELECT COUNT(DISTINCT q.PERTANYAAN_PSIKOTES_ID) AS "bank_q"
-                    FROM HRS_PERTANYAAN_PSIKOTES q
-                    JOIN HRS_TES_PSIKOLOGI t ON t.TES_PSIKOLOGI_ID = q.TES_PSIKOLOGI_ID
-                    WHERE NVL(q.IS_ACTIVE, 1) = 1 AND NVL(t.IS_ACTIVE, 1) = 1'
-                );
-                $total_questions = (int) ( $bank_stmt[0]['bank_q'] ?? 0 );
-            }
+            $bank_stmt = $this->fetch_all(
+                'SELECT COUNT(DISTINCT q.PERTANYAAN_PSIKOTES_ID) AS "bank_q"
+                FROM HRS_PERTANYAAN_PSIKOTES q
+                JOIN HRS_TES_PSIKOLOGI t ON t.TES_PSIKOLOGI_ID = q.TES_PSIKOLOGI_ID
+                WHERE NVL(q.IS_ACTIVE, 1) = 1
+                  AND NVL(t.IS_ACTIVE, 1) = 1
+                  AND UPPER(NVL(q.JENIS_PERTANYAAN, \'MULTIPLE_CHOICE\')) <> \'PAIRED\'
+                  AND UPPER(t.JUDUL) NOT LIKE \'%DISC%\'
+                  AND UPPER(t.JUDUL) NOT LIKE \'%PAPI%\'
+                  AND UPPER(t.JUDUL) NOT LIKE \'%PAULI%\''
+            );
+            $total_questions = (int) ( $bank_stmt[0]['bank_q'] ?? 0 );
         } catch ( Throwable $e ) {
             // Non-blocking
         }
@@ -9195,6 +9221,28 @@ class Recruitment_Database {
             $recommendation = 'Dipertimbangkan';
         }
 
+        $score_disc = '';
+        $disc_type = '';
+        $score_papi = '';
+        if ( class_exists( 'Recruitment_Psychotest_Scoring_Service' ) || file_exists( __DIR__ . '/../services/class-psychotest-scoring-service.php' ) ) {
+            require_once __DIR__ . '/../services/class-psychotest-scoring-service.php';
+            $personality = $this->get_candidate_personality_responses( $kandidat_id );
+            $scorer = new Recruitment_Psychotest_Scoring_Service();
+            if ( ! empty( $personality['disc']['responses'] ) ) {
+                $disc_eval = $scorer->evaluate_disc( $personality['disc']['responses'], (string) ( $profile['name'] ?? 'Kandidat' ) );
+                if ( ! empty( $disc_eval['has_data'] ) ) {
+                    $disc_type = (string) $disc_eval['type_label'];
+                    $score_disc = $disc_type;
+                }
+            }
+            if ( ! empty( $personality['papi']['responses'] ) ) {
+                $papi_eval = $scorer->evaluate_papi( $personality['papi']['responses'] );
+                if ( ! empty( $papi_eval['has_data'] ) ) {
+                    $score_papi = (string) $papi_eval['summary_text'];
+                }
+            }
+        }
+
         return [
             'has_data'        => true,
             'total_score'     => $score_total,
@@ -9205,9 +9253,9 @@ class Recruitment_Database {
             'accuracy'        => $accuracy,
             'score_iq'        => $score_iq,
             'score_pauli'     => $score_pauli,
-            'score_disc'      => '',
-            'score_papi'      => '',
-            'disc_type'       => '',
+            'score_disc'      => $score_disc,
+            'score_papi'      => $score_papi,
+            'disc_type'       => $disc_type,
             'recommendation'  => $recommendation,
             'is_offline'      => false,
         ];
@@ -9390,6 +9438,74 @@ class Recruitment_Database {
         }
 
         return $default_subtests;
+    }
+
+    /**
+     * Fetch candidate DISC and PAPI Kostick responses from Oracle.
+     *
+     * @param int $candidate_id
+     * @return array{disc: array{completed_at: string, responses: array<int, array<string, mixed>>}, papi: array{completed_at: string, responses: array<int, array<string, mixed>>}}
+     */
+    public function get_candidate_personality_responses( int $candidate_id ): array {
+        $empty = [
+            'disc' => [ 'completed_at' => '', 'responses' => [] ],
+            'papi' => [ 'completed_at' => '', 'responses' => [] ],
+        ];
+        $kandidat_id = $this->resolve_kandidat_id( $candidate_id );
+        if ( $kandidat_id <= 0 ) {
+            return $empty;
+        }
+
+        try {
+            $rows = $this->fetch_all(
+                'SELECT UPPER(t.JUDUL) AS "test_title",
+                        q.DISPLAY_ORDER AS "display_order",
+                        r.TEKS_JAWABAN AS "answer",
+                        TO_CHAR(NVL(h.DIKUMPULKAN_PADA, r.DIJAWAB_PADA), \'DD-MM-YYYY HH24:MI:SS\') AS "completed_at"
+                 FROM HRS_RESPON_PSIKOTES r
+                 JOIN HRS_PERTANYAAN_PSIKOTES q ON q.PERTANYAAN_PSIKOTES_ID = r.PERTANYAAN_PSIKOTES_ID
+                 JOIN HRS_TES_PSIKOLOGI t ON t.TES_PSIKOLOGI_ID = q.TES_PSIKOLOGI_ID
+                 LEFT JOIN HRS_HASIL_TES_PSIKOLOGI h ON h.HASIL_TES_PSIKOLOGI = r.HASIL_TES_PSIKOLOGI_ID
+                 WHERE r.KANDIDAT_ID = :kandidat_id
+                   AND (
+                       UPPER(t.JUDUL) LIKE \'%DISC%\'
+                       OR UPPER(t.JUDUL) LIKE \'%WPA%\'
+                       OR UPPER(t.JUDUL) LIKE \'%PAPI%\'
+                       OR UPPER(t.JUDUL) LIKE \'%WBA%\'
+                       OR UPPER(t.JUDUL) LIKE \'%KOSTICK%\'
+                   )
+                 ORDER BY q.DISPLAY_ORDER ASC, r.RESPON_PSIKOTES_ID DESC',
+                [ 'kandidat_id' => $kandidat_id ]
+            );
+            $seen = [ 'disc' => [], 'papi' => [] ];
+            foreach ( $rows as $row ) {
+                $title = (string) ( $row['test_title'] ?? '' );
+                $key = ( false !== strpos( $title, 'DISC' ) || false !== strpos( $title, 'WPA' ) )
+                    ? 'disc'
+                    : ( ( false !== strpos( $title, 'PAPI' ) || false !== strpos( $title, 'WBA' ) || false !== strpos( $title, 'KOSTICK' ) ) ? 'papi' : '' );
+                if ( '' === $key ) {
+                    continue;
+                }
+                $order = (int) ( $row['display_order'] ?? 0 );
+                if ( $order > 0 && isset( $seen[ $key ][ $order ] ) ) {
+                    continue;
+                }
+                if ( $order > 0 ) {
+                    $seen[ $key ][ $order ] = true;
+                }
+                if ( '' === $empty[ $key ]['completed_at'] && ! empty( $row['completed_at'] ) ) {
+                    $empty[ $key ]['completed_at'] = (string) $row['completed_at'];
+                }
+                $empty[ $key ]['responses'][] = [
+                    'display_order' => $order,
+                    'answer'        => (string) ( $row['answer'] ?? '' ),
+                ];
+            }
+        } catch ( Throwable $t ) {
+            // Non-blocking fallback
+        }
+
+        return $empty;
     }
 
     /**

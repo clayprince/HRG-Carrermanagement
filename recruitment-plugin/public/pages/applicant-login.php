@@ -31,7 +31,7 @@ $redirect_job_id = isset( $_GET['job_id'] ) && is_scalar( $_GET['job_id'] )
     : 0;
 $redirect_args = 'application-form' === $redirect_to && $redirect_job_id
     ? [ 'redirect_to' => $redirect_to, 'job_id' => $redirect_job_id ]
-    : ( 'account-profile' === $redirect_to ? [ 'redirect_to' => $redirect_to ] : [] );
+    : [];
 ?>
 <div class="daw-recruitment daw-account-auth">
     <?php require recruitment_get_plugin_path( 'public/components/header.php' ); ?>

@@ -116,11 +116,12 @@ class Recruitment_Router {
 
         if ( in_array( $slug, self::APPLICANT_PROTECTED, true ) && ! $applicant_preview && ! recruitment_is_applicant_user() ) {
             recruitment_abort_if_applicant_session_unavailable();
-            $redirect_args = [
-                'redirect_to' => in_array( $slug, [ 'application-form', 'account-profile' ], true ) ? $slug : 'account-profile',
-            ];
+            $redirect_args = [];
             if ( 'application-form' === $slug ) {
-                $redirect_args['job_id'] = absint( $_GET['job_id'] ?? 0 );
+                $redirect_args = [
+                    'redirect_to' => 'application-form',
+                    'job_id'      => absint( $_GET['job_id'] ?? 0 ),
+                ];
             }
             wp_safe_redirect( recruitment_get_public_url( 'applicant-login', $redirect_args ) );
             exit;
@@ -128,10 +129,8 @@ class Recruitment_Router {
 
         if ( in_array( $slug, self::PROTECTED, true ) && ! $sandbox_preview ) {
             if ( ! is_user_logged_in() ) {
-                $redirect_url = 'user-department' === $slug
-                    ? admin_url( 'admin.php?page=daw-user-department' )
-                    : recruitment_get_admin_url( $slug );
-                wp_safe_redirect( wp_login_url( $redirect_url ) );
+                $target = 'user-department' === $slug ? 'user_department' : 'hr';
+                wp_safe_redirect( recruitment_get_public_url( 'login', [ 'target' => $target ] ) );
                 exit;
             }
 

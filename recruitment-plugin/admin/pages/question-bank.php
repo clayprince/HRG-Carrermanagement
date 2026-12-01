@@ -1,38 +1,53 @@
 <?php
 $cognitive_subtests = [
-    'verbal_analogy' => 'Verbal Analogy',
-    'reading_comprehension' => 'Reading Comprehension',
-    'deductive_reasoning' => 'Deductive Reasoning',
-    'quantitative_reasoning' => 'Quantitative Reasoning',
-    'spatial_ability' => 'Spatial Ability',
-    'inductive_reasoning' => 'Inductive Reasoning',
-    'iq_numbers' => 'IQ - Berhitung Angka',
-    'iq_assembly' => 'IQ - Gabungan Bagian',
-    'iq_words' => 'IQ - Hubungan Kata',
-    'iq_abstraction' => 'IQ - Abstraksi Nonverbal',
+    'iq_numbers'     => 'Berhitung Angka (Quantitative)',
+    'iq_assembly'    => 'Gabungan Bagian (Spatial)',
+    'iq_words'       => 'Hubungan Kata (Verbal)',
+    'iq_abstraction' => 'Abstraksi Nonverbal (Inductive)',
+];
+
+$subtest_alias_map = [
+    'quantitative_reasoning' => 'iq_numbers',
+    'spatial_ability'        => 'iq_assembly',
+    'verbal_analogy'         => 'iq_words',
+    'inductive_reasoning'    => 'iq_abstraction',
+    'reading_comprehension'  => 'iq_words',
+    'deductive_reasoning'    => 'iq_abstraction',
+    'papikostick'            => 'papi',
 ];
 
 $personality_subtests = [
-    'grit' => 'GRIT',
-    'diversity' => 'Diversity',
-    'humility' => 'Humility',
-    'disc' => 'DISC',
-    'integrity' => 'Integrity',
-    'papi' => 'Papikostik',
-    'papikostick' => 'Papikostik',
+    'disc' => 'DISC (WPA)',
+    'papi' => 'PAPI Kostick (WBA)',
 ];
 
 $test_labels = [
-    'iq' => 'Test Kognitif',
-    'disc' => 'DISC',
-    'papi' => 'Papikostik',
-    'grit' => 'GRIT',
-    'diversity' => 'Diversity',
-    'humility' => 'Humility',
-    'integrity' => 'Integrity',
+    'iq'        => 'TIKI / Kognitif (IQ)',
+    'disc'      => 'DISC (WPA)',
+    'papi'      => 'PAPI Kostick (WBA)',
+    'grit'      => 'GRIT (Legacy)',
+    'diversity' => 'Diversity (Legacy)',
+    'humility'  => 'Humility (Legacy)',
+    'integrity' => 'Integrity (Legacy)',
 ];
 
-$subtest_labels = array_merge( $cognitive_subtests, $personality_subtests );
+$subtest_labels = array_merge(
+    $cognitive_subtests,
+    $personality_subtests,
+    [
+        'quantitative_reasoning' => 'Berhitung Angka (Quantitative)',
+        'spatial_ability'        => 'Gabungan Bagian (Spatial)',
+        'verbal_analogy'         => 'Hubungan Kata (Verbal)',
+        'inductive_reasoning'    => 'Abstraksi Nonverbal (Inductive)',
+        'reading_comprehension'  => 'Hubungan Kata (Verbal)',
+        'deductive_reasoning'    => 'Abstraksi Nonverbal (Inductive)',
+        'papikostick'            => 'PAPI Kostick (WBA)',
+        'grit'                   => 'GRIT (Legacy)',
+        'diversity'              => 'Diversity (Legacy)',
+        'humility'               => 'Humility (Legacy)',
+        'integrity'              => 'Integrity (Legacy)',
+    ]
+);
 
 $type_labels = [
     'multiple_choice' => 'Pilihan Ganda',
@@ -442,12 +457,15 @@ $filter_subtest = sanitize_key( $_GET['subtest'] ?? '' );
 $filter_status = sanitize_key( $_GET['status'] ?? '' );
 $search = sanitize_text_field( wp_unslash( $_GET['s'] ?? '' ) );
 
-$filtered_questions = array_values( array_filter( $questions, static function ( $question ) use ( $filter_test, $filter_subtest, $filter_status, $search ) {
+$filtered_questions = array_values( array_filter( $questions, static function ( $question ) use ( $filter_test, $filter_subtest, $filter_status, $search, $subtest_alias_map ) {
     if ( 'pauli' === ( $question['test'] ?? '' ) ) {
         return false;
     }
+    $raw_subtest = (string) ( $question['subtest'] ?? '' );
+    $canonical_subtest = $subtest_alias_map[ $raw_subtest ] ?? $raw_subtest;
+    $canonical_filter_subtest = $subtest_alias_map[ $filter_subtest ] ?? $filter_subtest;
     $matches_test = '' === $filter_test || $filter_test === ( $question['test'] ?? '' );
-    $matches_subtest = '' === $filter_subtest || $filter_subtest === ( $question['subtest'] ?? '' );
+    $matches_subtest = '' === $canonical_filter_subtest || $canonical_filter_subtest === $canonical_subtest || $canonical_filter_subtest === $raw_subtest;
     $matches_status = '' === $filter_status || $filter_status === ( $question['status'] ?? '' );
     $matches_search = '' === $search || false !== stripos( (string) ( $question['prompt'] ?? '' ), $search );
     return $matches_test && $matches_subtest && $matches_status && $matches_search;
@@ -471,19 +489,34 @@ $admin_user = wp_get_current_user();
 $hr_identity = recruitment_get_current_hr_identity();
 $logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
 ?>
-<div class="wrap daw-question-bank<?= $pdf_preview ? ' daw-question-bank--import-preview' : '' ?>" data-question-bank data-filter-test="<?= esc_attr( isset( $test_labels[ $filter_test ] ) ? $filter_test : '' ) ?>">
-    <header class="daw-question-bank__header">
-        <div>
-            <p class="daw-question-bank__breadcrumb"><a href="<?= esc_url( recruitment_get_admin_url( 'psychotest-settings' ) ) ?>">Setting Psikotes</a><span>/</span><a href="<?= esc_url( recruitment_get_admin_url( 'question-bank' ) ) ?>">Bank Soal</a><?php if ( $pdf_preview ) : ?><span>/</span>Preview Import<?php endif; ?></p>
-            <h1><?= $pdf_preview ? 'Preview Soal Hasil Import' : 'Bank Soal Psikotes' ?></h1>
-            <p><?= $pdf_preview ? 'Tinjau dan pilih soal dari PDF sebelum ditambahkan ke bank.' : 'Kelola bank soal Kognitif (IQ/TIKI) dan Kepribadian (DISC, Papikostik, GRIT, dll.) lengkap dengan gambar soal & opsi pilihan.' ?></p>
-        </div>
-        <span class="daw-question-bank__profile">
-            <span><?= esc_html( $hr_identity['avatar'] ) ?></span>
-            <span class="daw-question-bank__profile-copy"><strong><?= esc_html( $hr_identity['name'] ) ?></strong><small><?= esc_html( $hr_identity['email'] ) ?></small></span>
+<div class="wrap daw-psikotes-page daw-question-bank<?= $pdf_preview ? ' daw-question-bank--import-preview' : '' ?>" data-question-bank data-filter-test="<?= esc_attr( isset( $test_labels[ $filter_test ] ) ? $filter_test : '' ) ?>">
+    <header class="daw-psikotes-topbar">
+        <nav class="daw-psikotes-topbar__breadcrumb" aria-label="Breadcrumb">
+            <a href="<?= esc_url( recruitment_get_admin_url( 'psychotest-settings' ) ) ?>">Setting Psikotes</a>
+            <span aria-hidden="true">/</span>
+            <a href="<?= esc_url( recruitment_get_admin_url( 'question-bank' ) ) ?>">Bank Soal</a>
+            <?php if ( $pdf_preview ) : ?>
+                <span aria-hidden="true">/</span>
+                <strong>Preview Import</strong>
+            <?php endif; ?>
+        </nav>
+        <div class="daw-psikotes-topbar__account">
+            <span class="daw-psikotes-topbar__avatar" aria-hidden="true"><?= esc_html( $hr_identity['avatar'] ) ?></span>
+            <span class="daw-psikotes-topbar__user">
+                <strong><?= esc_html( $hr_identity['name'] ) ?></strong>
+                <small><?= esc_html( $hr_identity['email'] ) ?></small>
+            </span>
             <?= $logout_form ?>
-        </span>
+        </div>
     </header>
+
+    <main class="daw-psikotes-main">
+        <div class="daw-psikotes-page-heading">
+            <div>
+                <h1><?= $pdf_preview ? 'Preview Soal Hasil Import' : 'Bank Soal Psikotes' ?></h1>
+                <p><?= $pdf_preview ? 'Tinjau dan pilih soal dari PDF sebelum ditambahkan ke bank Oracle.' : 'Kelola bank soal TIKI/Kognitif (IQ), DISC (WPA), dan PAPI Kostick (WBA) yang terhubung langsung dengan Laporan Asesmen.' ?></p>
+            </div>
+        </div>
 
     <?php if ( '' !== $notice ) : ?><div class="notice notice-success is-dismissible" style="padding:10px 14px;border-left:4px solid #10b981;margin:12px 0;"><p style="margin:0;font-weight:600;color:#065f46;"><?= esc_html( $notice ) ?></p></div><?php endif; ?>
     <?php if ( '' !== $error ) : ?><div class="notice notice-error" style="padding:10px 14px;border-left:4px solid #ef4444;margin:12px 0;"><p style="margin:0;font-weight:600;color:#991b1b;"><?= esc_html( $error ) ?></p></div><?php endif; ?>
@@ -502,41 +535,31 @@ $logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
             <div>
                 <h2>Daftar Soal Psikotes</h2>
                 <p><?= esc_html( (string) count( $filtered_questions ) ) ?> soal ditemukan<?php if ( isset( $test_labels[ $filter_test ] ) ) : ?> untuk kategori <?= esc_html( $test_labels[ $filter_test ] ) ?><?php endif; ?></p>
-                <small style="color:#64748b;">*Tes Pauli tidak menggunakan bank soal statis karena angka penjumlahan dibuat dinamis oleh algoritma random number generator.</small>
+                <small class="daw-question-bank__hint">*Kategori soal diselaraskan dengan Laporan Asesmen (TIKI/IQ 4 subtes, DISC, PAPI Kostick). Tes Pauli dibuat otomatis oleh sistem.</small>
             </div>
             <div class="daw-question-bank__panel-actions">
                 <form method="get" class="daw-question-bank__filters">
                     <input type="hidden" name="page" value="recruitment-question-bank">
                     <label class="screen-reader-text" for="question-test-filter">Filter Kategori</label>
                     <select id="question-test-filter" name="test">
-                        <option value="">Semua Tes</option>
-                        <option value="iq" <?= selected( $filter_test, 'iq', false ) ?>>Test Kognitif (IQ/TIKI)</option>
-                        <option value="disc" <?= selected( $filter_test, 'disc', false ) ?>>DISC</option>
-                        <option value="papi" <?= selected( $filter_test, 'papi', false ) ?>>PAPI Kostick (Papikostik)</option>
-                        <option value="grit" <?= selected( $filter_test, 'grit', false ) ?>>GRIT</option>
-                        <option value="diversity" <?= selected( $filter_test, 'diversity', false ) ?>>Diversity</option>
-                        <option value="humility" <?= selected( $filter_test, 'humility', false ) ?>>Humility</option>
-                        <option value="integrity" <?= selected( $filter_test, 'integrity', false ) ?>>Integrity</option>
+                        <option value="">Semua Kategori Tes</option>
+                        <option value="iq" <?= selected( $filter_test, 'iq', false ) ?>>TIKI / Kognitif (IQ)</option>
+                        <option value="disc" <?= selected( $filter_test, 'disc', false ) ?>>DISC (WPA)</option>
+                        <option value="papi" <?= selected( $filter_test, 'papi', false ) ?>>PAPI Kostick (WBA)</option>
                     </select>
 
                     <label class="screen-reader-text" for="question-subtest-filter">Filter Sub-Kategori</label>
                     <select id="question-subtest-filter" name="subtest">
-                        <option value="">Semua Sub-Kategori</option>
-                        <optgroup label="Test Kognitif">
-                            <option value="verbal_analogy" <?= selected( $filter_subtest, 'verbal_analogy', false ) ?>>Verbal Analogy</option>
-                            <option value="reading_comprehension" <?= selected( $filter_subtest, 'reading_comprehension', false ) ?>>Reading Comprehension</option>
-                            <option value="deductive_reasoning" <?= selected( $filter_subtest, 'deductive_reasoning', false ) ?>>Deductive Reasoning</option>
-                            <option value="quantitative_reasoning" <?= selected( $filter_subtest, 'quantitative_reasoning', false ) ?>>Quantitative Reasoning</option>
-                            <option value="spatial_ability" <?= selected( $filter_subtest, 'spatial_ability', false ) ?>>Spatial Ability</option>
-                            <option value="inductive_reasoning" <?= selected( $filter_subtest, 'inductive_reasoning', false ) ?>>Inductive Reasoning</option>
+                        <option value="">Semua Subtes TIKI</option>
+                        <optgroup label="4 Subtes TIKI (Sesuai Laporan Hal. 9)">
+                            <option value="iq_numbers" <?= selected( $filter_subtest, 'iq_numbers', false ) ?>>Berhitung Angka</option>
+                            <option value="iq_assembly" <?= selected( $filter_subtest, 'iq_assembly', false ) ?>>Gabungan Bagian</option>
+                            <option value="iq_words" <?= selected( $filter_subtest, 'iq_words', false ) ?>>Hubungan Kata</option>
+                            <option value="iq_abstraction" <?= selected( $filter_subtest, 'iq_abstraction', false ) ?>>Abstraksi Nonverbal</option>
                         </optgroup>
-                        <optgroup label="Test Kepribadian">
-                            <option value="grit" <?= selected( $filter_subtest, 'grit', false ) ?>>GRIT</option>
-                            <option value="diversity" <?= selected( $filter_subtest, 'diversity', false ) ?>>Diversity</option>
-                            <option value="humility" <?= selected( $filter_subtest, 'humility', false ) ?>>Humility</option>
-                            <option value="disc" <?= selected( $filter_subtest, 'disc', false ) ?>>DISC</option>
-                            <option value="integrity" <?= selected( $filter_subtest, 'integrity', false ) ?>>Integrity</option>
-                            <option value="papikostick" <?= selected( $filter_subtest, 'papikostick', false ) ?>>Papikostik</option>
+                        <optgroup label="Tes Kepribadian">
+                            <option value="disc" <?= selected( $filter_subtest, 'disc', false ) ?>>DISC (WPA)</option>
+                            <option value="papi" <?= selected( $filter_subtest, 'papi', false ) ?>>PAPI Kostick (WBA)</option>
                         </optgroup>
                     </select>
 
@@ -548,18 +571,49 @@ $logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
                     </select>
 
                     <label class="screen-reader-text" for="question-search">Cari soal</label>
-                    <input id="question-search" type="search" name="s" value="<?= esc_attr( $search ) ?>" placeholder="Cari soal...">
+                    <input id="question-search" type="search" name="s" value="<?= esc_attr( $search ) ?>" placeholder="Cari teks soal...">
                     <button type="submit" class="button">Filter</button>
+                    <?php if ( '' !== $filter_test || '' !== $filter_subtest || '' !== $filter_status || '' !== $search ) : ?>
+                        <a class="button" href="<?= esc_url( recruitment_get_admin_url( 'question-bank' ) ) ?>">Reset</a>
+                    <?php endif; ?>
                 </form>
-                <button type="button" class="button button-primary" data-new-question style="background:#c8102e;border-color:#c8102e;color:#fff;font-weight:600;">+ Tambah Soal</button>
+                <button type="button" class="button button-primary daw-qb-btn-primary" data-new-question>+ Tambah Soal</button>
             </div>
         </div>
 
-        <div class="daw-question-bank__pdf-import" style="margin-bottom:20px;">
+        <div class="daw-question-bank__pdf-import">
             <div class="daw-question-bank__pdf-import-copy">
-                <h3>Impor soal dari PDF</h3>
-                <p>Kategori soal akan terdeteksi otomatis dari isi PDF. Periksa soal sebelum menyimpan; kategori bisa disesuaikan manual.</p>
-                <small>Format yang didukung: Kognitif (IQ/TIKI), DISC, dan PAPI Kostick.</small>
+                <h3>Impor Soal dari PDF</h3>
+                <p>Upload naskah soal PDF berbasis teks (bukan hasil scan). Sistem mendeteksi kategori otomatis dan menampilkan pratinjau sebelum disimpan ke Oracle.</p>
+                <details class="daw-qb-pdf-guide">
+                    <summary>Lihat Panduan Format PDF yang Diterima (TIKI/IQ, DISC, PAPI Kostick)</summary>
+                    <div class="daw-qb-pdf-guide__grid">
+                        <div>
+                            <strong>1. TIKI / Kognitif (IQ)</strong>
+                            <pre>Berhitung Angka
+1. Berapakah hasil 15 x 4 + 12?
+A. 68
+B. 72
+C. 74
+D. 78
+Kunci Jawaban: B</pre>
+                        </div>
+                        <div>
+                            <strong>2. DISC (4 baris per blok)</strong>
+                            <pre>DISC
+1. Gampangan, Mudah setuju
+2. Percaya, Mudah percaya pada orang
+3. Petualang, Mengambil risiko
+4. Toleran, Menghormati</pre>
+                        </div>
+                        <div>
+                            <strong>3. PAPI Kostick (2 baris per blok)</strong>
+                            <pre>PAPI Kostick
+Saya seorang pekerja keras.
+Saya tidak suka uring-uringan.</pre>
+                        </div>
+                    </div>
+                </details>
             </div>
             <form method="post" action="<?= esc_url( add_query_arg( [ 'page' => 'recruitment-question-bank', 'view' => 'pdf-import' ], admin_url( 'admin.php' ) ) ) ?>" enctype="multipart/form-data" class="daw-question-bank__pdf-upload">
                 <?php wp_nonce_field( 'recruitment_question_bank' ); ?>
@@ -567,13 +621,13 @@ $logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
                 <label for="pdf-import-test">Kategori Tes</label>
                 <select id="pdf-import-test" name="question[test]" data-pdf-import-test>
                     <option value="auto" <?= selected( $pdf_preview_test, 'auto', false ) ?>>Deteksi otomatis</option>
-                    <option value="iq" <?= selected( $pdf_preview_test, 'iq', false ) ?>>Test Kognitif (IQ/TIKI)</option>
-                    <option value="disc" <?= selected( $pdf_preview_test, 'disc', false ) ?>>DISC</option>
-                    <option value="papi" <?= selected( $pdf_preview_test, 'papi', false ) ?>>PAPI Kostick (Papikostik)</option>
+                    <option value="iq" <?= selected( $pdf_preview_test, 'iq', false ) ?>>TIKI / Kognitif (IQ)</option>
+                    <option value="disc" <?= selected( $pdf_preview_test, 'disc', false ) ?>>DISC (WPA)</option>
+                    <option value="papi" <?= selected( $pdf_preview_test, 'papi', false ) ?>>PAPI Kostick (WBA)</option>
                 </select>
-                <label for="pdf-import-file">File PDF</label>
+                <label for="pdf-import-file">File PDF (Maks. 15 MB)</label>
                 <input id="pdf-import-file" type="file" name="source_pdf" accept="application/pdf,.pdf" required>
-                <button type="submit" class="button">Ekstrak &amp; Tinjau PDF</button>
+                <button type="submit" class="button button-primary daw-qb-btn-primary">Ekstrak &amp; Tinjau PDF</button>
             </form>
         </div>
         <?php endif; ?>
@@ -815,36 +869,20 @@ $logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
                     <label>
                         <strong style="display:block;margin-bottom:6px;font-size:13px;color:#334155;">Kategori Tes</strong>
                         <select name="question[test]" data-question-test style="width:100%;padding:8px 12px;border-radius:6px;border:1px solid #cbd5e1;">
-                            <option value="iq">Test Kognitif (IQ/TIKI)</option>
-                            <option value="disc">DISC</option>
-                            <option value="papi">PAPI Kostick (Papikostik)</option>
-                            <option value="grit">GRIT</option>
-                            <option value="diversity">Diversity</option>
-                            <option value="humility">Humility</option>
-                            <option value="integrity">Integrity</option>
+                            <option value="iq">TIKI / Kognitif (IQ)</option>
+                            <option value="disc">DISC (WPA)</option>
+                            <option value="papi">PAPI Kostick (WBA)</option>
                         </select>
                         <input type="hidden" name="question[test]" data-question-test-value>
                     </label>
 
                     <label data-question-subtest-wrapper>
-                        <strong style="display:block;margin-bottom:6px;font-size:13px;color:#334155;">Sub-Kategori / Tipe Soal</strong>
+                        <strong style="display:block;margin-bottom:6px;font-size:13px;color:#334155;">Subtes TIKI (Sesuai Laporan)</strong>
                         <select name="question[subtest]" data-question-subtest style="width:100%;padding:8px 12px;border-radius:6px;border:1px solid #cbd5e1;">
-                            <optgroup label="Test Kognitif">
-                                <option value="verbal_analogy">Verbal Analogy</option>
-                                <option value="reading_comprehension">Reading Comprehension</option>
-                                <option value="deductive_reasoning">Deductive Reasoning</option>
-                                <option value="quantitative_reasoning">Quantitative Reasoning</option>
-                                <option value="spatial_ability">Spatial Ability</option>
-                                <option value="inductive_reasoning">Inductive Reasoning</option>
-                            </optgroup>
-                            <optgroup label="Test Kepribadian">
-                                <option value="grit">GRIT</option>
-                                <option value="diversity">Diversity</option>
-                                <option value="humility">Humility</option>
-                                <option value="disc">DISC</option>
-                                <option value="integrity">Integrity</option>
-                                <option value="papikostick">Papikostik</option>
-                            </optgroup>
+                            <option value="iq_numbers">Berhitung Angka (Quantitative Reasoning)</option>
+                            <option value="iq_assembly">Gabungan Bagian (Spatial Ability)</option>
+                            <option value="iq_words">Hubungan Kata (Verbal Analogy)</option>
+                            <option value="iq_abstraction">Abstraksi Nonverbal (Inductive Reasoning)</option>
                         </select>
                         <input type="hidden" name="question[subtest]" data-question-subtest-value>
                     </label>
@@ -936,6 +974,7 @@ $logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
             </div>
         </form>
     </dialog>
+    </main>
 </div>
 
 <?php if ( '' !== $success_redirect_url ) : ?>

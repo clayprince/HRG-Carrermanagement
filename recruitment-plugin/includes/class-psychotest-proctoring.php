@@ -678,6 +678,38 @@ class Recruitment_Psychotest_Proctoring {
             wp_die( esc_html__( 'PDF belum dapat dibuat karena pustaka PDF tidak tersedia.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
         }
 
+        if ( '' !== $session_id ) {
+            $this->database->record_proctoring_event(
+                $candidate_id,
+                $session_id,
+                'report',
+                'REPORT_DOWNLOAD',
+                'NOT_APPLICABLE',
+                null,
+                null,
+                get_current_user_id(),
+                'Laporan Psikotes / Assessment Report (19 halaman) diunduh oleh HR.',
+                $this->get_client_ip(),
+                $this->get_user_agent()
+            );
+        }
+
+        $profile = $this->database->get_admin_applicant( (string) $candidate_id );
+        if ( ( ! is_array( $profile ) || empty( $profile['name'] ) ) && ! empty( $application_profile['profile']['name'] ) ) {
+            $profile = $application_profile['profile'];
+        }
+        if ( ! is_array( $profile ) ) {
+            $profile = [];
+        }
+        $profile['profile_id'] = $candidate_id;
+
+        $breakdown = $this->database->get_candidate_psychotest_score_breakdown( $candidate_id );
+
+        require_once __DIR__ . '/../services/class-assessment-report-generator.php';
+        $generator = new Recruitment_Assessment_Report_Generator();
+        $generator->stream_pdf( $profile, $application_profile, $breakdown );
+        return;
+
         $application = $application_profile['application'];
         $session = is_array( $report ) ? $report['session'] : [];
         $events = is_array( $report ) ? $report['events'] : [];

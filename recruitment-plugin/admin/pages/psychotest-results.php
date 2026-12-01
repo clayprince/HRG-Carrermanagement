@@ -26,22 +26,75 @@ $completed_count = count(
         static fn ( array $result ): bool => 'complete' === ( $result['status'] ?? '' )
     )
 );
+$offline_count = count(
+    array_filter(
+        $results,
+        static function ( array $result ): bool {
+            $title = strtoupper( (string) ( $result['test_title'] ?? '' ) );
+            return ( 0 === (int) ( $result['response_count'] ?? 0 ) && ! empty( $result['completed_at'] ) )
+                || false !== strpos( $title, 'OFFLINE' );
+        }
+    )
+);
 $in_progress_count = count( $results ) - $completed_count;
+
+$filter_status = sanitize_key( wp_unslash( $_GET['status'] ?? '' ) );
+$filter_search = sanitize_text_field( wp_unslash( $_GET['s'] ?? '' ) );
+
+$filtered_results = array_values(
+    array_filter(
+        $results,
+        static function ( array $result ) use ( $filter_status, $filter_search ): bool {
+            $title = strtoupper( (string) ( $result['test_title'] ?? '' ) );
+            $is_offline = ( 0 === (int) ( $result['response_count'] ?? 0 ) && ! empty( $result['completed_at'] ) )
+                || false !== strpos( $title, 'OFFLINE' );
+            $status_key = $is_offline ? 'offline' : ( 'complete' === ( $result['status'] ?? '' ) ? 'complete' : 'progress' );
+
+            if ( '' !== $filter_status && $filter_status !== $status_key ) {
+                return false;
+            }
+            if ( '' !== $filter_search ) {
+                $haystack = strtolower(
+                    (string) ( $result['candidate_name'] ?? '' ) . ' '
+                    . (string) ( $result['candidate_email'] ?? '' ) . ' '
+                    . (string) ( $result['position'] ?? '' ) . ' '
+                    . (string) ( $result['application_code'] ?? '' ) . ' '
+                    . (string) ( $result['test_title'] ?? '' )
+                );
+                if ( false === strpos( $haystack, strtolower( $filter_search ) ) ) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    )
+);
+$hr_logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
 ?>
-<div class="wrap daw-personality-results">
-    <header class="daw-psychotest-settings__header">
-        <p class="daw-psychotest-settings__breadcrumb"><a href="<?= esc_url( recruitment_get_admin_url( 'psychotest-settings' ) ) ?>">Psikotes</a> <span>/</span> Hasil Psikotes</p>
-        <div class="daw-psychotest-settings__heading">
-            <div>
-                <h1>Hasil Psikotes</h1>
-                <p>Hasil IQ, Pauli, DISC, dan PAPI Kostick beserta snapshot kamera dan status mikrofon untuk tinjauan. Tidak ada audio yang direkam.</p>
-            </div>
-            <div class="daw-psychotest-settings__header-account">
-                <span class="daw-psychotest-settings__avatar" aria-hidden="true"><?= esc_html( $hr_identity['avatar'] ) ?></span>
-                <span><strong><?= esc_html( $hr_identity['name'] ) ?></strong><small><?= esc_html( $hr_identity['email'] ) ?></small></span>
-            </div>
+<div class="wrap daw-psikotes-page daw-personality-results">
+    <header class="daw-psikotes-topbar">
+        <nav class="daw-psikotes-topbar__breadcrumb" aria-label="Breadcrumb">
+            <a href="<?= esc_url( recruitment_get_admin_url( 'psychotest-settings' ) ) ?>">Setting Psikotes</a>
+            <span aria-hidden="true">/</span>
+            <strong>Hasil Psikotes</strong>
+        </nav>
+        <div class="daw-psikotes-topbar__account">
+            <span class="daw-psikotes-topbar__avatar" aria-hidden="true"><?= esc_html( $hr_identity['avatar'] ) ?></span>
+            <span class="daw-psikotes-topbar__user">
+                <strong><?= esc_html( $hr_identity['name'] ) ?></strong>
+                <small><?= esc_html( $hr_identity['email'] ) ?></small>
+            </span>
+            <?= $hr_logout_form ?>
         </div>
     </header>
+
+    <main class="daw-psikotes-main">
+        <div class="daw-psikotes-page-heading">
+            <div>
+                <h1>Hasil Psikotes</h1>
+                <p>Ringkasan hasil TIKI (IQ), Pauli, DISC (WPA), dan PAPI Kostick (WBA) beserta bukti pengawasan kamera dan unduhan laporan asesmen 19 halaman.</p>
+            </div>
+        </div>
 
     <?php if ( $results_error ) : ?>
         <div class="notice notice-error"><p>Data hasil tidak dapat dibaca dari Oracle. Periksa koneksi database dan log WordPress.</p></div>
@@ -52,11 +105,35 @@ $in_progress_count = count( $results ) - $completed_count;
         <?php if ( $proctoring_error ) : ?>
             <div class="notice notice-error"><p>Metadata bukti keamanan belum dapat dibaca. Pastikan migrasi proctoring telah ditinjau dan diterapkan oleh pemilik Oracle.</p></div>
         <?php endif; ?>
-        <section class="daw-psychotest-results__stats" aria-label="Ringkasan hasil psikotes">
+        <section class="daw-psychotest-results__stats daw-psychotest-results__stats--4" aria-label="Ringkasan hasil psikotes">
             <article><span>Total Hasil</span><strong><?= esc_html( number_format_i18n( count( $results ) ) ) ?></strong></article>
             <article><span>Tes Selesai</span><strong><?= esc_html( number_format_i18n( $completed_count ) ) ?></strong></article>
             <article><span>Belum Selesai</span><strong><?= esc_html( number_format_i18n( $in_progress_count ) ) ?></strong></article>
+            <article><span>Input Offline</span><strong><?= esc_html( number_format_i18n( $offline_count ) ) ?></strong></article>
         </section>
+
+        <section class="daw-psychotest-results__toolbar">
+            <div class="daw-psychotest-results__toolbar-info">
+                <strong><?= esc_html( number_format_i18n( count( $filtered_results ) ) ) ?></strong> data ditampilkan
+            </div>
+            <form method="get" class="daw-psychotest-results__filters">
+                <input type="hidden" name="page" value="recruitment-psychotest-results">
+                <label class="screen-reader-text" for="pr-status-filter">Status</label>
+                <select id="pr-status-filter" name="status">
+                    <option value="">Semua Status</option>
+                    <option value="complete" <?= selected( $filter_status, 'complete', false ) ?>>Selesai (Online)</option>
+                    <option value="progress" <?= selected( $filter_status, 'progress', false ) ?>>Belum Selesai</option>
+                    <option value="offline" <?= selected( $filter_status, 'offline', false ) ?>>Selesai (Offline)</option>
+                </select>
+                <label class="screen-reader-text" for="pr-search">Cari kandidat</label>
+                <input id="pr-search" type="search" name="s" value="<?= esc_attr( $filter_search ) ?>" placeholder="Cari nama, email, posisi, atau no. lamaran...">
+                <button type="submit" class="button">Filter</button>
+                <?php if ( '' !== $filter_status || '' !== $filter_search ) : ?>
+                    <a class="button" href="<?= esc_url( recruitment_get_admin_url( 'psychotest-results' ) ) ?>">Reset</a>
+                <?php endif; ?>
+            </form>
+        </section>
+
         <div class="daw-psychotest-results__table-wrap">
         <table class="widefat striped daw-psychotest-results__table">
             <thead>
@@ -72,7 +149,7 @@ $in_progress_count = count( $results ) - $completed_count;
                 </tr>
             </thead>
             <tbody>
-                <?php foreach ( $results as $result ) :
+                <?php foreach ( $filtered_results as $result ) :
                     $title = (string) ( $result['test_title'] ?? '' );
                     $test_label = strtoupper( $title );
                     $is_scored_assessment = false !== strpos( $test_label, 'IQ' ) || false !== strpos( $test_label, 'PAULI' ) || ( (float) ( $result['score'] ?? 0 ) > 0 );
@@ -370,11 +447,12 @@ $in_progress_count = count( $results ) - $completed_count;
                         </td>
                     </tr>
                 <?php endforeach; ?>
-                <?php if ( ! $results ) : ?>
-                    <tr><td colspan="8">Belum ada jawaban atau hasil psikotes yang tersimpan di Oracle.</td></tr>
+                <?php if ( ! $filtered_results ) : ?>
+                    <tr><td colspan="8"><?= empty( $results ) ? 'Belum ada jawaban atau hasil psikotes yang tersimpan di Oracle.' : 'Tidak ada hasil psikotes yang cocok dengan filter.' ?></td></tr>
                 <?php endif; ?>
             </tbody>
         </table>
         </div>
     <?php endif; ?>
+    </main>
 </div>

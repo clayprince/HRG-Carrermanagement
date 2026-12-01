@@ -14294,3 +14294,355 @@ body.daw-recruitment-admin.post-type-daw_vacancy .wp-list-table .no-items td {
     margin: 0 12px;
   }
 }
+
+/* Question Bank & Psychotest Results UI polish */
+.daw-question-bank__hint {
+  color: #64748b;
+  display: block;
+  font-size: 11px;
+  margin-top: 4px;
+}
+.daw-qb-btn-primary {
+  background: #c8102e !important;
+  border-color: #b00e28 !important;
+  color: #fff !important;
+  font-weight: 600 !important;
+}
+.daw-qb-btn-primary:hover,
+.daw-qb-btn-primary:focus {
+  background: #a90d26 !important;
+  border-color: #930b21 !important;
+}
+.daw-qb-pdf-guide {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  margin-top: 10px;
+  padding: 8px 12px;
+}
+.daw-qb-pdf-guide summary {
+  color: #0f172a;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+.daw-qb-pdf-guide__grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 10px;
+}
+.daw-qb-pdf-guide__grid strong {
+  color: #c8102e;
+  display: block;
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+.daw-qb-pdf-guide__grid pre {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  margin: 0;
+  overflow-x: auto;
+  padding: 8px;
+  white-space: pre-wrap;
+}
+.daw-psychotest-results__stats--4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.daw-psychotest-results__toolbar {
+  align-items: center;
+  background: #fff;
+  border: 1px solid #d9dce0;
+  border-radius: 7px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  margin: 0 0 14px;
+  padding: 12px 14px;
+}
+.daw-psychotest-results__toolbar-info {
+  color: #475569;
+  font-size: 12px;
+}
+.daw-psychotest-results__filters {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.daw-psychotest-results__filters input[type="search"] {
+  min-width: 240px;
+}
+.daw-psychotest-results__table details {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  margin-bottom: 6px;
+  padding: 6px 10px;
+}
+.daw-psychotest-results__table details summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+}
+@media (max-width: 960px) {
+  .daw-qb-pdf-guide__grid {
+    grid-template-columns: 1fr;
+  }
+  .daw-psychotest-results__stats--4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Unified Header & Layout for Bank Soal & Hasil Psikotes */
+.daw-psikotes-page {
+  background: #f6f7f9;
+  color: #1e293b;
+  margin: 0 0 0 -20px !important;
+  max-width: none !important;
+  min-height: calc(100vh - 32px);
+  padding: 0 !important;
+}
+.daw-psikotes-page *,
+.daw-psikotes-page *::before,
+.daw-psikotes-page *::after {
+  box-sizing: border-box;
+}
+.daw-psikotes-topbar {
+  align-items: center;
+  background: #fff;
+  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  min-height: 54px;
+  padding: 10px 28px;
+}
+.daw-psikotes-topbar__breadcrumb {
+  align-items: center;
+  color: #64748b;
+  display: flex;
+  font-size: 13px;
+  gap: 8px;
+}
+.daw-psikotes-topbar__breadcrumb a {
+  color: #475569;
+  font-weight: 500;
+  text-decoration: none;
+}
+.daw-psikotes-topbar__breadcrumb a:hover {
+  color: #c8102e;
+}
+.daw-psikotes-topbar__breadcrumb strong {
+  color: #0f172a;
+  font-weight: 600;
+}
+.daw-psikotes-topbar__account {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+}
+.daw-psikotes-topbar__avatar {
+  align-items: center;
+  background: #c8102e;
+  border-radius: 50%;
+  color: #fff;
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 700;
+  height: 32px;
+  justify-content: center;
+  width: 32px;
+}
+.daw-psikotes-topbar__user {
+  display: grid;
+  gap: 1px;
+  line-height: 1.25;
+}
+.daw-psikotes-topbar__user strong {
+  color: #0f172a;
+  font-size: 12.5px;
+}
+.daw-psikotes-topbar__user small {
+  color: #64748b;
+  font-size: 11px;
+}
+.daw-psikotes-topbar__account form {
+  margin: 0 0 0 6px;
+}
+.daw-psikotes-topbar__account button,
+.daw-psikotes-topbar__account a {
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  color: #334155;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 12px;
+  text-decoration: none;
+}
+.daw-psikotes-topbar__account button:hover,
+.daw-psikotes-topbar__account a:hover {
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+.daw-psikotes-main {
+  margin: 0 auto;
+  max-width: 1320px;
+  padding: 24px 28px 36px;
+}
+.daw-psikotes-page-heading {
+  align-items: flex-start;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+.daw-psikotes-page-heading h1 {
+  color: #0f172a;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.25;
+  margin: 0 0 6px;
+}
+.daw-psikotes-page-heading p {
+  color: #64748b;
+  font-size: 13.5px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+/* Override undersized typography & spacing inside Bank Soal & Hasil Psikotes */
+.daw-psikotes-page .daw-question-bank__stats {
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.daw-psikotes-page .daw-question-bank__stat,
+.daw-psikotes-page .daw-psychotest-results__stats article {
+  border-color: #e2e8f0;
+  border-radius: 8px;
+  padding: 16px 18px;
+}
+.daw-psikotes-page .daw-question-bank__stat strong,
+.daw-psikotes-page .daw-psychotest-results__stats strong {
+  color: #0f172a;
+  font-size: 24px;
+  margin-bottom: 2px;
+}
+.daw-psikotes-page .daw-question-bank__stat span,
+.daw-psikotes-page .daw-psychotest-results__stats span {
+  color: #64748b;
+  font-size: 12px;
+}
+.daw-psikotes-page .daw-question-bank__panel {
+  border-color: #e2e8f0;
+  border-radius: 8px;
+  padding: 0;
+}
+.daw-psikotes-page .daw-question-bank__panel-heading {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+}
+.daw-psikotes-page .daw-question-bank__panel-heading h2 {
+  color: #0f172a;
+  font-size: 16px;
+  margin: 0 0 4px;
+}
+.daw-psikotes-page .daw-question-bank__panel-heading p {
+  color: #475569;
+  font-size: 13px;
+}
+.daw-psikotes-page .daw-question-bank__panel-actions {
+  justify-content: flex-start;
+  width: 100%;
+}
+.daw-psikotes-page .daw-question-bank__filters,
+.daw-psikotes-page .daw-psychotest-results__filters {
+  gap: 10px;
+}
+.daw-psikotes-page .daw-question-bank__filters select,
+.daw-psikotes-page .daw-psychotest-results__filters select,
+.daw-psikotes-page .daw-question-bank__pdf-upload select {
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 13px;
+  min-height: 36px;
+  padding: 6px 30px 6px 12px;
+}
+.daw-psikotes-page .daw-question-bank__filters input[type="search"],
+.daw-psikotes-page .daw-psychotest-results__filters input[type="search"] {
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 13px;
+  min-height: 36px;
+  padding: 6px 12px;
+}
+.daw-psikotes-page .daw-question-bank__filters .button,
+.daw-psikotes-page .daw-psychotest-results__filters .button {
+  min-height: 36px;
+  padding: 0 14px;
+}
+.daw-psikotes-page .daw-question-bank__pdf-import {
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+  margin: 0;
+  padding: 18px 20px;
+}
+.daw-psikotes-page .daw-question-bank__pdf-import-copy h3 {
+  font-size: 15px;
+  margin: 0 0 4px;
+}
+.daw-psikotes-page .daw-question-bank__pdf-import-copy p {
+  font-size: 13px;
+}
+.daw-psikotes-page .daw-question-bank__table thead th,
+.daw-psikotes-page .daw-psychotest-results__table thead th {
+  font-size: 11.5px;
+  padding: 12px 14px;
+}
+.daw-psikotes-page .daw-question-bank__table tbody td,
+.daw-psikotes-page .daw-psychotest-results__table tbody td {
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 14px;
+}
+.daw-psikotes-page .daw-psychotest-results__stats {
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.daw-psikotes-page .daw-psychotest-results__toolbar {
+  border-color: #e2e8f0;
+  border-radius: 8px;
+  margin-bottom: 16px;
+  padding: 14px 18px;
+}
+.daw-psikotes-page .daw-psychotest-results__toolbar-info {
+  font-size: 13px;
+}
+.daw-psikotes-page .daw-psychotest-results__table-wrap {
+  border-color: #e2e8f0;
+  border-radius: 8px;
+}
+@media (max-width: 782px) {
+  .daw-psikotes-page {
+    margin-left: -10px !important;
+  }
+  .daw-psikotes-topbar {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 12px 16px;
+  }
+  .daw-psikotes-main {
+    padding: 16px;
+  }
+  .daw-psikotes-page-heading {
+    flex-direction: column;
+  }
+}
