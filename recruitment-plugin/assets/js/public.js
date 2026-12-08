@@ -13,6 +13,7 @@
   setupApplicantAccountMenu();
   setupAccountConfirmationRedirect();
   setupApplicantProfileRepeater();
+  setupApplicantProfilePhotoUpload();
   setupPsychotestInfo();
   setupPsychologicalTestProcessing();
   setupPsychotestDeviceCheck();
@@ -475,6 +476,333 @@
         field.required = hasValue;
       });
     });
+  }
+
+  function setupApplicantProfilePhotoUpload() {
+    const input = document.querySelector("[data-profile-photo-input]");
+    const preview = document.querySelector("[data-profile-photo-preview]");
+    const status = document.querySelector("[data-profile-photo-status]");
+    if (!input || !preview || !status) {
+      return;
+    }
+
+    const form = input.closest("form");
+    const savedPhotoUrl = preview.getAttribute("src") || "";
+    const maximumPhotoSize = 5 * 1024 * 1024;
+    const maximumDocumentSize = 10 * 1024 * 1024;
+    const maximumTotalSize = 25 * 1024 * 1024;
+    let previewObjectUrl = "";
+    let validationState = savedPhotoUrl ? "saved" : "idle";
+    const documentInputs = form
+      ? [...form.querySelectorAll("[data-profile-document-input]")]
+      : [];
+    const uploadSummary = form
+      ? form.querySelector("[data-profile-upload-summary]")
+      : null;
+
+    function setPhotoStatus(state, message) {
+      status.dataset.state = state;
+      status.textContent = message;
+      updateUploadSummary();
+    }
+
+    function setDocumentStatus(field, state, message) {
+      const fieldStatus = form
+        ? form.querySelector(`[data-profile-document-status="${field}"]`)
+        : null;
+      if (fieldStatus) {
+        fieldStatus.dataset.state = state;
+        fieldStatus.textContent = message;
+      }
+      updateUploadSummary();
+    }
+
+    function readableFileSize(size) {
+      return size < 1024 * 1024
+        ? `${(size / 1024).toFixed(1)} KB`
+        : `${(size / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function updateUploadSummary() {
+      if (!form || !uploadSummary) {
+        return true;
+      }
+
+      const requiredInputs = [...form.querySelectorAll('input[type="file"][required]')];
+      const missingInputs = requiredInputs.filter(
+        (fileInput) => !(fileInput.files && fileInput.files.length),
+      );
+      const allInputs = [input, ...documentInputs];
+      const selectedInputs = allInputs.filter(
+        (fileInput) => fileInput.files && fileInput.files.length,
+      );
+      const totalSize = selectedInputs.reduce(
+        (sum, fileInput) => sum + fileInput.files[0].size,
+        0,
+      );
+      const rejected = [
+        status,
+        ...documentInputs
+          .map((fileInput) =>
+            form.querySelector(
+              `[data-profile-document-status="${fileInput.dataset.profileDocumentField}"]`,
+            ),
+          )
+          .filter(Boolean),
+      ].some((fieldStatus) => "rejected" === fieldStatus.dataset.state);
+      const checking = "checking" === status.dataset.state;
+      const pendingFile = selectedInputs.some((fileInput) => {
+        if (fileInput === input) {
+          return "accepted" !== validationState;
+        }
+        const fieldStatus = form.querySelector(
+          `[data-profile-document-status="${fileInput.dataset.profileDocumentField}"]`,
+        );
+        return !fieldStatus || "accepted" !== fieldStatus.dataset.state;
+      });
+
+      let ready = false;
+      if (rejected) {
+        uploadSummary.dataset.state = "rejected";
+        uploadSummary.textContent =
+          "Ada dokumen yang ditolak. Periksa pesan di bawah setiap kolom lalu pilih file yang sesuai.";
+      } else if (checking) {
+        uploadSummary.dataset.state = "checking";
+        uploadSummary.textContent = "Pemeriksaan foto masih berlangsung. Tunggu sebentar.";
+      } else if (missingInputs.length) {
+        const missingNames = missingInputs.map((fileInput) =>
+          "profile_photo" === fileInput.name ? "foto profil" : "CV",
+        );
+        uploadSummary.dataset.state = "missing";
+        uploadSummary.textContent = `Belum lengkap: ${missingNames.join(" dan ")} wajib dipilih sebelum pendaftaran.`;
+      } else if (pendingFile) {
+        uploadSummary.dataset.state = "checking";
+        uploadSummary.textContent = "Tunggu sampai pemeriksaan semua file selesai.";
+      } else if (totalSize > maximumTotalSize) {
+        uploadSummary.dataset.state = "rejected";
+        uploadSummary.textContent = "Total ukuran file melebihi 25 MB. Pilih file yang lebih kecil.";
+      } else {
+        ready = true;
+        uploadSummary.dataset.state = "accepted";
+        uploadSummary.textContent = `Dokumen siap diperiksa server. Total ukuran: ${readableFileSize(totalSize)} dari maksimal 25 MB.`;
+      }
+
+      return ready;
+    }
+
+    function validateDocumentInput(fileInput) {
+      const field = fileInput.dataset.profileDocumentField;
+      const file = fileInput.files && fileInput.files[0];
+      const hasSavedFile = "1" === fileInput.dataset.hasSaved;
+
+      if (!file) {
+        setDocumentStatus(
+          field,
+          hasSavedFile ? "saved" : "idle",
+          hasSavedFile
+            ? `${"resume" === field ? "CV" : "Portofolio"} sudah tersimpan.`
+            : "resume" === field
+              ? "Pilih CV untuk melanjutkan pendaftaran."
+              : "Opsional: pilih portofolio jika ada.",
+        );
+        return;
+      }
+
+      if (0 === file.size) {
+        fileInput.value = "";
+        setDocumentStatus(field, "rejected", "File ditolak: file kosong atau tidak dapat dibaca.");
+        return;
+      }
+      if (file.size > maximumDocumentSize) {
+        fileInput.value = "";
+        setDocumentStatus(field, "rejected", "File ditolak: ukuran melebihi 10 MB.");
+        return;
+      }
+
+      const extension = file.name.split(".").pop().toLowerCase();
+      const rules = {
+        resume: {
+          extensions: ["pdf", "doc", "docx"],
+          mimeTypes: [
+            "application/pdf",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          ],
+          label: "CV",
+        },
+        portfolio: {
+          extensions: ["pdf", "doc", "docx", "jpg", "jpeg", "png"],
+          mimeTypes: [
+            "application/pdf",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "image/jpeg",
+            "image/png",
+          ],
+          label: "Portofolio",
+        },
+      }[field];
+
+      if (
+        !rules ||
+        !rules.extensions.includes(extension) ||
+        (file.type && !rules.mimeTypes.includes(file.type))
+      ) {
+        fileInput.value = "";
+        setDocumentStatus(
+          field,
+          "rejected",
+          `${rules ? rules.label : "File"} ditolak: format file tidak didukung.`,
+        );
+        return;
+      }
+
+      setDocumentStatus(
+        field,
+        "accepted",
+        `${rules.label} diterima: ${file.name} (${readableFileSize(file.size)}).`,
+      );
+    }
+
+    function releasePreviewObjectUrl() {
+      if (previewObjectUrl) {
+        URL.revokeObjectURL(previewObjectUrl);
+        previewObjectUrl = "";
+      }
+    }
+
+    function restoreSavedPreview() {
+      releasePreviewObjectUrl();
+      preview.onload = null;
+      preview.onerror = null;
+      if (savedPhotoUrl) {
+        preview.src = savedPhotoUrl;
+        preview.hidden = false;
+      } else {
+        preview.removeAttribute("src");
+        preview.hidden = true;
+      }
+    }
+
+    function rejectSelectedPhoto(message) {
+      input.value = "";
+      validationState = "rejected";
+      restoreSavedPreview();
+      setPhotoStatus("rejected", message);
+    }
+
+    input.addEventListener("change", function validateProfilePhoto() {
+      const file = input.files && input.files[0];
+      if (!file) {
+        validationState = savedPhotoUrl ? "saved" : "idle";
+        restoreSavedPreview();
+        setPhotoStatus(
+          validationState,
+          savedPhotoUrl
+            ? "Foto profil saat ini tersimpan."
+            : "Pilih foto JPG atau PNG, maksimal 5 MB.",
+        );
+        return;
+      }
+
+      if (0 === file.size) {
+        rejectSelectedPhoto("Foto ditolak: file kosong atau tidak dapat dibaca.");
+        return;
+      }
+      if (file.size > maximumPhotoSize) {
+        rejectSelectedPhoto("Foto ditolak: ukuran melebihi 5 MB. Pilih foto yang lebih kecil.");
+        return;
+      }
+
+      const isJpegName = /\.jpe?g$/i.test(file.name);
+      const isPngName = /\.png$/i.test(file.name);
+      const matchesAllowedType = !file.type
+        ? isJpegName || isPngName
+        : ("image/jpeg" === file.type && isJpegName)
+          || ("image/png" === file.type && isPngName);
+      if (!matchesAllowedType) {
+        rejectSelectedPhoto("Foto ditolak: gunakan gambar JPG atau PNG.");
+        return;
+      }
+      if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+        rejectSelectedPhoto("Pratinjau foto tidak didukung browser ini. Coba browser lain.");
+        return;
+      }
+
+      restoreSavedPreview();
+      validationState = "checking";
+      setPhotoStatus("checking", "Memeriksa gambar...");
+      previewObjectUrl = URL.createObjectURL(file);
+      const selectedPreviewUrl = previewObjectUrl;
+      preview.onload = function acceptProfilePhoto() {
+        if (selectedPreviewUrl !== previewObjectUrl) {
+          return;
+        }
+        validationState = "accepted";
+        const readableSize = file.size < 1024 * 1024
+          ? `${(file.size / 1024).toFixed(1)} KB`
+          : `${(file.size / (1024 * 1024)).toFixed(2)} MB`;
+        setPhotoStatus(
+          "accepted",
+          `Foto diterima: ${file.name} (${readableSize}). Siap diunggah.`,
+        );
+      };
+      preview.onerror = function rejectUnreadableProfilePhoto() {
+        if (selectedPreviewUrl === previewObjectUrl) {
+          rejectSelectedPhoto("Foto ditolak: file tidak dapat dibaca sebagai gambar. Pilih foto lain.");
+        }
+      };
+      preview.src = selectedPreviewUrl;
+      preview.hidden = false;
+    });
+
+    if (form) {
+      form.addEventListener("submit", function preventUnverifiedPhotoUpload(event) {
+        if (input.files && input.files.length && "accepted" !== validationState) {
+          event.preventDefault();
+          setPhotoStatus(
+            validationState,
+            "checking" === validationState
+              ? "Tunggu sampai pemeriksaan foto selesai."
+              : "Foto belum diterima. Pilih gambar JPG atau PNG maksimal 5 MB.",
+          );
+          input.focus();
+        }
+      });
+
+      documentInputs.forEach((fileInput) => {
+        fileInput.addEventListener("change", function validateApplicantDocument() {
+          validateDocumentInput(fileInput);
+        });
+        if (fileInput.files && fileInput.files.length) {
+          validateDocumentInput(fileInput);
+        }
+      });
+      form.addEventListener("submit", function preventInvalidApplicantDocuments(event) {
+        if (!updateUploadSummary()) {
+          event.preventDefault();
+          const invalidDocument = documentInputs.find((fileInput) => {
+            const fieldStatus = form.querySelector(
+              `[data-profile-document-status="${fileInput.dataset.profileDocumentField}"]`,
+            );
+            return fieldStatus && "rejected" === fieldStatus.dataset.state;
+          });
+          if (invalidDocument) {
+            invalidDocument.focus();
+          } else if (uploadSummary && "rejected" === uploadSummary.dataset.state) {
+            uploadSummary.focus();
+          } else {
+            input.focus();
+          }
+        }
+      });
+    }
+
+    if (input.files && input.files.length) {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    } else {
+      updateUploadSummary();
+    }
   }
 
   function updateProfileRowNumbers(section) {

@@ -42,20 +42,38 @@ $redirect_args = 'application-form' === $redirect_to && $redirect_job_id
             <p><?= 'application-form' === $redirect_to ? 'Masuk terlebih dahulu untuk melanjutkan lamaran. Setelah berhasil, Anda akan kembali ke formulir lowongan yang dipilih.' : 'Gunakan email dan kata sandi akun Anda.' ?></p>
 
             <?php if ( $preview ) : ?><div class="daw-account__preview-note">Mode preview: pengiriman formulir dinonaktifkan.</div><?php endif; ?>
-            <?php if ( $error ) : ?><div class="daw-account__alert" role="alert"><?= esc_html( $error ) ?></div><?php endif; ?>
-            <?php if ( isset( $forgot_messages[ $forgot_notice ] ) ) : ?>
-                <div class="daw-account__alert <?= 'submitted' === $forgot_notice ? 'daw-account__alert--success' : '' ?>" style="<?= 'submitted' === $forgot_notice ? 'background:#ecfdf5;border-color:#a7f3d0;color:#065f46;' : '' ?>" role="alert">
-                    <p style="margin:0 0 8px;"><?= esc_html( $forgot_messages[ $forgot_notice ] ) ?></p>
+            <?php
+            $login_popups = [];
+            if ( $error ) {
+                $login_popups[] = [ 'type' => 'error', 'title' => 'Gagal Masuk', 'message' => $error ];
+            }
+            if ( isset( $forgot_messages[ $forgot_notice ] ) ) {
+                $is_sub = 'submitted' === $forgot_notice;
+                $login_popups[] = [
+                    'type'    => $is_sub ? 'success' : 'error',
+                    'title'   => $is_sub ? 'Permintaan Reset Terkirim' : 'Reset Kata Sandi',
+                    'message' => $forgot_messages[ $forgot_notice ],
+                ];
+            }
+            if ( isset( $reset_messages[ $reset_notice ] ) ) {
+                $is_upd = 'password_updated' === $reset_notice;
+                $login_popups[] = [
+                    'type'    => $is_upd ? 'success' : 'error',
+                    'title'   => $is_upd ? 'Kata Sandi Diperbarui' : 'Reset Kata Sandi',
+                    'message' => $reset_messages[ $reset_notice ],
+                ];
+            }
+            if ( ! empty( $login_popups ) ) {
+                echo recruitment_render_notice_popup( $login_popups );
+            }
+            ?>
+            <?php if ( isset( $forgot_messages[ $forgot_notice ] ) && 'submitted' === $forgot_notice ) : ?>
+                <div class="daw-account__alert daw-account__alert--success" style="background:#ecfdf5;border-color:#a7f3d0;color:#065f46;" role="status">
                     <p style="margin:0;">
                         <a href="<?= esc_url( recruitment_get_public_url( 'applicant-reset-password' ) ) ?>" style="color:#065f46;font-weight:700;text-decoration:underline;">
-                            Sudah menerima token di email? Klik di sini untuk memasukkan token & kata sandi baru &rarr;
+                            Sudah menerima token di email? Klik di sini untuk memasukkan token &amp; kata sandi baru &rarr;
                         </a>
                     </p>
-                </div>
-            <?php endif; ?>
-            <?php if ( isset( $reset_messages[ $reset_notice ] ) ) : ?>
-                <div class="daw-account__alert <?= 'password_updated' === $reset_notice ? 'daw-account__alert--success' : '' ?>" style="<?= 'password_updated' === $reset_notice ? 'background:#ecfdf5;border-color:#a7f3d0;color:#065f46;' : '' ?>" role="alert">
-                    <?= esc_html( $reset_messages[ $reset_notice ] ) ?>
                 </div>
             <?php endif; ?>
 

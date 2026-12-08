@@ -107,6 +107,7 @@ $reset_diagnostic = get_transient( 'daw_hr_reset_email_diagnostic' );
 $send_result = sanitize_key( $_GET['send_result'] ?? '' );
 $sent_count  = absint( $_GET['sent_count'] ?? 0 );
 $smtp_updated = '1' === (string) ( $_GET['updated'] ?? '' );
+$smtp_save_result = sanitize_key( $_GET['save_result'] ?? '' );
 $test_result = sanitize_key( $_GET['test_result'] ?? '' );
 $smtp_test_error = 'failed' === $test_result
     ? sanitize_text_field( (string) get_transient( 'daw_last_mail_error' ) )
@@ -180,6 +181,14 @@ $reset_diagnostic_messages = [
     <?php if ( $smtp_updated ) : ?>
         <div class="notice notice-success is-dismissible" style="border-radius:8px;margin-bottom:20px;padding:12px 16px;">
             <p style="margin:0;font-size:14px;color:#065f46;">Pengaturan SMTP berhasil diperbarui.</p>
+        </div>
+    <?php elseif ( 'failed' === $smtp_save_result ) : ?>
+        <div class="notice notice-error is-dismissible" style="border-radius:8px;margin-bottom:20px;padding:12px 16px;">
+            <p style="margin:0;font-size:14px;color:#991b1b;">Pengaturan SMTP gagal disimpan. Periksa koneksi database WordPress, lalu coba lagi.</p>
+        </div>
+    <?php elseif ( 'invalid_host' === $smtp_save_result ) : ?>
+        <div class="notice notice-error is-dismissible" style="border-radius:8px;margin-bottom:20px;padding:12px 16px;">
+            <p style="margin:0;font-size:14px;color:#991b1b;">SMTP Host harus berupa alamat server, bukan alamat email. Untuk Gmail gunakan <code>smtp.gmail.com</code>; alamat email akun diisi pada Username.</p>
         </div>
     <?php endif; ?>
 
@@ -568,6 +577,7 @@ $reset_diagnostic_messages = [
                 <div>
                     <label style="display:block;font-size:12px;font-weight:600;color:#4b5563;margin-bottom:4px;">SMTP Host</label>
                     <input type="text" name="smtp_host" value="<?= esc_attr( $smtp_host ) ?>" required style="width:100%;height:36px;padding:6px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;">
+                    <small style="display:block;margin-top:5px;color:#6b7280;">Isi alamat server, bukan alamat email. Contoh Gmail: smtp.gmail.com.</small>
                 </div>
                 <div>
                     <label style="display:block;font-size:12px;font-weight:600;color:#4b5563;margin-bottom:4px;">Port</label>
@@ -592,6 +602,7 @@ $reset_diagnostic_messages = [
             <div style="margin-bottom:12px;">
                 <label style="display:block;font-size:12px;font-weight:600;color:#4b5563;margin-bottom:4px;">Password / App Password</label>
                 <input type="password" name="smtp_pass" autocomplete="new-password" placeholder="<?= '' !== $smtp_pass ? '••••••••••••••••' : 'Masukkan password atau app password' ?>" style="width:100%;height:36px;padding:6px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;">
+                <small style="display:block;margin-top:5px;color:#6b7280;">Password tidak ditampilkan kembali. Kosongkan jika ingin mempertahankan password yang sudah tersimpan; isi password baru untuk menggantinya.</small>
             </div>
 
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:20px;">

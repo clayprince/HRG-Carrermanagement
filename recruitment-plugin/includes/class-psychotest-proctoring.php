@@ -667,7 +667,7 @@ class Recruitment_Psychotest_Proctoring {
         if ( empty( $result_ids ) ) {
             wp_die( esc_html__( 'Laporan psikotes tersedia setelah minimal satu tes pada lamaran ini selesai.', 'recruitment-plugin' ), '', [ 'response' => 409 ] );
         }
-        $test_results = $this->database->get_psychotest_results_for_report( $candidate_id, $result_ids );
+        $test_results = $this->database->get_psychotest_results_for_report( $candidate_id, $application_id, $result_ids );
         if ( $this->database->has_error() ) {
             wp_die( esc_html__( 'Nilai tes tidak dapat dibaca dari Oracle.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
         }
@@ -703,7 +703,7 @@ class Recruitment_Psychotest_Proctoring {
         }
         $profile['profile_id'] = $candidate_id;
 
-        $breakdown = $this->database->get_candidate_psychotest_score_breakdown( $candidate_id );
+        $breakdown = $this->database->get_candidate_psychotest_score_breakdown( $candidate_id, $application_id );
 
         require_once __DIR__ . '/../services/class-assessment-report-generator.php';
         $generator = new Recruitment_Assessment_Report_Generator();

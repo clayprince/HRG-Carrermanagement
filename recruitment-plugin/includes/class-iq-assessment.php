@@ -396,6 +396,7 @@ class Recruitment_IQ_Assessment {
 
         $result = $this->database->complete_iq_subtest(
             $candidate_id,
+            absint( $state['application_id'] ?? 0 ),
             (int) $test['id'],
             gmdate( 'Y-m-d H:i:s', (int) $test['started_at'] ),
             array_values( array_map( 'absint', (array) $test['response_ids'] ) )
@@ -411,8 +412,9 @@ class Recruitment_IQ_Assessment {
             $state['completed_at'] = time();
 
             // Automatically score test and synchronize across candidate profile, HR list, and User Department
-            $breakdown = $this->database->get_candidate_psychotest_score_breakdown( $candidate_id );
-            $this->database->save_online_psychotest_summary( $candidate_id, $breakdown );
+            $application_id = absint( $state['application_id'] ?? 0 );
+            $breakdown = $this->database->get_candidate_psychotest_score_breakdown( $candidate_id, $application_id );
+            $this->database->save_online_psychotest_summary( $candidate_id, $application_id, $breakdown );
         } else {
             $state['subtest_index'] = $next_index;
             $now = time();

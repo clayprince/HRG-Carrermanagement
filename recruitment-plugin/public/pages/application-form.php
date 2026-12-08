@@ -103,7 +103,12 @@ $table_titles = [
 $render_question = static function ( array $question, bool $table_cell = false ) use ( &$answers_input, $profile_answers, $applicant ): string {
     $key = (string) $question['key'];
     $type = (string) $question['type'];
-    $required = ! empty( $question['required'] );
+    $profile_documents = is_array( $applicant['profile_details']['documents'] ?? null ) ? $applicant['profile_details']['documents'] : [];
+    $profile_photo_upload = 'file' === $type && 'foto_terkini' === $key && is_array( $profile_documents['profile_photo'] ?? null )
+        ? ( new Recruitment_Applicant_Profile() )->get_stored_profile_photo_for_application( $profile_documents['profile_photo'] )
+        : null;
+    $has_reusable_profile_photo = is_array( $profile_photo_upload );
+    $required = ! empty( $question['required'] ) && ! $has_reusable_profile_photo;
     $accessible_label = $table_cell ? 'aria-label="' . esc_attr( (string) $question['title'] ) . '"' : '';
     $field_name = 'answers[' . $key . ']';
     $old_value = $answers_input[ $key ] ?? '';
@@ -159,12 +164,13 @@ $render_question = static function ( array $question, bool $table_cell = false )
                     'cv_resume' => 'resume',
                     'portofolio' => 'portfolio',
                 ][ $key ] ?? '';
-                $profile_documents = is_array( $applicant['profile_details']['documents'] ?? null ) ? $applicant['profile_details']['documents'] : [];
                 ?>
-                <?php if ( '' !== $document_key && ! empty( $profile_documents[ $document_key ] ) ) : ?>
+                <?php if ( $has_reusable_profile_photo ) : ?>
+                    <small class="daw-application__saved-document">Foto profil tersimpan dan akan digunakan otomatis pada lamaran ini: <a href="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'document' => 'profile_photo' ] ) ) ?>"><?= esc_html( $profile_photo_upload['name'] ) ?></a></small>
+                <?php elseif ( '' !== $document_key && ! empty( $profile_documents[ $document_key ] ) ) : ?>
                     <small class="daw-application__saved-document">Tersimpan di profil (unggah ulang jika ingin menyertakannya pada lamaran ini): <a href="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'document' => $document_key ] ) ) ?>"><?= esc_html( $profile_documents[ $document_key ]['name'] ?? 'Lihat dokumen tersimpan' ) ?></a></small>
                 <?php endif; ?>
-                <span class="daw-recruitment__upload"><input type="file" name="<?= esc_attr( $field_name ) ?>" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" <?= $accessible_label ?> <?= $required ? 'required' : '' ?>><strong>Unggah file</strong><small>PDF / JPG / PNG · Maks 5 MB</small></span>
+                <span class="daw-recruitment__upload"><input type="file" name="<?= esc_attr( $field_name ) ?>" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" <?= $accessible_label ?> <?= $required ? 'required' : '' ?>><strong><?= $has_reusable_profile_photo ? 'Ganti file (opsional)' : 'Unggah file' ?></strong><small>PDF / JPG / PNG · Maks 5 MB</small></span>
             <?php else : ?>
                 <?php
                 $input_type = [
@@ -232,7 +238,8 @@ if ( 'POST' === $request_method ) {
             $name,
             $email,
             $job,
-            (string) ( $applicant['id'] ?? '' )
+            (string) ( $applicant['id'] ?? '' ),
+            is_array( $applicant['profile_details']['documents'] ?? null ) ? $applicant['profile_details']['documents'] : []
         );
         $errors = $result['errors'];
         $name = (string) ( $result['payload']['applicant_name'] ?? $name );

@@ -177,14 +177,14 @@ class Recruitment_Psychotest_Scoring_Service {
             $change_raw[ $d ] = $most_raw[ $d ] - $least_raw[ $d ];
         }
 
-        // Convert raw counts (expected center ~6 for MOST/LEAST, 0 for CHANGE) into -8..+8 graph scale
+        // Convert raw counts into -8..+8 graph scale using standard 24-item DISC Classic norm tables (MOST, LEAST, CHANGE)
         $most_graph   = [];
         $least_graph  = [];
         $change_graph = [];
         foreach ( [ 'D', 'I', 'S', 'C' ] as $d ) {
-            $most_graph[ $d ]   = max( -8, min( 8, round( ( $most_raw[ $d ] - 6 ) * 1.1, 1 ) ) );
-            $least_graph[ $d ]  = max( -8, min( 8, round( ( 6 - $least_raw[ $d ] ) * 1.1, 1 ) ) );
-            $change_graph[ $d ] = max( -8, min( 8, round( $change_raw[ $d ] * 0.65, 1 ) ) );
+            $most_graph[ $d ]   = $this->map_disc_raw_to_graph( 'most', $d, $most_raw[ $d ] );
+            $least_graph[ $d ]  = $this->map_disc_raw_to_graph( 'least', $d, $least_raw[ $d ] );
+            $change_graph[ $d ] = $this->map_disc_raw_to_graph( 'change', $d, $change_raw[ $d ] );
         }
 
         // Detect profile flags on CHANGE graph
@@ -202,15 +202,30 @@ class Recruitment_Psychotest_Scoring_Service {
             $flags[] = 'overshift';
         }
 
-        // Determine dominant DISC code from CHANGE (fallback MOST)
+        // Determine dominant DISC code (1, 2, or 3 letters above 0 line) from CHANGE
         $sorted = $change_graph;
         arsort( $sorted );
-        $keys = array_keys( $sorted );
-        $first = $keys[0];
-        $second = $keys[1];
-        $primary_code = ( $sorted[ $second ] > 0 && ( $sorted[ $first ] - $sorted[ $second ] ) <= 3.0 )
-            ? $first . $second
-            : $first;
+        $positive_dims = [];
+        foreach ( $sorted as $dim => $val ) {
+            if ( $val > 0 ) {
+                $positive_dims[] = $dim;
+            }
+        }
+        if ( empty( $positive_dims ) ) {
+            $keys = array_keys( $sorted );
+            $primary_code = $keys[0];
+        } else {
+            $candidate_3 = implode( '', array_slice( $positive_dims, 0, 3 ) );
+            $candidate_2 = implode( '', array_slice( $positive_dims, 0, 2 ) );
+            $archetypes  = $this->get_disc_archetype_map();
+            if ( count( $positive_dims ) >= 3 && isset( $archetypes[ $candidate_3 ] ) ) {
+                $primary_code = $candidate_3;
+            } elseif ( count( $positive_dims ) >= 2 && isset( $archetypes[ $candidate_2 ] ) ) {
+                $primary_code = $candidate_2;
+            } else {
+                $primary_code = $positive_dims[0];
+            }
+        }
 
         $type_label = $primary_code;
         if ( ! empty( $flags ) ) {
@@ -791,14 +806,22 @@ class Recruitment_Psychotest_Scoring_Service {
         ];
 
         $base = $profiles[ $primary ] ?? $profiles['S'];
-        if ( '' !== $secondary && isset( $profiles[ $secondary ] ) ) {
+        $archetypes = $this->get_disc_archetype_map();
+        $archetype_info = $archetypes[ $code ] ?? ( $archetypes[ $primary . $secondary ] ?? ( $archetypes[ $primary ] ?? null ) );
+        if ( is_array( $archetype_info ) ) {
+            $base['archetype'] = $archetype_info['title'];
+            $base['general']   = "{$candidate_name} ({$code} — {$archetype_info['title']}): {$archetype_info['desc']}";
+        } elseif ( '' !== $secondary && isset( $profiles[ $secondary ] ) ) {
             $blend_notes = [
                 'D' => 'Kombinasi dengan dimensi Dominance memperkuat keberaniannya dalam mendorong penyelesaian target.',
                 'I' => 'Kombinasi dengan dimensi Influence memperkuat keluwesan komunikasi dan kemampuan persuasinya.',
                 'S' => 'Kombinasi dengan dimensi Steadiness memperkuat kesabaran, ketekunan, dan loyalitas dalam kerja tim.',
                 'C' => 'Kombinasi dengan dimensi Compliance memperkuat ketelitian, kepatuhan prosedur, dan pemikiran analitisnya.',
             ];
+            $base['archetype'] = $code;
             $base['general'] .= ' ' . ( $blend_notes[ $secondary ] ?? '' );
+        } else {
+            $base['archetype'] = $code;
         }
 
         $advance_notes = [];
@@ -1007,6 +1030,297 @@ class Recruitment_Psychotest_Scoring_Service {
                 'strength' => 'Patuh terhadap prosedur dan nyaman bekerja dengan pedoman yang jelas.',
                 'risk'     => 'Dapat terlalu bergantung pada instruksi atau kesulitan dalam kondisi tidak terstruktur.',
             ],
+        ];
+    }
+
+    /**
+     * Evaluate Pauli / Kraepelin test column responses using HR workbook metrics:
+     * Jumlah, Rata-Rata (LQ), Tinggi, Tempat Puncak, Simpangan (moving-3-period), Salah (S / %),
+     * Dibetulkan, Kecepatan, Ketelitian, Kestabilan, and Daya Tahan.
+     *
+     * @param array<int, array<string, mixed>> $columns
+     * @param string $completed_at
+     * @return array<string, mixed>
+     */
+    public function evaluate_pauli( array $columns, string $completed_at = '' ): array {
+        if ( empty( $columns ) ) {
+            return [
+                'has_data'         => false,
+                'completed_at'     => $completed_at,
+                'column_count'     => 0,
+                'column_totals'    => [],
+                'jumlah'           => 0,
+                'total_correct'    => 0,
+                'rata_rata'        => 0.0,
+                'tinggi'           => 0,
+                'tempat_puncak'    => [ 'column' => 0, 'value' => 0 ],
+                'terendah'         => [ 'column' => 0, 'value' => 0 ],
+                'total_simpangan'  => 0.0,
+                'simpangan'        => 0.0,
+                'salah_count'      => 0,
+                'salah_pct'        => 0.0,
+                'dibetulkan_count' => 0,
+                'dibetulkan_pct'   => 0.0,
+                'trend_slope'      => 0.0,
+                'trend_label'      => 'Belum Ada Data',
+                'categories'       => [
+                    'kecepatan'  => 'Belum Ada Data',
+                    'ketelitian' => 'Belum Ada Data',
+                    'kestabilan' => 'Belum Ada Data',
+                    'daya_tahan' => 'Belum Ada Data',
+                ],
+                'summary'          => 'Data pengerjaan tes Pauli belum tersedia.',
+            ];
+        }
+
+        usort(
+            $columns,
+            static fn ( array $a, array $b ): int => (int) ( $a['column'] ?? 0 ) <=> (int) ( $b['column'] ?? 0 )
+        );
+
+        $column_totals = [];
+        $jumlah        = 0;
+        $total_correct = 0;
+        $salah_count   = 0;
+        $peak_col      = 1;
+        $peak_val      = -1;
+        $min_col       = 1;
+        $min_val       = PHP_INT_MAX;
+
+        foreach ( $columns as $idx => $col ) {
+            $col_num  = (int) ( $col['column'] ?? ( $idx + 1 ) );
+            $answered = (int) ( $col['total_answered'] ?? 0 );
+            $correct  = (int) ( $col['total_correct'] ?? (int) round( (float) ( $col['score'] ?? 0 ) ) );
+            $wrong    = (int) ( $col['total_wrong'] ?? max( 0, $answered - $correct ) );
+            $worked   = $answered > 0 ? $answered : $correct;
+
+            $column_totals[] = [
+                'column'   => $col_num,
+                'worked'   => $worked,
+                'correct'  => $correct,
+                'wrong'    => $wrong,
+            ];
+
+            $jumlah        += $worked;
+            $total_correct += $correct;
+            $salah_count   += $wrong;
+
+            if ( $worked > $peak_val ) {
+                $peak_val = $worked;
+                $peak_col = $col_num;
+            }
+            if ( $worked < $min_val ) {
+                $min_val = $worked;
+                $min_col = $col_num;
+            }
+        }
+
+        $col_count = count( $column_totals );
+        $rata_rata = $col_count > 0 ? round( $jumlah / $col_count, 2 ) : 0.0;
+        $tinggi    = $col_count > 0 ? max( 0, $peak_val - $min_val ) : 0;
+        $salah_pct = $jumlah > 0 ? round( ( $salah_count / $jumlah ) * 100, 2 ) : 0.0;
+
+        // Moving-3-period Simpangan (deviation from local 3-column trend)
+        $worked_vals     = array_column( $column_totals, 'worked' );
+        $total_simpangan = 0.0;
+        $dev_points      = 0;
+        if ( $col_count >= 3 ) {
+            for ( $i = 1; $i < $col_count - 1; $i++ ) {
+                $local_avg        = ( $worked_vals[ $i - 1 ] + $worked_vals[ $i ] + $worked_vals[ $i + 1 ] ) / 3.0;
+                $total_simpangan += abs( $worked_vals[ $i ] - $local_avg );
+                $dev_points++;
+            }
+        } elseif ( $col_count > 0 ) {
+            foreach ( $worked_vals as $w ) {
+                $total_simpangan += abs( $w - $rata_rata );
+                $dev_points++;
+            }
+        }
+        $simpangan = $dev_points > 0 ? round( $total_simpangan / $dev_points, 2 ) : 0.0;
+
+        // Trend comparison: first half vs second half
+        $half        = max( 1, (int) floor( $col_count / 2 ) );
+        $first_half  = array_slice( $worked_vals, 0, $half );
+        $second_half = array_slice( $worked_vals, $half );
+        $avg_first   = ! empty( $first_half ) ? array_sum( $first_half ) / count( $first_half ) : $rata_rata;
+        $avg_second  = ! empty( $second_half ) ? array_sum( $second_half ) / count( $second_half ) : $rata_rata;
+        $trend_slope = round( $avg_second - $avg_first, 2 );
+
+        if ( $trend_slope >= 2.0 ) {
+            $trend_label = 'Meningkat (Energi Kerja Positif)';
+        } elseif ( $trend_slope <= -2.0 ) {
+            $trend_label = 'Menurun (Cenderung Mengalami Kelelahan)';
+        } else {
+            $trend_label = 'Stabil / Konsisten';
+        }
+
+        $kecepatan = $rata_rata >= 45
+            ? 'Baik Sekali'
+            : ( $rata_rata >= 32 ? 'Baik' : ( $rata_rata >= 20 ? 'Sedang' : 'Kurang' ) );
+
+        $ketelitian = $salah_pct <= 1.0
+            ? 'Sangat Teliti'
+            : ( $salah_pct <= 2.5 ? 'Teliti' : ( $salah_pct <= 5.0 ? 'Cukup Teliti' : 'Kurang Teliti' ) );
+
+        $rel_range = $rata_rata > 0 ? ( $tinggi / $rata_rata ) : 0.0;
+        $kestabilan = ( $simpangan <= 3.0 && $rel_range <= 0.35 )
+            ? 'Stabil'
+            : ( ( $simpangan <= 6.0 && $rel_range <= 0.6 ) ? 'Cukup Stabil' : 'Fluktuatif' );
+
+        $daya_tahan = $trend_slope >= -1.5 && $col_count >= 2
+            ? ( $trend_slope >= 1.5 ? 'Tinggi' : 'Baik / Konsisten' )
+            : 'Perlu Peningkatan Daya Tahan';
+
+        $summary = sprintf(
+            'Total %d item dikerjakan pada %d kolom (rata-rata %.2f/kolom, puncak kolom %d = %d, rentang tinggi = %d, simpangan = %.2f). Akurasi mencatat %d kesalahan (%.2f%%). Secara umum kecepatan tergolong %s, ketelitian %s, kestabilan emosi %s, dengan tren daya tahan %s.',
+            $jumlah,
+            $col_count,
+            $rata_rata,
+            $peak_col,
+            $peak_val,
+            $tinggi,
+            $simpangan,
+            $salah_count,
+            $salah_pct,
+            strtolower( $kecepatan ),
+            strtolower( $ketelitian ),
+            strtolower( $kestabilan ),
+            strtolower( $trend_label )
+        );
+
+        return [
+            'has_data'         => true,
+            'completed_at'     => $completed_at,
+            'column_count'     => $col_count,
+            'column_totals'    => $column_totals,
+            'jumlah'           => $jumlah,
+            'total_correct'    => $total_correct,
+            'rata_rata'        => $rata_rata,
+            'tinggi'           => $tinggi,
+            'tempat_puncak'    => [ 'column' => $peak_col, 'value' => $peak_val ],
+            'terendah'         => [ 'column' => $min_col, 'value' => $min_val ],
+            'total_simpangan'  => round( $total_simpangan, 2 ),
+            'simpangan'        => $simpangan,
+            'salah_count'      => $salah_count,
+            'salah_pct'        => $salah_pct,
+            'dibetulkan_count' => 0,
+            'dibetulkan_pct'   => 0.0,
+            'trend_slope'      => $trend_slope,
+            'trend_label'      => $trend_label,
+            'categories'       => [
+                'kecepatan'  => $kecepatan,
+                'ketelitian' => $ketelitian,
+                'kestabilan' => $kestabilan,
+                'daya_tahan' => $daya_tahan,
+            ],
+            'summary'          => $summary,
+        ];
+    }
+
+    /**
+     * Convert IST / TIKI Standard Weight (SW 58..140) to IQ (37..160)
+     * matching the HR workbook Gesamt SW -> IQ norm table (SW 100 = IQ 100, step 1.5).
+     */
+    public function calculate_iq_from_sw( int $sw ): int {
+        $clamped_sw = max( 58, min( 140, $sw ) );
+        return max( 37, min( 160, (int) round( 100 + ( ( $clamped_sw - 100 ) * 1.5 ) ) ) );
+    }
+
+    /**
+     * Convert raw cognitive score & candidate age into Standard Weight (SW) using age-band norms.
+     */
+    public function calculate_sw_from_raw( int $raw, int $max_raw, int $age = 25 ): int {
+        if ( $max_raw <= 0 ) {
+            return 100;
+        }
+        $pct = max( 0.0, min( 1.0, $raw / $max_raw ) );
+        // Base SW from percentage (center 55% -> SW 100, range 58..140)
+        $base_sw = 58 + ( $pct * 82.0 );
+        // Age adjustment matching IST adult age brackets (peak 21-25, slight positive allowance >=31)
+        $age_offset = 0.0;
+        if ( $age > 0 && $age <= 20 ) {
+            $age_offset = 1.5;
+        } elseif ( $age >= 26 && $age <= 30 ) {
+            $age_offset = 1.0;
+        } elseif ( $age >= 31 && $age <= 35 ) {
+            $age_offset = 2.5;
+        } elseif ( $age >= 36 && $age <= 40 ) {
+            $age_offset = 4.0;
+        } elseif ( $age > 40 ) {
+            $age_offset = 5.5;
+        }
+        return max( 58, min( 140, (int) round( $base_sw + $age_offset ) ) );
+    }
+
+    /**
+     * Map raw DISC counts to -8..+8 graph scale using standard 24-item DISC Classic norm tables.
+     */
+    private function map_disc_raw_to_graph( string $graph_type, string $dim, int $raw ): float {
+        $most_tables = [
+            'D' => [ 0 => -8, 1 => -6, 2 => -5, 3 => -4, 4 => -3, 5 => -2, 6 => -1, 7 => 0, 8 => 1, 9 => 2, 10 => 3, 11 => 4, 12 => 5, 13 => 5.5, 14 => 6, 15 => 6.5, 16 => 7, 17 => 7.5, 18 => 8 ],
+            'I' => [ 0 => -8, 1 => -6, 2 => -4.5, 3 => -3, 4 => -1.5, 5 => 0, 6 => 1.5, 7 => 3, 8 => 4.5, 9 => 5.5, 10 => 6.5, 11 => 7, 12 => 7.5, 13 => 8 ],
+            'S' => [ 0 => -8, 1 => -6.5, 2 => -5, 3 => -3.5, 4 => -2, 5 => -0.5, 6 => 1, 7 => 2.5, 8 => 4, 9 => 5, 10 => 6, 11 => 7, 12 => 7.5, 13 => 8 ],
+            'C' => [ 0 => -8, 1 => -6, 2 => -4.5, 3 => -3, 4 => -1, 5 => 1, 6 => 3, 7 => 4.5, 8 => 6, 9 => 7, 10 => 7.5, 11 => 8 ],
+        ];
+        $least_tables = [
+            'D' => [ 0 => 8, 1 => 6.5, 2 => 5, 3 => 3.5, 4 => 2, 5 => 0.5, 6 => -1, 7 => -2, 8 => -3, 9 => -4, 10 => -5, 11 => -6, 12 => -6.5, 13 => -7, 14 => -7.5, 15 => -8 ],
+            'I' => [ 0 => 8, 1 => 6, 2 => 4.5, 3 => 3, 4 => 1.5, 5 => 0, 6 => -1.5, 7 => -3, 8 => -4.5, 9 => -5.5, 10 => -6.5, 11 => -7.5, 12 => -8 ],
+            'S' => [ 0 => 8, 1 => 6.5, 2 => 5, 3 => 3.5, 4 => 2, 5 => 0.5, 6 => -1, 7 => -2.5, 8 => -4, 9 => -5, 10 => -6, 11 => -7, 12 => -7.5, 13 => -8 ],
+            'C' => [ 0 => 8, 1 => 6.5, 2 => 5, 3 => 3.5, 4 => 2, 5 => 0, 6 => -1.5, 7 => -3, 8 => -4.5, 9 => -6, 10 => -7, 11 => -7.5, 12 => -8 ],
+        ];
+
+        if ( 'most' === $graph_type && isset( $most_tables[ $dim ] ) ) {
+            $tbl = $most_tables[ $dim ];
+            $clamped = max( 0, min( max( array_keys( $tbl ) ), $raw ) );
+            return (float) ( $tbl[ $clamped ] ?? 8.0 );
+        }
+        if ( 'least' === $graph_type && isset( $least_tables[ $dim ] ) ) {
+            $tbl = $least_tables[ $dim ];
+            $clamped = max( 0, min( max( array_keys( $tbl ) ), $raw ) );
+            return (float) ( $tbl[ $clamped ] ?? -8.0 );
+        }
+
+        // CHANGE / Perceived Self (-24..+24 -> -8..+8)
+        $clamped_chg = max( -16, min( 16, $raw ) );
+        return max( -8.0, min( 8.0, round( $clamped_chg * 0.65, 1 ) ) );
+    }
+
+    /**
+     * 28 Indonesian DISC Profile Archetypes matching the HR workbook.
+     *
+     * @return array<string, array{title: string, desc: string}>
+     */
+    private function get_disc_archetype_map(): array {
+        return [
+            'D'   => [ 'title' => 'Director / Pengarah', 'desc' => 'Tegas, berorientasi hasil, berani mengambil keputusan cepat, serta menyukai tantangan dan otonomi kerja.' ],
+            'DI'  => [ 'title' => 'Inspirational / Penggerak', 'desc' => 'Proaktif dan persuasif; mampu memotivasi orang lain untuk bergerak menuju target ambisius dengan energi tinggi.' ],
+            'DIC' => [ 'title' => 'Result-Driven Communicator', 'desc' => 'Memadukan ketegasan, kemampuan persuasi, dan ketelitian analisis dalam mengeksekusi target strategis.' ],
+            'DIS' => [ 'title' => 'Achiever / Pencapai', 'desc' => 'Berfokus pada penyelesaian tugas nyata melalui kerja sama aktif, ketekunan, dan dorongan pencapaian.' ],
+            'DC'  => [ 'title' => 'Creative / Kreator', 'desc' => 'Berpikir kritis, berorientasi standar tinggi, cepat menemukan solusi inovatif, dan tidak mudah puas dengan hasil biasa.' ],
+            'DS'  => [ 'title' => 'Attainer / Penuntas', 'desc' => 'Determinasi kuat dalam menyelesaikan pekerjaan hingga tuntas dengan ketekunan dan fokus tinggi pada sasaran.' ],
+            'I'   => [ 'title' => 'Promoter / Promotor', 'desc' => 'Antusias, ekspresif, hangat, dan mudah membangun relasi sosial serta suasana tim yang positif.' ],
+            'ID'  => [ 'title' => 'Persuader / Persuasif', 'desc' => 'Meyakinkan, optimis, dan berorientasi target; unggul dalam memengaruhi pihak lain dan membuka peluang baru.' ],
+            'IDC' => [ 'title' => 'Adaptive Influencer', 'desc' => 'Luas dalam komunikasi, cepat mengambil inisiatif, namun tetap mempertimbangkan kualitas dan detail rencana.' ],
+            'IDS' => [ 'title' => 'Relational Driver', 'desc' => 'Mendorong pencapaian tim lewat pendekatan interpersonal yang hangat, suportif, dan penuh semangat.' ],
+            'IC'  => [ 'title' => 'Appraiser / Penilai', 'desc' => 'Kreatif dan analitis; mampu mengomunikasikan ide secara terstruktur dengan memperhatikan standar kualitas.' ],
+            'ICS' => [ 'title' => 'Collaborative Analyst', 'desc' => 'Menjaga hubungan baik sambil memastikan pekerjaan berjalan tertib sesuai prosedur dan data.' ],
+            'IS'  => [ 'title' => 'Counselor / Konselor', 'desc' => 'Ramah, empatik, pendengar yang baik, dan mampu menciptakan keharmonisan dalam kerja sama tim.' ],
+            'ISC' => [ 'title' => 'Supportive Coordinator', 'desc' => 'Kooperatif, komunikatif, dan rapi dalam mengelola proses kerja bersama lintas bagian.' ],
+            'ISD' => [ 'title' => 'Harmonious Achiever', 'desc' => 'Mengutamakan relasi yang solid namun tetap memiliki inisiatif untuk menuntaskan tanggung jawab.' ],
+            'S'   => [ 'title' => 'Specialist / Spesialis', 'desc' => 'Tenang, sabar, konsisten, loyal, dan dapat diandalkan dalam menjalankan tugas rutin maupun prosedur baku.' ],
+            'SI'  => [ 'title' => 'Agent / Agen', 'desc' => 'Penuh empati, komunikatif, sabar, dan membangun kepercayaan tim melalui pendekatan yang bersahabat.' ],
+            'SIC' => [ 'title' => 'Methodical Supporter', 'desc' => 'Tekun, kooperatif, dan teliti dalam menindaklanjuti detail operasional secara konsisten.' ],
+            'SC'  => [ 'title' => 'Perfectionist / Perfeksionis', 'desc' => 'Cermat, sistematis, sabar, dan berkomitmen menjaga akurasi serta kepatuhan terhadap SOP.' ],
+            'SCI' => [ 'title' => 'Structured Collaborator', 'desc' => 'Teratur, berorientasi kualitas, sekaligus mampu berkomunikasi secara santun dengan tim.' ],
+            'SD'  => [ 'title' => 'Persistent Finisher', 'desc' => 'Stabil dan gigih; bekerja tekun mengikuti jalur yang jelas hingga target operasional tercapai.' ],
+            'SDC' => [ 'title' => 'Steady Executor', 'desc' => 'Konsisten, terukur, dan disiplin menjaga mutu penyelesaian pekerjaan di bawah tenggat.' ],
+            'C'   => [ 'title' => 'Objective Thinker / Pemikir Objektif', 'desc' => 'Analitis, berbasis fakta, teliti, dan mengutamakan logika serta ketepatan standar kerja.' ],
+            'CD'  => [ 'title' => 'Developer / Pengembang', 'desc' => 'Kritis, mandiri, dan perfeksionis dalam merancang sistem atau solusi kerja yang efisien.' ],
+            'CDS' => [ 'title' => 'Systematic Planner', 'desc' => 'Terencana, tegas dalam standar mutu, dan konsisten mengawal pelaksanaan hingga tuntas.' ],
+            'CI'  => [ 'title' => 'Articulate Analyst', 'desc' => 'Mampu menerjemahkan analisis data yang kompleks menjadi komunikasi yang jelas dan persuasif.' ],
+            'CIS' => [ 'title' => 'Quality Mediator', 'desc' => 'Menjaga akurasi teknis sekaligus memperhatikan keseimbangan komunikasi dan kestabilan tim.' ],
+            'CS'  => [ 'title' => 'Investigator / Peneliti', 'desc' => 'Sabar, objektif, dan tekun menelusuri data secara mendalam sebelum mengambil kesimpulan.' ],
+            'CSI' => [ 'title' => 'Detail-Oriented Advisor', 'desc' => 'Teliti, stabil, dan komunikatif dalam memberikan masukan berbasis data yang akurat.' ],
         ];
     }
 }

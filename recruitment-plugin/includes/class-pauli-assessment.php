@@ -560,6 +560,7 @@ class Recruitment_Pauli_Assessment {
     private function complete_session( int $user_id, int $candidate_id, array &$state ): void {
         $result = $this->database->complete_pauli_assessment(
             $candidate_id,
+            absint( $state['application_id'] ?? 0 ),
             absint( $state['test_id'] ?? 0 ),
             gmdate( 'Y-m-d H:i:s', absint( $state['started_at'] ?? 0 ) ),
             array_column( (array) ( $state['columns'] ?? [] ), 'response_id' )

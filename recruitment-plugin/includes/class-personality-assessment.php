@@ -401,6 +401,7 @@ class Recruitment_Personality_Assessment {
         }
         $result = $this->database->complete_personality_assessment(
             $candidate_id,
+            absint( $state['application_id'] ?? 0 ),
             (int) $state['tests'][ $test_key ]['id'],
             (int) $state['tests'][ $test_key ]['started_at'],
             array_values( array_map( 'absint', (array) $state['tests'][ $test_key ]['response_ids'] ) )

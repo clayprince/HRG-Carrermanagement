@@ -639,6 +639,7 @@ class Recruitment_Application {
      * @param array<string, mixed> $files
      * @param array<int, array<string, mixed>> $sections
      * @param array<string, mixed> $vacancy
+     * @param array<string, mixed> $profile_documents
      * @return array{errors: array<int, string>, payload: array<string, mixed>}
      */
     public function prepare_submission(
@@ -647,7 +648,8 @@ class Recruitment_Application {
         array $sections,
         string $account_name,
         string $account_email,
-        array $vacancy
+        array $vacancy,
+        array $profile_documents = []
     ): array {
         $errors = [];
         $answers_input = $request['answers'] ?? [];
@@ -683,6 +685,20 @@ class Recruitment_Application {
                 if ( 'file' === $type ) {
                     $file = $this->uploaded_file( $files, $key );
                     if ( null === $file ) {
+                        $stored_profile_photo = 'foto_terkini' === $key && is_array( $profile_documents['profile_photo'] ?? null )
+                            ? ( new Recruitment_Applicant_Profile() )->get_stored_profile_photo_for_application( $profile_documents['profile_photo'] )
+                            : null;
+                        if ( is_array( $stored_profile_photo ) ) {
+                            $answers[] = [
+                                'field_id'    => (string) $question['id'],
+                                'field_key'   => $key,
+                                'field_title' => (string) $question['title'],
+                                'field_type'  => $type,
+                                'value'       => null,
+                                'file'        => $stored_profile_photo,
+                            ];
+                            continue;
+                        }
                         if ( ! empty( $question['required'] ) ) {
                             $errors[] = 'Unggah file untuk field "' . $question['title'] . '".';
                         }
@@ -791,6 +807,7 @@ class Recruitment_Application {
      * @param array<string, mixed> $files
      * @param array<int, array<string, mixed>> $sections
      * @param array<string, mixed> $vacancy
+     * @param array<string, mixed> $profile_documents
      * @return array{errors: array<int, string>, payload: array<string, mixed>, success: bool, application_id?: string, application_token?: string, already_submitted?: bool}
      */
     public function submit(
@@ -800,9 +817,10 @@ class Recruitment_Application {
         string $account_name,
         string $account_email,
         array $vacancy,
-        string $candidate_login_id
+        string $candidate_login_id,
+        array $profile_documents = []
     ): array {
-        $prepared = $this->prepare_submission( $request, $files, $sections, $account_name, $account_email, $vacancy );
+        $prepared = $this->prepare_submission( $request, $files, $sections, $account_name, $account_email, $vacancy, $profile_documents );
         if ( $prepared['errors'] ) {
             return [ 'errors' => $prepared['errors'], 'payload' => $prepared['payload'], 'success' => false ];
         }

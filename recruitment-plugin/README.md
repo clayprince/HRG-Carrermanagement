@@ -37,6 +37,16 @@ For local PDO_OCI setup and safe connection checks, see
 - Keep authorization, nonce checks, and validation at the appropriate
   WordPress boundary.
 - Add migrations only when required; the plugin does not apply migrations.
+- Application-scoped psychotest reports require Oracle migrations
+  [`019_application_scoped_records.sql`](database/migrations/019_application_scoped_records.sql)
+  and
+  [`021_psychotest_proctoring_application_reports.sql`](database/migrations/021_psychotest_proctoring_application_reports.sql).
+  Review and apply them manually; historical results and proctoring sessions
+  without an application ID are not automatically assigned.
+- Cross-department User Department assignment and its audit history require
+  Oracle migration
+  [`024_user_department_assignment_history.sql`](database/migrations/024_user_department_assignment_history.sql).
+  Review and apply it manually before HR routes or reassigns candidates.
 - Do not treat demo data or prototype screens as production records.
 - When adding a screen, register its route and access rules and update
   navigation and Screen Explorer.

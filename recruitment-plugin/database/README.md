@@ -150,6 +150,13 @@ their SQL is compatible with the current Oracle database.
 
 ## Interview scheduling
 
+- HR can route a candidate to an active User Department account outside the
+  vacancy's original department. The original vacancy department remains
+  separately visible; cross-department routing requires a reason and is
+  recorded in `HRS_RIWAYAT_PENUGASAN_USER`. Review and apply
+  [`migrations/024_user_department_assignment_history.sql`](migrations/024_user_department_assignment_history.sql)
+  before using this workflow. The plugin does not apply the migration
+  automatically.
 - Migration [`migrations/016_interview_scheduler.sql`](migrations/016_interview_scheduler.sql)
   adds stage and department scoping to interview slots and links bookings to
   `HRS_LAMARAN.LAMARAN_ID`. With user approval, it was applied to the local

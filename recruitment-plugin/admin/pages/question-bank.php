@@ -518,8 +518,18 @@ $logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
             </div>
         </div>
 
-    <?php if ( '' !== $notice ) : ?><div class="notice notice-success is-dismissible" style="padding:10px 14px;border-left:4px solid #10b981;margin:12px 0;"><p style="margin:0;font-weight:600;color:#065f46;"><?= esc_html( $notice ) ?></p></div><?php endif; ?>
-    <?php if ( '' !== $error ) : ?><div class="notice notice-error" style="padding:10px 14px;border-left:4px solid #ef4444;margin:12px 0;"><p style="margin:0;font-weight:600;color:#991b1b;"><?= esc_html( $error ) ?></p></div><?php endif; ?>
+    <?php
+    $qb_popups = [];
+    if ( '' !== $notice ) {
+        $qb_popups[] = [ 'type' => 'success', 'title' => 'Bank Soal', 'message' => $notice ];
+    }
+    if ( '' !== $error ) {
+        $qb_popups[] = [ 'type' => 'error', 'title' => 'Kesalahan Bank Soal', 'message' => $error ];
+    }
+    if ( ! empty( $qb_popups ) ) {
+        echo recruitment_render_notice_popup( $qb_popups );
+    }
+    ?>
 
     <?php if ( ! $pdf_preview ) : ?>
     <section class="daw-question-bank__stats" aria-label="Jumlah soal per tes">

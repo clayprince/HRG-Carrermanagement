@@ -17,13 +17,14 @@ $stage_url = static function ( string $stage ) use ( $dashboard_url ): string {
 $stage_links = [
     [ 'label' => 'Semua Kandidat Aktif', 'stage' => 'all' ],
     [ 'label' => 'Seleksi Administrasi', 'stage' => 'administration' ],
-    [ 'label' => 'Psikotes', 'stage' => 'psychological_test' ],
+    [ 'label' => 'Tahap Psikotes', 'stage' => 'psychological_test' ],
     [ 'label' => 'Wawancara HR', 'page' => 'recruitment-hr-interview', 'url' => admin_url( 'admin.php?page=recruitment-hr-interview' ) ],
     [ 'label' => 'Wawancara User', 'page' => 'recruitment-user-interview', 'url' => admin_url( 'admin.php?page=recruitment-user-interview' ) ],
     [ 'label' => 'Final Decision', 'page' => 'recruitment-final-decision', 'url' => admin_url( 'admin.php?page=recruitment-final-decision' ) ],
 ];
 $is_recruitment_group_active = in_array( $current_page, [
     'recruitment-dashboard',
+    'recruitment-applicants',
     'recruitment-hr-interview',
     'recruitment-user-interview',
     'recruitment-final-decision',
@@ -33,8 +34,16 @@ $is_psychotest_group_active = in_array( $current_page, [
     'recruitment-psychotest-results',
     'recruitment-question-bank',
 ], true );
+$is_schedule_group_active = in_array( $current_page, [
+    'recruitment-interview-schedule',
+    'recruitment-interview-schedule-user',
+], true );
+$is_management_group_active = in_array( $current_page, [
+    'recruitment-user-management',
+    'recruitment-hr-profile',
+    'recruitment-settings',
+], true );
 $root_links = [
-    [ 'label' => 'Database Pelamar', 'icon' => 'dashicons-database', 'page' => 'recruitment-applicants', 'url' => recruitment_get_admin_url( 'applicants' ) ],
     [ 'label' => 'Lowongan', 'icon' => 'dashicons-portfolio', 'page' => 'recruitment-vacancies', 'post_type' => 'daw_vacancy', 'url' => recruitment_get_admin_url( 'vacancies' ), 'children' => [
         [ 'label' => 'Semua Lowongan', 'view' => 'list', 'url' => recruitment_get_admin_url( 'vacancies' ) ],
         [ 'label' => 'Tambah Lowongan', 'view' => 'create', 'url' => add_query_arg( 'view', 'create', recruitment_get_admin_url( 'vacancies' ) ) ],
@@ -66,6 +75,8 @@ $root_links = [
                 <span class="dashicons dashicons-groups" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Recruitment</span><span class="dashicons dashicons-arrow-down-alt2 recruitment-dashboard__nav-chevron" aria-hidden="true"></span>
             </button>
             <div class="recruitment-dashboard__nav-group-items" id="recruitment-stage-links" data-nav-group-panel <?= $is_recruitment_group_active ? '' : 'hidden' ?>>
+                <?php $database_applicants_active = 'recruitment-applicants' === $current_page && ! $active_candidate_detail; ?>
+                <a href="<?= esc_url( recruitment_get_admin_url( 'applicants' ) ) ?>" class="<?= $database_applicants_active ? 'is-active' : '' ?>" <?= $database_applicants_active ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label">Database Pelamar</span></a>
                 <?php foreach ( $stage_links as $item ) :
                     $is_active = isset( $item['stage'] )
                         ? ( 'recruitment-dashboard' === $current_page && $current_stage === $item['stage'] )
@@ -82,9 +93,6 @@ $root_links = [
             $is_active = ( isset( $item['page'] ) && $current_page === $item['page'] )
                 || ( isset( $item['post_type'] ) && $current_post_type === $item['post_type'] )
                 || ( 'Lowongan' === $item['label'] && 'recruitment-applications' === $current_page );
-            if ( $active_candidate_detail && 'Database Pelamar' === $item['label'] ) {
-                $is_active = false;
-            }
             ?>
             <?php if ( ! empty( $item['children'] ) ) : ?>
                 <div class="recruitment-dashboard__nav-group">
@@ -116,11 +124,26 @@ $root_links = [
             </div>
         </div>
 
-        <a href="<?= esc_url( recruitment_get_admin_url( 'interview-schedule' ) ) ?>" class="<?= 'recruitment-interview-schedule' === $current_page ? 'is-active' : '' ?>" title="Jadwal Wawancara HR" <?= 'recruitment-interview-schedule' === $current_page ? 'aria-current="page"' : '' ?>><span class="dashicons dashicons-calendar-alt" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Jadwal Wawancara HR</span></a>
-        <a href="<?= esc_url( recruitment_get_admin_url( 'interview-schedule-user' ) ) ?>" class="<?= 'recruitment-interview-schedule-user' === $current_page ? 'is-active' : '' ?>" title="Jadwal Wawancara User" <?= 'recruitment-interview-schedule-user' === $current_page ? 'aria-current="page"' : '' ?>><span class="dashicons dashicons-calendar-alt" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Jadwal Wawancara User</span></a>
-        <a href="<?= esc_url( admin_url( 'admin.php?page=recruitment-user-management' ) ) ?>" class="<?= 'recruitment-user-management' === $current_page ? 'is-active' : '' ?>" title="Pengelolaan Akun User" <?= 'recruitment-user-management' === $current_page ? 'aria-current="page"' : '' ?>><span class="dashicons dashicons-admin-users" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Pengelolaan Akun User</span></a>
-        <a href="<?= esc_url( admin_url( 'admin.php?page=recruitment-hr-profile' ) ) ?>" class="<?= 'recruitment-hr-profile' === $current_page ? 'is-active' : '' ?>" title="Profil Admin HR" <?= 'recruitment-hr-profile' === $current_page ? 'aria-current="page"' : '' ?>><span class="dashicons dashicons-admin-users" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Profil Admin HR</span></a>
-        <a href="<?= esc_url( recruitment_get_admin_url( 'settings' ) ) ?>" class="<?= 'recruitment-settings' === $current_page ? 'is-active' : '' ?>" title="Email Recruitment" <?= 'recruitment-settings' === $current_page ? 'aria-current="page"' : '' ?>><span class="dashicons dashicons-email-alt" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Email Recruitment</span></a>
+        <div class="recruitment-dashboard__nav-group">
+            <button type="button" class="recruitment-dashboard__nav-group-toggle <?= $is_schedule_group_active ? 'is-active' : '' ?>" data-nav-group-toggle aria-expanded="<?= $is_schedule_group_active ? 'true' : 'false' ?>" aria-controls="recruitment-schedule-links">
+                <span class="dashicons dashicons-calendar-alt" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Jadwal Wawancara</span><span class="dashicons dashicons-arrow-down-alt2 recruitment-dashboard__nav-chevron" aria-hidden="true"></span>
+            </button>
+            <div class="recruitment-dashboard__nav-group-items" id="recruitment-schedule-links" data-nav-group-panel <?= $is_schedule_group_active ? '' : 'hidden' ?>>
+                <a href="<?= esc_url( recruitment_get_admin_url( 'interview-schedule' ) ) ?>" class="<?= 'recruitment-interview-schedule' === $current_page ? 'is-active' : '' ?>" <?= 'recruitment-interview-schedule' === $current_page ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label">Jadwal HR</span></a>
+                <a href="<?= esc_url( recruitment_get_admin_url( 'interview-schedule-user' ) ) ?>" class="<?= 'recruitment-interview-schedule-user' === $current_page ? 'is-active' : '' ?>" <?= 'recruitment-interview-schedule-user' === $current_page ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label">Jadwal User</span></a>
+            </div>
+        </div>
+
+        <div class="recruitment-dashboard__nav-group">
+            <button type="button" class="recruitment-dashboard__nav-group-toggle <?= $is_management_group_active ? 'is-active' : '' ?>" data-nav-group-toggle aria-expanded="<?= $is_management_group_active ? 'true' : 'false' ?>" aria-controls="recruitment-management-links">
+                <span class="dashicons dashicons-admin-settings" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Pengaturan &amp; Akun</span><span class="dashicons dashicons-arrow-down-alt2 recruitment-dashboard__nav-chevron" aria-hidden="true"></span>
+            </button>
+            <div class="recruitment-dashboard__nav-group-items" id="recruitment-management-links" data-nav-group-panel <?= $is_management_group_active ? '' : 'hidden' ?>>
+                <a href="<?= esc_url( admin_url( 'admin.php?page=recruitment-user-management' ) ) ?>" class="<?= 'recruitment-user-management' === $current_page ? 'is-active' : '' ?>" <?= 'recruitment-user-management' === $current_page ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label">Akun User</span></a>
+                <a href="<?= esc_url( admin_url( 'admin.php?page=recruitment-hr-profile' ) ) ?>" class="<?= 'recruitment-hr-profile' === $current_page ? 'is-active' : '' ?>" <?= 'recruitment-hr-profile' === $current_page ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label">Profil Admin HR</span></a>
+                <a href="<?= esc_url( recruitment_get_admin_url( 'settings' ) ) ?>" class="<?= 'recruitment-settings' === $current_page ? 'is-active' : '' ?>" <?= 'recruitment-settings' === $current_page ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label">Email Recruitment</span></a>
+            </div>
+        </div>
     </nav>
     <div class="recruitment-dashboard__sidebar-footer">
         <button type="button" data-sidebar-collapse aria-expanded="true" title="Ciutkan navigasi">

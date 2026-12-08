@@ -5,7 +5,11 @@
  */
 class Recruitment_Applicant_Profile {
 
-    private const MAX_UPLOAD_SIZE = 5242880;
+    private const MAX_PROFILE_PHOTO_UPLOAD_SIZE = 5242880;
+
+    private const MAX_DOCUMENT_UPLOAD_SIZE = 10485760;
+
+    private const MAX_TOTAL_PROFILE_UPLOAD_SIZE = 26214400;
 
     private const MAX_PROCTORING_UPLOAD_SIZE = 2097152;
 
@@ -207,24 +211,25 @@ class Recruitment_Applicant_Profile {
         foreach ( [ 'profile_photo', 'resume', 'portfolio' ] as $field ) {
             $upload = $this->uploaded_file( $files, $field );
             if ( null === $upload ) {
-                if ( ! empty( $upload['invalid'] ) ) {
-                    return [ 'success' => false, 'error' => 'invalid_upload' ];
-                }
                 if ( $require_registration_fields && ( 'profile_photo' === $field || 'resume' === $field ) && empty( $details['documents'][ $field ] ) ) {
-                    return [ 'success' => false, 'error' => 'invalid_upload' ];
+                    return [ 'success' => false, 'error' => 'missing_' . $field ];
                 }
                 continue;
             }
 
+            if ( ! empty( $upload['invalid'] ) ) {
+                return [ 'success' => false, 'error' => 'upload_failed_' . $field ];
+            }
+
             $validated = $this->validate_upload( $upload, $field );
             if ( null === $validated ) {
-                return [ 'success' => false, 'error' => 'invalid_upload' ];
+                return [ 'success' => false, 'error' => 'invalid_' . $field ];
             }
             $total_upload_size += (int) $validated['size'];
             $pending_uploads[ $field ] = $validated;
         }
-        if ( 6 * 1024 * 1024 < $total_upload_size ) {
-            return [ 'success' => false, 'error' => 'invalid_upload' ];
+        if ( self::MAX_TOTAL_PROFILE_UPLOAD_SIZE < $total_upload_size ) {
+            return [ 'success' => false, 'error' => 'upload_total_too_large' ];
         }
 
         $new_documents = [];
@@ -299,6 +304,50 @@ class Recruitment_Applicant_Profile {
         }
         $directory = $this->private_directory();
         return null === $directory ? null : $directory . DIRECTORY_SEPARATOR . $key;
+    }
+
+    /**
+     * @param array<string, mixed> $document
+     * @return array{tmp_name: string, name: string, mime_type: string, size: string, reused_profile_document: bool}|null
+     */
+    public function get_stored_profile_photo_for_application( array $document ): ?array {
+        $mime_type = is_scalar( $document['mime_type'] ?? null ) ? (string) $document['mime_type'] : '';
+        $name = sanitize_file_name( $this->scalar( $document['name'] ?? '' ) );
+        $extensions = [
+            'image/jpeg' => [ 'jpg', 'jpeg' ],
+            'image/png' => [ 'png' ],
+        ];
+        $extension = strtolower( pathinfo( $name, PATHINFO_EXTENSION ) );
+        if ( ! isset( $extensions[ $mime_type ] ) || ! in_array( $extension, $extensions[ $mime_type ], true ) ) {
+            return null;
+        }
+
+        $path = $this->document_path( $document );
+        if ( null === $path || ! is_file( $path ) || ! is_readable( $path ) ) {
+            return null;
+        }
+        $size = filesize( $path );
+        if ( false === $size || 0 === $size || self::MAX_PROFILE_PHOTO_UPLOAD_SIZE < $size || ! function_exists( 'finfo_open' ) ) {
+            return null;
+        }
+
+        $file_info = finfo_open( FILEINFO_MIME_TYPE );
+        if ( false === $file_info ) {
+            return null;
+        }
+        $actual_mime_type = finfo_file( $file_info, $path );
+        finfo_close( $file_info );
+        if ( $actual_mime_type !== $mime_type ) {
+            return null;
+        }
+
+        return [
+            'tmp_name' => $path,
+            'name' => $name,
+            'mime_type' => $mime_type,
+            'size' => (string) $size,
+            'reused_profile_document' => true,
+        ];
     }
 
     private function is_valid_birth_date( string $date ): bool {
@@ -378,7 +427,9 @@ class Recruitment_Applicant_Profile {
             return null;
         }
         $size = filesize( $temporary_path );
-        $max_upload_size = 'proctoring_capture' === $field ? self::MAX_PROCTORING_UPLOAD_SIZE : self::MAX_UPLOAD_SIZE;
+        $max_upload_size = 'proctoring_capture' === $field
+            ? self::MAX_PROCTORING_UPLOAD_SIZE
+            : ( 'profile_photo' === $field ? self::MAX_PROFILE_PHOTO_UPLOAD_SIZE : self::MAX_DOCUMENT_UPLOAD_SIZE );
         if ( false === $size || 0 === $size || $max_upload_size < $size || ! function_exists( 'finfo_open' ) ) {
             return null;
         }

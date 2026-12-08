@@ -208,7 +208,7 @@ $is_online = 'online' === $global_settings['mode'];
         <p class="daw-psychotest-settings__breadcrumb">DAW Admin <span>/</span> Setting Psikotes</p>
         <div class="daw-psychotest-settings__heading"><div><h1>Setting Psikotes</h1><p>Kelola jadwal, persyaratan, dan konfigurasi setiap tes.</p></div><div class="daw-psychotest-settings__header-account"><span class="daw-psychotest-settings__avatar" aria-hidden="true"><?= esc_html( $hr_identity['avatar'] ) ?></span><span><strong><?= esc_html( $hr_identity['name'] ) ?></strong><small><?= esc_html( $hr_identity['email'] ) ?></small></span><?= $logout_form ?></div></div>
     </header>
-    <?php if ( $notice ) : ?><div class="notice notice-success is-dismissible"><p><?= esc_html( $notice ) ?></p></div><?php endif; ?>
+    <?php if ( $notice ) : ?><?= recruitment_render_notice_popup( [ [ 'type' => 'success', 'title' => 'Setting Psikotes', 'message' => (string) $notice ] ] ) ?><?php endif; ?>
 
     <!-- 1. Global Session / Schedule Settings -->
     <section class="daw-psychotest-settings__panel" aria-labelledby="psychotest-global-title">

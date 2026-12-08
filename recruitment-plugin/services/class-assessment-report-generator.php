@@ -70,11 +70,18 @@ class Recruitment_Assessment_Report_Generator {
 
         // 2. Application & Batch Details
         $application = is_array( $report['application'] ?? null ) ? $report['application'] : [];
+        $application_id = absint( $application['application_id'] ?? 0 );
+        if ( $candidate_id < 1 || $application_id < 1 ) {
+            wp_die( esc_html__( 'Laporan harus terhubung ke kandidat dan lamaran tertentu.', 'recruitment-plugin' ), '', [ 'response' => 409 ] );
+        }
         $job_title = (string) ( $application['position'] ?? $application['job_title'] ?? $report['position'] ?? 'Human Resource Staff' );
         $batch_name = 'Daya DBMP - ' . ( ! empty( $application['application_date'] ) ? date( 'Y', strtotime( $application['application_date'] ) ) : date( 'Y' ) );
         $code = (string) ( $application['code'] ?? $application['application_token'] ?? ( 'DAW-' . date( 'Y' ) . '-' . str_pad( (string) ( $candidate_id > 0 ? $candidate_id : 1 ), 3, '0', STR_PAD_LEFT ) ) );
 
-        $raw_completed = (string) ( $breakdown['completed_at'] ?? $details['online_psychotest']['completed_at'] ?? '' );
+        $online_data = is_array( $details['online_psychotest_by_application'][ (string) $application_id ] ?? null )
+            ? $details['online_psychotest_by_application'][ (string) $application_id ]
+            : [];
+        $raw_completed = (string) ( $breakdown['completed_at'] ?? $online_data['completed_at'] ?? '' );
         $completed_date = ! empty( $raw_completed ) ? date( 'd-m-Y H:i:s', strtotime( $raw_completed ) ) : date( 'd-m-Y H:i:s' );
         $signature_date = ! empty( $raw_completed ) && function_exists( 'date_i18n' ) ? date_i18n( 'd F Y', strtotime( $raw_completed ) ) : date( 'd F Y' );
 
@@ -99,7 +106,7 @@ class Recruitment_Assessment_Report_Generator {
 
         // 4. Photos & Proctoring
         $database = new Recruitment_Database();
-        $proctor_data = $database->get_candidate_proctor_details( $candidate_id );
+        $proctor_data = $database->get_candidate_proctor_details( $candidate_id, $application_id );
         $identity_photo_src = $proctor_data['identity_photo_src'] ?? '';
         if ( empty( $identity_photo_src ) && ! empty( $details['documents']['profile_photo']['key'] ) ) {
             $p_upload_dir = defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR . '/uploads/daw-applicant-private' : '';
@@ -132,11 +139,11 @@ class Recruitment_Assessment_Report_Generator {
         }
 
         // 5. Dynamic Subtests for Page 9 + DISC & PAPI Kostick evaluation for Pages 10-16
-        $subtests = $database->get_candidate_psychotest_subtests( $candidate_id );
+        $subtests = $database->get_candidate_psychotest_subtests( $candidate_id, $application_id );
         require_once __DIR__ . '/class-psychotest-scoring-service.php';
         $scorer = new Recruitment_Psychotest_Scoring_Service();
         $tiki_sw = $scorer->evaluate_tiki_strengths_weaknesses( $subtests );
-        $personality_responses = $database->get_candidate_personality_responses( $candidate_id );
+        $personality_responses = $database->get_candidate_personality_responses( $candidate_id, $application_id );
         $disc_eval = $scorer->evaluate_disc(
             $personality_responses['disc']['responses'] ?? [],
             $candidate_name,
@@ -146,6 +153,14 @@ class Recruitment_Assessment_Report_Generator {
             $disc_type = (string) $disc_eval['type_label'];
         }
         $papi_eval = $scorer->evaluate_papi( $personality_responses['papi']['responses'] ?? [] );
+        $pauli_responses = $database->get_candidate_pauli_responses( $candidate_id, $application_id );
+        $pauli_eval = $scorer->evaluate_pauli(
+            $pauli_responses['columns'] ?? [],
+            (string) ( $pauli_responses['completed_at'] ?? '' )
+        );
+        $pauli_completed_date = ! empty( $pauli_eval['completed_at'] )
+            ? (string) $pauli_eval['completed_at']
+            : $completed_date;
         $disc_completed_date = ! empty( $personality_responses['disc']['completed_at'] )
             ? (string) $personality_responses['disc']['completed_at']
             : $completed_date;
@@ -281,7 +296,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 1 dari 19</div>
+        <div class="page-footer-right">Halaman 1 dari 20</div>
     </div>
 </div>
 
@@ -319,7 +334,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 2 dari 19</div>
+        <div class="page-footer-right">Halaman 2 dari 20</div>
     </div>
 </div>
 
@@ -393,7 +408,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 3 dari 19</div>
+        <div class="page-footer-right">Halaman 3 dari 20</div>
     </div>
 </div>
 
@@ -444,7 +459,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 4 dari 19</div>
+        <div class="page-footer-right">Halaman 4 dari 20</div>
     </div>
 </div>
 
@@ -482,7 +497,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 5 dari 19</div>
+        <div class="page-footer-right">Halaman 5 dari 20</div>
     </div>
 </div>
 
@@ -578,7 +593,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 6 dari 19</div>
+        <div class="page-footer-right">Halaman 6 dari 20</div>
     </div>
 </div>
 
@@ -632,7 +647,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 7 dari 19</div>
+        <div class="page-footer-right">Halaman 7 dari 20</div>
     </div>
 </div>
 
@@ -719,7 +734,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 8 dari 19</div>
+        <div class="page-footer-right">Halaman 8 dari 20</div>
     </div>
 </div>
 
@@ -814,7 +829,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 9 dari 19</div>
+        <div class="page-footer-right">Halaman 9 dari 20</div>
     </div>
 </div>
 
@@ -875,7 +890,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 10 dari 19</div>
+        <div class="page-footer-right">Halaman 10 dari 20</div>
     </div>
 </div>
 
@@ -956,7 +971,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 11 dari 19</div>
+        <div class="page-footer-right">Halaman 11 dari 20</div>
     </div>
 </div>
 
@@ -1022,7 +1037,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 12 dari 19</div>
+        <div class="page-footer-right">Halaman 12 dari 20</div>
     </div>
 </div>
 
@@ -1065,7 +1080,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 13 dari 19</div>
+        <div class="page-footer-right">Halaman 13 dari 20</div>
     </div>
 </div>
 
@@ -1124,7 +1139,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 14 dari 19</div>
+        <div class="page-footer-right">Halaman 14 dari 20</div>
     </div>
 </div>
 
@@ -1175,7 +1190,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 15 dari 19</div>
+        <div class="page-footer-right">Halaman 15 dari 20</div>
     </div>
 </div>
 
@@ -1225,11 +1240,99 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 16 dari 19</div>
+        <div class="page-footer-right">Halaman 16 dari 20</div>
     </div>
 </div>
 
-<!-- ==================== HALAMAN 17: HALAMAN DOKUMEN & PENGAWASAN PESERTA ==================== -->
+<!-- ==================== HALAMAN 17: HASIL & GRAFIK TES PAULI ==================== -->
+<div class="page">
+    <div class="page-header">
+        <div class="page-header-left">
+            <h2 class="page-title">Hasil &amp; Grafik Tes Pauli (Ketahanan &amp; Ketelitian Kerja)</h2>
+            <div class="page-subtitle">Evaluasi Kecepatan, Akurasi, Kestabilan Emosi, dan Daya Tahan Kerja</div>
+        </div>
+        <div class="page-header-right"><small style="color:#c8102e;font-weight:bold;">PT Daya Adicipta Wisesa</small></div>
+    </div>
+
+    <div style="font-size: 9px; color: #64748b; margin-bottom: 10px;">
+        <strong>Tanggal Tes Pauli:</strong> <?= $escape( $pauli_completed_date ) ?>
+        <?php if ( ! empty( $pauli_eval['has_data'] ) ) : ?>
+            · <strong>Jumlah Kolom Dikerjakan:</strong> <?= (int) $pauli_eval['column_count'] ?> Kolom
+        <?php endif; ?>
+    </div>
+
+    <?php if ( ! empty( $pauli_eval['has_data'] ) ) : ?>
+        <table class="data-table" style="margin-bottom: 12px;">
+            <thead>
+                <tr>
+                    <th>Jumlah (Total Item)</th>
+                    <th>Rata-Rata / LQ</th>
+                    <th>Tinggi (Max - Min)</th>
+                    <th>Tempat Puncak</th>
+                    <th>Simpangan (3-Period)</th>
+                    <th>Salah (S / %)</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr style="text-align: center; font-weight: 700;">
+                    <td><?= (int) $pauli_eval['jumlah'] ?></td>
+                    <td><?= number_format( (float) $pauli_eval['rata_rata'], 2 ) ?></td>
+                    <td><?= (int) $pauli_eval['tinggi'] ?></td>
+                    <td>Kolom <?= (int) ( $pauli_eval['tempat_puncak']['column'] ?? 0 ) ?> (<?= (int) ( $pauli_eval['tempat_puncak']['value'] ?? 0 ) ?>)</td>
+                    <td><?= number_format( (float) $pauli_eval['simpangan'], 2 ) ?></td>
+                    <td><?= (int) $pauli_eval['salah_count'] ?> (<?= number_format( (float) $pauli_eval['salah_pct'], 2 ) ?>%)</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <table class="data-table" style="margin-bottom: 12px;">
+            <thead>
+                <tr>
+                    <th>Kecepatan Kerja</th>
+                    <th>Ketelitian (Akurasi)</th>
+                    <th>Kestabilan Emosi</th>
+                    <th>Daya Tahan / Tren</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr style="text-align: center; font-weight: 700;">
+                    <td><?= $escape( (string) ( $pauli_eval['categories']['kecepatan'] ?? '-' ) ) ?></td>
+                    <td><?= $escape( (string) ( $pauli_eval['categories']['ketelitian'] ?? '-' ) ) ?></td>
+                    <td><?= $escape( (string) ( $pauli_eval['categories']['kestabilan'] ?? '-' ) ) ?></td>
+                    <td><?= $escape( (string) ( $pauli_eval['categories']['daya_tahan'] ?? '-' ) ) ?></td>
+                </tr>
+            </tbody>
+        </table>
+
+        <div style="border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px; background: #ffffff; margin-bottom: 12px;">
+            <div style="font-size: 10px; font-weight: 700; color: #0f172a; margin-bottom: 6px;">Grafik Kurva Kerja Pauli per Kolom</div>
+            <?= $this->render_pauli_svg( (array) ( $pauli_eval['column_totals'] ?? [] ), (float) ( $pauli_eval['rata_rata'] ?? 0 ) ) ?>
+        </div>
+
+        <div class="callout">
+            <strong style="color: #0f172a; font-size: 10px;">Interpretasi Ringkas Tes Pauli (Khusus HR):</strong><br>
+            <span style="font-size: 9.5px; color: #334155;"><?= $escape( (string) ( $pauli_eval['summary'] ?? '' ) ) ?></span>
+        </div>
+    <?php else : ?>
+        <div class="callout" style="margin-top: 30px; text-align: center; padding: 24px;">
+            <strong>Belum Ada Data Jawaban Tes Pauli Online</strong><br>
+            <div style="margin-top: 6px; color: #64748b;">
+                <?php if ( '' !== $score_pauli ) : ?>
+                    Ringkasan skor Pauli tercatat: <strong><?= $escape( $score_pauli ) ?></strong>. Detail grafik per kolom belum tersedia.
+                <?php else : ?>
+                    Kandidat belum menyelesaikan subtes Pauli atau data kolom belum tersimpan di database.
+                <?php endif; ?>
+            </div>
+        </div>
+    <?php endif; ?>
+
+    <div class="page-footer">
+        <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
+        <div class="page-footer-right">Halaman 17 dari 20</div>
+    </div>
+</div>
+
+<!-- ==================== HALAMAN 18: HALAMAN DOKUMEN & PENGAWASAN PESERTA ==================== -->
 <div class="page">
     <div class="page-header">
         <div class="page-header-left">
@@ -1292,7 +1395,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 17 dari 19</div>
+        <div class="page-footer-right">Halaman 17 dari 20</div>
     </div>
 </div>
 
@@ -1331,7 +1434,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 18 dari 19</div>
+        <div class="page-footer-right">Halaman 18 dari 20</div>
     </div>
 </div>
 
@@ -1386,7 +1489,7 @@ class Recruitment_Assessment_Report_Generator {
 
     <div class="page-footer">
         <div class="page-footer-left">PT Daya Adicipta Wisesa · Assessment Report</div>
-        <div class="page-footer-right">Halaman 19 dari 19</div>
+        <div class="page-footer-right">Halaman 19 dari 20</div>
     </div>
 </div>
 
@@ -1581,6 +1684,72 @@ class Recruitment_Assessment_Report_Generator {
 
         foreach ( $poly_pts as $p ) {
             $svg .= '<circle cx="' . $p['x'] . '" cy="' . $p['y'] . '" r="3" fill="#c8102e" stroke="#ffffff" stroke-width="0.8"/>';
+        }
+
+        $svg .= '</svg>';
+        return $svg;
+    }
+
+    /**
+     * Render a Dompdf-compatible SVG line/column chart for Pauli work curve.
+     *
+     * @param array<int, array<string, mixed>> $column_totals
+     * @param float $rata_rata
+     * @return string
+     */
+    private function render_pauli_svg( array $column_totals, float $rata_rata ): string {
+        $w = 500;
+        $h = 175;
+        $pad_l = 36;
+        $pad_r = 16;
+        $pad_t = 16;
+        $pad_b = 26;
+        $plot_w = $w - $pad_l - $pad_r;
+        $plot_h = $h - $pad_t - $pad_b;
+
+        if ( empty( $column_totals ) ) {
+            return '';
+        }
+
+        $max_val = max( 10, (int) ceil( max( array_column( $column_totals, 'worked' ) ) * 1.15 ) );
+        $count = count( $column_totals );
+        $step_x = $count > 1 ? $plot_w / ( $count - 1 ) : 0;
+
+        $svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' . $w . '" height="' . $h . '" viewBox="0 0 ' . $w . ' ' . $h . '">';
+        $svg .= '<rect x="0" y="0" width="' . $w . '" height="' . $h . '" fill="#f8fafc" rx="4"/>';
+
+        // Horizontal grid lines
+        for ( $g = 0; $g <= 4; $g++ ) {
+            $gy = round( $pad_t + ( $plot_h * $g / 4 ), 1 );
+            $gval = (int) round( $max_val * ( 1 - $g / 4 ) );
+            $svg .= '<line x1="' . $pad_l . '" y1="' . $gy . '" x2="' . ( $w - $pad_r ) . '" y2="' . $gy . '" stroke="#e2e8f0" stroke-width="1"/>';
+            $svg .= '<text x="' . ( $pad_l - 6 ) . '" y="' . ( $gy + 3 ) . '" font-size="8" fill="#64748b" text-anchor="end">' . $gval . '</text>';
+        }
+
+        // Mean reference line (Rata-Rata / LQ)
+        $mean_y = round( $pad_t + $plot_h - ( ( $rata_rata / $max_val ) * $plot_h ), 1 );
+        $svg .= '<line x1="' . $pad_l . '" y1="' . $mean_y . '" x2="' . ( $w - $pad_r ) . '" y2="' . $mean_y . '" stroke="#059669" stroke-width="1.2" stroke-dasharray="4,3"/>';
+        $svg .= '<text x="' . ( $w - $pad_r ) . '" y="' . ( $mean_y - 3 ) . '" font-size="7.5" fill="#059669" text-anchor="end">LQ: ' . number_format( $rata_rata, 1 ) . '</text>';
+
+        $pts = [];
+        foreach ( $column_totals as $idx => $col ) {
+            $cx = $count > 1 ? round( $pad_l + ( $idx * $step_x ), 1 ) : round( $pad_l + ( $plot_w / 2 ), 1 );
+            $val = (float) ( $col['worked'] ?? 0 );
+            $cy = round( $pad_t + $plot_h - ( ( $val / $max_val ) * $plot_h ), 1 );
+            $pts[] = [ 'x' => $cx, 'y' => $cy, 'label' => (string) ( $col['column'] ?? ( $idx + 1 ) ), 'val' => (int) $val ];
+        }
+
+        if ( count( $pts ) > 1 ) {
+            $poly = implode( ' ', array_map( static fn ( array $p ): string => $p['x'] . ',' . $p['y'], $pts ) );
+            $svg .= '<polyline fill="none" stroke="#c8102e" stroke-width="2" points="' . $poly . '"/>';
+        }
+
+        $label_every = max( 1, (int) ceil( $count / 12 ) );
+        foreach ( $pts as $idx => $p ) {
+            $svg .= '<circle cx="' . $p['x'] . '" cy="' . $p['y'] . '" r="2.8" fill="#c8102e" stroke="#ffffff" stroke-width="0.8"/>';
+            if ( 0 === $idx % $label_every || $idx === $count - 1 ) {
+                $svg .= '<text x="' . $p['x'] . '" y="' . ( $h - 8 ) . '" font-size="7.5" fill="#475569" text-anchor="middle">K' . $p['label'] . '</text>';
+            }
         }
 
         $svg .= '</svg>';

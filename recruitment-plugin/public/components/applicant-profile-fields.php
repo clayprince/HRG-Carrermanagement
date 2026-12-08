@@ -654,10 +654,13 @@ $render_qa_input = static function ( string $q_key, string $custom_title = '', b
         </summary>
         <div class="daw-profile__accordion-body">
             <div class="daw-profile__grid">
-                <label class="daw-profile__value daw-profile__value--full"><span>FOTO PROFIL</span>
-                    <?php if ( ! empty( $profile_documents['profile_photo'] ) ) : ?><img class="daw-profile__photo-preview" src="<?= esc_url( $rendered_profile_photo_url ) ?>" alt="Foto profil pelamar" onerror="this.style.display='none';"><?php elseif ( ! empty( $rendered_profile_photo_url ) ) : ?><img class="daw-profile__photo-preview" src="<?= esc_url( $rendered_profile_photo_url ) ?>" alt="Foto profil preview"><?php endif; ?>
-                    <input type="file" name="profile_photo" accept=".jpg,.jpeg,.png,image/jpeg,image/png" <?= $registration && empty( $profile_documents['profile_photo'] ) ? 'required' : '' ?> <?= $profile_disabled ? 'disabled' : '' ?>>
-                    <small>JPG atau PNG, maksimal 5 MB.</small>
+                <label class="daw-profile__value daw-profile__value--full daw-profile__photo-upload" data-profile-photo-upload><span>FOTO PROFIL</span>
+                    <span class="daw-profile__photo-review">
+                        <img class="daw-profile__photo-preview" data-profile-photo-preview src="<?= esc_url( $rendered_profile_photo_url ) ?>" alt="Preview foto profil" <?= '' === $rendered_profile_photo_url ? 'hidden' : '' ?>>
+                        <span id="daw-profile-photo-status" class="daw-profile__photo-status" data-profile-photo-status data-state="<?= '' === $rendered_profile_photo_url ? 'idle' : 'saved' ?>" role="status" aria-live="polite"><?= '' === $rendered_profile_photo_url ? 'Pilih foto JPG atau PNG, maksimal 5 MB.' : 'Foto profil saat ini tersimpan.' ?></span>
+                    </span>
+                    <input type="file" id="daw-profile-photo-input" name="profile_photo" data-profile-photo-input accept=".jpg,.jpeg,.png,image/jpeg,image/png" aria-describedby="daw-profile-photo-status daw-profile-photo-help" <?= $registration && empty( $profile_documents['profile_photo'] ) ? 'required' : '' ?> <?= $profile_disabled ? 'disabled' : '' ?>>
+                    <small id="daw-profile-photo-help">JPG atau PNG, maksimal 5 MB.</small>
                 </label>
                 <label class="daw-profile__value"><span>NAMA LENGKAP</span><input name="full_name" value="<?= esc_attr( $applicant_profile['full_name'] ?? '' ) ?>" maxlength="255" required <?= $profile_disabled ? 'disabled' : '' ?>></label>
                 <label class="daw-profile__value"><span>GENDER</span><select name="gender" required <?= $profile_disabled ? 'disabled' : '' ?>><option value="">Pilih gender</option><option value="Laki-laki" <?= selected( $applicant_profile['gender'] ?? '', 'Laki-laki', false ) ?>>Laki-laki</option><option value="Perempuan" <?= selected( $applicant_profile['gender'] ?? '', 'Perempuan', false ) ?>>Perempuan</option></select></label>
@@ -688,19 +691,22 @@ $render_qa_input = static function ( string $q_key, string $custom_title = '', b
             <span class="daw-profile__accordion-chevron" aria-hidden="true">⌄</span>
         </summary>
         <div class="daw-profile__accordion-body">
-            <p class="daw-profile__section-note">Dokumen hanya dapat diakses setelah masuk ke akun pelamar. Maksimal 5 MB per file dan 6 MB untuk total file yang diunggah sekaligus.</p>
+            <p class="daw-profile__section-note">Foto profil maksimal 5 MB. CV dan portofolio masing-masing maksimal 10 MB. Total semua file yang diunggah sekaligus maksimal 25 MB.</p>
             <div class="daw-profile__grid">
-                <label class="daw-profile__value"><span>CV / RESUME</span>
+                <label class="daw-profile__value"><span>CV / RESUME<?= $registration ? ' — WAJIB' : '' ?></span>
                     <?php if ( ! empty( $profile_documents['resume'] ) ) : ?><a class="daw-profile__document-link" href="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'document' => 'resume' ] ) ) ?>">Lihat <?= esc_html( $profile_documents['resume']['name'] ?? 'CV tersimpan' ) ?></a><?php endif; ?>
-                    <input type="file" name="resume" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" <?= $registration && empty( $profile_documents['resume'] ) ? 'required' : '' ?> <?= $profile_disabled ? 'disabled' : '' ?>>
-                    <small>PDF, DOC, atau DOCX, maksimal 5 MB.</small>
+                    <input type="file" name="resume" data-profile-document-input data-profile-document-field="resume" data-has-saved="<?= ! empty( $profile_documents['resume'] ) ? '1' : '0' ?>" aria-describedby="daw-profile-resume-status daw-profile-resume-help" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" <?= $registration && empty( $profile_documents['resume'] ) ? 'required' : '' ?> <?= $profile_disabled ? 'disabled' : '' ?>>
+                    <span id="daw-profile-resume-status" class="daw-profile__document-status" data-profile-document-status="resume" data-state="<?= ! empty( $profile_documents['resume'] ) ? 'saved' : 'idle' ?>" role="status" aria-live="polite"><?= ! empty( $profile_documents['resume'] ) ? 'CV sudah tersimpan.' : ( $registration ? 'Pilih CV untuk melanjutkan pendaftaran.' : 'Belum ada CV yang tersimpan.' ) ?></span>
+                    <small id="daw-profile-resume-help">PDF, DOC, atau DOCX, maksimal 10 MB.</small>
                 </label>
                 <label class="daw-profile__value"><span>PORTOFOLIO (OPSIONAL)</span>
                     <?php if ( ! empty( $profile_documents['portfolio'] ) ) : ?><a class="daw-profile__document-link" href="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'document' => 'portfolio' ] ) ) ?>">Lihat <?= esc_html( $profile_documents['portfolio']['name'] ?? 'Portofolio tersimpan' ) ?></a><?php endif; ?>
-                    <input type="file" name="portfolio" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png" <?= $profile_disabled ? 'disabled' : '' ?>>
-                    <small>PDF, DOC, DOCX, JPG, atau PNG, maksimal 5 MB.</small>
+                    <input type="file" name="portfolio" data-profile-document-input data-profile-document-field="portfolio" data-has-saved="<?= ! empty( $profile_documents['portfolio'] ) ? '1' : '0' ?>" aria-describedby="daw-profile-portfolio-status daw-profile-portfolio-help" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png" <?= $profile_disabled ? 'disabled' : '' ?>>
+                    <span id="daw-profile-portfolio-status" class="daw-profile__document-status" data-profile-document-status="portfolio" data-state="<?= ! empty( $profile_documents['portfolio'] ) ? 'saved' : 'idle' ?>" role="status" aria-live="polite"><?= ! empty( $profile_documents['portfolio'] ) ? 'Portofolio sudah tersimpan.' : 'Opsional: pilih portofolio jika ada.' ?></span>
+                    <small id="daw-profile-portfolio-help">PDF, DOC, DOCX, JPG, atau PNG, maksimal 10 MB.</small>
                 </label>
             </div>
+            <p class="daw-profile__upload-summary" data-profile-upload-summary data-state="idle" role="status" aria-live="polite" tabindex="-1">Foto profil maksimal 5 MB; CV dan portofolio masing-masing maksimal 10 MB; total semua file maksimal 25 MB.</p>
         </div>
     </details>
 

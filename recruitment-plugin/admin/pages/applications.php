@@ -159,7 +159,13 @@ $hr_identity = recruitment_get_current_hr_identity();
 			<section class="daw-requests__card"><h2>Profil Kandidat</h2><dl class="daw-requests__facts"><div><dt>Pendidikan Minimum</dt><dd><?= esc_html( $fields['minimum_education'] ?? '—' ) ?></dd></div><div><dt>Pengalaman</dt><dd><?= esc_html( $fields['minimum_experience'] ?? '—' ) ?></dd></div><div><dt>Usia</dt><dd><?= esc_html( $fields['age_range'] ?? '—' ) ?></dd></div><div><dt>SIM</dt><dd><?= esc_html( $fields['certifications'] ?? '—' ) ?></dd></div></dl><div class="daw-requests__copy"><span>Keahlian Wajib</span><p><?= esc_html( $fields['required_skills'] ?? '—' ) ?></p></div></section>
 			<section class="daw-requests__card"><h2>Validasi Requirement</h2><dl class="daw-requests__facts"><div><dt>Budget Gaji</dt><dd><?= esc_html( $fields['salary_range'] ?? '—' ) ?></dd></div><div><dt>Anggaran Rekrutmen</dt><dd><?= esc_html( $fields['recruitment_budget'] ?? '—' ) ?></dd></div><div><dt>Konfirmasi Headcount</dt><dd><?= esc_html( $fields['headcount_confirmation'] ?? '—' ) ?></dd></div></dl></section>
 			<section class="daw-requests__card daw-requests__decision"><h2>Keputusan HR</h2>
-				<?php if ( isset( $review_error_messages[ $review_error ] ) ) : ?><p class="daw-requests__feedback daw-requests__feedback--error" role="alert"><?= esc_html( $review_error_messages[ $review_error ] ) ?></p><?php elseif ( $reviewed ) : ?><p class="daw-requests__feedback" role="status">Keputusan berhasil disimpan. Pengajuan yang disetujui langsung diterbitkan di portal lowongan.</p><?php endif; ?>
+				<?php
+				if ( isset( $review_error_messages[ $review_error ] ) ) {
+					echo recruitment_render_notice_popup( [ [ 'type' => 'error', 'title' => 'Keputusan HR', 'message' => $review_error_messages[ $review_error ] ] ] );
+				} elseif ( $reviewed ) {
+					echo recruitment_render_notice_popup( [ [ 'type' => 'success', 'title' => 'Keputusan HR Disimpan', 'message' => 'Keputusan berhasil disimpan. Pengajuan yang disetujui langsung diterbitkan di portal lowongan.' ] ] );
+				}
+				?>
 				<?php if ( in_array( $status, $status_filters['review'], true ) || ( 'Disetujui' === $status && empty( $selected_request['vacancy_id'] ) ) ) : ?>
 					<form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" data-department-review-form>
 						<input type="hidden" name="action" value="daw_review_department_request"><input type="hidden" name="request_code" value="<?= esc_attr( $selected_request['code'] ) ?>"><input type="hidden" name="owner_id" value="<?= esc_attr( (string) ( $selected_request['owner_id'] ?? 0 ) ) ?>">

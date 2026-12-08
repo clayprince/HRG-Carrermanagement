@@ -14295,6 +14295,318 @@ body.daw-recruitment-admin.post-type-daw_vacancy .wp-list-table .no-items td {
   }
 }
 
+.daw-applicants-page--detail .daw-applicants__topbar {
+  align-items: center;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 24px;
+  min-height: 64px;
+  padding: 10px 18px;
+}
+.daw-applicants-page--detail .daw-applicants__topbar-breadcrumb {
+  color: #64748b;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0;
+}
+.daw-applicants-page--detail .daw-applicants__topbar-breadcrumb span {
+  color: #cbd5e1;
+  margin: 0 7px;
+}
+.daw-applicants-page--detail .daw-applicants__admin-account {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+.daw-applicants-page--detail .daw-applicants__admin-avatar {
+  align-items: center;
+  background: #c8102e;
+  border-radius: 50%;
+  color: #fff;
+  display: inline-flex;
+  flex: 0 0 36px;
+  font-size: 12px;
+  font-weight: 700;
+  height: 36px;
+  justify-content: center;
+  width: 36px;
+}
+.daw-applicants-page--detail .daw-applicants__admin-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.daw-applicants-page--detail .daw-applicants__admin-identity strong {
+  color: #1f2937;
+  font-size: 13px;
+  line-height: 1.2;
+}
+.daw-applicants-page--detail .daw-applicants__admin-identity small {
+  color: #64748b;
+  font-size: 11px;
+}
+.daw-applicants-page--detail .daw-applicants__logout {
+  margin: 0 0 0 8px;
+}
+.daw-applicants-page--detail form.daw-applicants__logout button.daw-applicants__logout {
+  background: #fff;
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+  color: #475569;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 8px 13px;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.daw-applicants-page--detail form.daw-applicants__logout button.daw-applicants__logout:hover {
+  background: #fff5f5;
+  border-color: #c8102e;
+  color: #c8102e;
+}
+.daw-applicants-page--detail .daw-applicants__header {
+  align-items: center;
+  border-bottom: 1px solid #e5e7eb;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+  padding: 0 2px 18px;
+}
+.daw-applicants-page--detail .daw-applicants__breadcrumb {
+  color: #64748b;
+  font-size: 12px;
+  letter-spacing: 0;
+  margin-bottom: 5px;
+  text-transform: none;
+}
+.daw-applicants-page--detail .daw-applicants__header h1 {
+  color: #0f172a;
+  font-size: 27px;
+  line-height: 1.25;
+}
+.daw-applicants-page--detail .daw-applicants__subtitle {
+  color: #64748b;
+  font-size: 14px;
+  margin-top: 5px;
+}
+.daw-applicants-page--detail .daw-applicants__back {
+  background: #fff;
+  border: 1px solid #d7dce3;
+  border-radius: 8px;
+  color: #334155;
+  font-size: 12px;
+  padding: 9px 13px;
+}
+.daw-applicants-page--detail .daw-applicants__back:hover {
+  background: #f8fafc;
+  border-color: #c8102e;
+  color: #c8102e;
+}
+.daw-applicants-page--detail .daw-applicant-downloads .daw-documents-panel__actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.daw-applicants-page--detail .daw-applicant-downloads .daw-documents-panel__actions form {
+  flex: 0 0 auto;
+  margin: 0;
+}
+.daw-applicants-page--detail .daw-applicant-downloads .daw-document-btn {
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  justify-content: center;
+  line-height: 1.3;
+  min-height: 38px;
+  padding: 8px 13px;
+  white-space: nowrap;
+}
+.daw-applicants-page--detail .daw-applicant-downloads .daw-document-btn--assessment {
+  background: #059669;
+  border-color: #047857;
+  color: #fff;
+}
+.daw-applicants-page--detail .daw-applicant-downloads .daw-document-btn--assessment:hover {
+  background: #047857;
+  border-color: #047857;
+  color: #fff;
+}
+.daw-applicants-page--detail .daw-applicant-downloads .daw-document-btn--disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+.daw-applicants-page--detail .daw-active-candidate-overview {
+  border-color: #e2e8f0;
+  border-radius: 14px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  margin-bottom: 18px;
+}
+.daw-applicants-page--detail.daw-applicants-page--active-detail .daw-applicant-profile-card {
+  align-items: center;
+  gap: 16px;
+  margin: 0 20px;
+  padding: 20px 0 16px;
+}
+.daw-applicants-page--detail .daw-applicant-profile-card__avatar {
+  flex-basis: 64px;
+  font-size: 20px;
+  height: 64px;
+  min-width: 64px;
+  width: 64px;
+}
+.daw-applicants-page--detail .daw-applicant-profile-card__identity h1 {
+  color: #0f172a;
+  font-size: 22px;
+  line-height: 1.3;
+}
+.daw-applicants-page--detail .daw-applicant-profile-card__code {
+  color: #64748b;
+  font-size: 12px;
+  margin: 5px 0 9px;
+}
+.daw-applicants-page--detail .daw-applicant-profile-card__meta {
+  gap: 7px;
+}
+.daw-applicants-page--detail .daw-applicant-profile-card__meta span {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  color: #475569;
+  font-size: 11px;
+  padding: 5px 9px;
+}
+.daw-applicants-page--detail .daw-applicant-profile-card__stage {
+  margin-left: auto;
+}
+.daw-applicants-page--detail .daw-stage-badge {
+  font-size: 11px;
+  padding: 6px 10px;
+}
+.daw-applicants-page--detail.daw-applicants-page--active-detail .daw-detail-contact-row {
+  border-bottom: 0;
+  border-top: 1px solid #edf0f3;
+  gap: 12px;
+  margin: 0 20px;
+  padding: 14px 0;
+}
+.daw-applicants-page--detail.daw-applicants-page--active-detail .daw-detail-contact-row__item {
+  background: #f8fafc;
+  border: 1px solid #edf0f3;
+  border-radius: 9px;
+  padding: 11px 13px;
+}
+.daw-applicants-page--detail .daw-detail-contact-row__item span {
+  color: #64748b;
+  font-size: 10px;
+  margin-bottom: 5px;
+}
+.daw-applicants-page--detail .daw-detail-contact-row__item strong {
+  color: #1f2937;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.daw-applicants-page--detail.daw-applicants-page--active-detail .daw-active-candidate-downloads {
+  padding: 4px 20px 18px;
+}
+.daw-applicants-page--detail .daw-active-candidate-downloads h2 {
+  color: #475569;
+  font-size: 12px;
+  margin-bottom: 9px;
+}
+.daw-applicants-page--detail .daw-active-candidate-downloads .daw-document-btn {
+  border-radius: 7px;
+  font-size: 12px;
+  min-height: 34px;
+  padding: 7px 11px;
+}
+.daw-applicants-page--detail .daw-applicant-detail-tabs {
+  border-color: #e2e8f0;
+  border-radius: 14px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
+}
+.daw-applicants-page--detail .daw-applicant-detail-tabs__nav {
+  background: #f8fafc;
+  gap: 4px;
+  justify-content: space-between;
+  padding: 8px 12px 0;
+}
+.daw-applicants-page--detail .daw-applicant-detail-tabs__tab {
+  border-bottom: 2px solid transparent;
+  border-radius: 7px 7px 0 0;
+  color: #64748b;
+  flex: 1 0 max-content;
+  font-size: 12px;
+  justify-content: center;
+  min-height: 42px;
+  padding: 9px 13px;
+  white-space: nowrap;
+}
+.daw-applicants-page--detail .daw-applicant-detail-tabs__tab.is-active {
+  background: #fff;
+  border-bottom-color: #c8102e;
+  color: #b10e29;
+}
+.daw-applicants-page--detail .daw-applicant-detail-tabs__content {
+  padding: 22px;
+}
+.daw-applicants-page--detail .daw-detail-grid {
+  gap: 14px;
+}
+.daw-applicants-page--detail .daw-detail-field {
+  background: #f8fafc;
+  border-color: #edf0f3;
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+.daw-applicants-page--detail .daw-detail-field span {
+  color: #64748b;
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+.daw-applicants-page--detail .daw-detail-field strong {
+  color: #1f2937;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 782px) {
+  .daw-applicants-page--detail .daw-applicants__topbar {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 13px 15px;
+  }
+  .daw-applicants-page--detail .daw-applicants__admin-account {
+    align-self: stretch;
+  }
+  .daw-applicants-page--detail .daw-applicants__admin-identity {
+    flex: 1;
+  }
+  .daw-applicants-page--detail .daw-applicants__header h1 {
+    font-size: 23px;
+  }
+  .daw-applicants-page--detail.daw-applicants-page--active-detail .daw-applicant-profile-card {
+    align-items: flex-start;
+    margin: 0 14px;
+  }
+  .daw-applicants-page--detail.daw-applicants-page--active-detail .daw-detail-contact-row {
+    grid-template-columns: 1fr;
+    margin: 0 14px;
+  }
+  .daw-applicants-page--detail.daw-applicants-page--active-detail .daw-active-candidate-downloads {
+    padding: 4px 14px 16px;
+  }
+  .daw-applicants-page--detail .daw-applicant-detail-tabs__content {
+    padding: 16px;
+  }
+}
+
 /* Question Bank & Psychotest Results UI polish */
 .daw-question-bank__hint {
   color: #64748b;
@@ -14645,4 +14957,174 @@ body.daw-recruitment-admin.post-type-daw_vacancy .wp-list-table .no-items td {
   .daw-psikotes-page-heading {
     flex-direction: column;
   }
+}
+
+/* Unified Dismissible Pop-up Card Notices */
+.daw-notice-popup {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  z-index: 100100;
+}
+.daw-notice-popup--modal {
+  align-items: center;
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding: 20px;
+  position: fixed;
+}
+.daw-notice-popup--toast {
+  max-width: 420px;
+  position: fixed;
+  right: 24px;
+  top: 48px;
+  width: calc(100% - 32px);
+}
+.daw-notice-popup__backdrop {
+  background: rgba(15, 23, 42, 0.45);
+  inset: 0;
+  position: fixed;
+}
+.daw-notice-popup__card {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 20px 40px -12px rgba(15, 23, 42, 0.25);
+  max-width: 480px;
+  overflow: hidden;
+  position: relative;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  width: 100%;
+  z-index: 1;
+}
+.daw-notice-popup.is-closing .daw-notice-popup__card {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+.daw-notice-popup__header {
+  align-items: flex-start;
+  border-bottom: 1px solid #f1f5f9;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 14px 18px;
+}
+.daw-notice-popup__title-wrap {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+}
+.daw-notice-popup__icon {
+  align-items: center;
+  border-radius: 50%;
+  display: inline-flex;
+  flex: 0 0 34px;
+  font-size: 16px;
+  font-weight: 800;
+  height: 34px;
+  justify-content: center;
+  width: 34px;
+}
+.daw-notice-popup--error .daw-notice-popup__icon {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.daw-notice-popup--warning .daw-notice-popup__icon {
+  background: #fef3c7;
+  color: #b45309;
+}
+.daw-notice-popup--success .daw-notice-popup__icon {
+  background: #dcfce7;
+  color: #15803d;
+}
+.daw-notice-popup--info .daw-notice-popup__icon {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+.daw-notice-popup__badge {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.daw-notice-popup--error .daw-notice-popup__badge { color: #b91c1c; }
+.daw-notice-popup--warning .daw-notice-popup__badge { color: #b45309; }
+.daw-notice-popup--success .daw-notice-popup__badge { color: #15803d; }
+.daw-notice-popup--info .daw-notice-popup__badge { color: #1d4ed8; }
+.daw-notice-popup__title {
+  color: #0f172a;
+  font-size: 15px;
+  font-weight: 700;
+  margin: 2px 0 0;
+}
+.daw-notice-popup__close-x {
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: #64748b;
+  cursor: pointer;
+  font-size: 22px;
+  line-height: 1;
+  padding: 2px 6px;
+}
+.daw-notice-popup__close-x:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+.daw-notice-popup__body {
+  color: #334155;
+  font-size: 13.5px;
+  line-height: 1.55;
+  padding: 14px 18px;
+}
+.daw-notice-popup__single {
+  margin: 0;
+}
+.daw-notice-popup__list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.daw-notice-popup__item {
+  align-items: flex-start;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+}
+.daw-notice-popup__item-tag {
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.daw-notice-popup__item--error .daw-notice-popup__item-tag { background: #fee2e2; color: #b91c1c; }
+.daw-notice-popup__item--warning .daw-notice-popup__item-tag { background: #fef3c7; color: #b45309; }
+.daw-notice-popup__item--success .daw-notice-popup__item-tag { background: #dcfce7; color: #15803d; }
+.daw-notice-popup__item--info .daw-notice-popup__item-tag { background: #dbeafe; color: #1d4ed8; }
+.daw-notice-popup__footer {
+  background: #f8fafc;
+  border-top: 1px solid #f1f5f9;
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 18px;
+}
+.daw-notice-popup__close-btn {
+  background: #0f172a;
+  border: 0;
+  border-radius: 6px;
+  color: #fff;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 7px 16px;
+}
+.daw-notice-popup__close-btn:hover {
+  background: #334155;
 }

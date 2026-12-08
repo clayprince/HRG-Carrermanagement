@@ -2014,7 +2014,7 @@ class Recruitment_Database {
             if ( '' !== $profile_id ) {
                 foreach ( $submission['answers'] as $answer ) {
                     $file = $answer['file'] ?? null;
-                    if ( ! is_array( $file ) || empty( $file['tmp_name'] ) ) {
+                    if ( ! is_array( $file ) || empty( $file['tmp_name'] ) || ! empty( $file['reused_profile_document'] ) ) {
                         continue;
                     }
 
@@ -2900,7 +2900,7 @@ class Recruitment_Database {
         $booking_table_available = $this->has_interview_booking_table();
         $schedule_interviewer_available = $booking_table_available && $this->has_interview_schedule_interviewer_column();
         $psychotest_score_expression = $this->has_psychotest_candidate_score_columns()
-            ? '(SELECT MAX(h.nilai) KEEP (DENSE_RANK LAST ORDER BY h.dikumpulkan_pada NULLS FIRST, h.hasil_tes_psikologi NULLS FIRST) FROM HRS_HASIL_TES_PSIKOLOGI h WHERE h.kandidat_id = p.kandidat_id)'
+            ? '(SELECT MAX(h.nilai) KEEP (DENSE_RANK LAST ORDER BY h.dikumpulkan_pada NULLS FIRST, h.hasil_tes_psikologi NULLS FIRST) FROM HRS_HASIL_TES_PSIKOLOGI h WHERE h.kandidat_id = p.kandidat_id AND h.lamaran_id = l.lamaran_id)'
             : 'CAST(NULL AS NUMBER)';
         $scheduled_date_expression = $booking_table_available
             ? '(SELECT TO_CHAR(s.schedule_date, \'YYYY-MM-DD\') FROM HRS_INTERVIEW_BOOKING b JOIN HRS_INTERVIEW_SCHEDULE s ON s.schedule_id = b.schedule_id WHERE b.lamaran_id = l.lamaran_id AND b.interview_type = \'HR\' AND b.booking_status = \'BOOKED\' AND ROWNUM = 1)'
@@ -2972,6 +2972,7 @@ class Recruitment_Database {
                     h.rekomendasi AS "recommendation",
                     h.nama_departemen_tujuan AS "department",
                     h.role_akses_id AS "assigned_account_id",
+                    u.departemen_id AS "assigned_department_id",
                     u.username AS "department_user",
                     h.catatan_wawancara AS "notes",
                     h.catatan_rekomendasi AS "department_notes",
@@ -2996,7 +2997,7 @@ class Recruitment_Database {
         string $recommendation,
         string $interviewer,
         string $notes,
-        string $department_name,
+        int $department_id,
         int $department_account_id,
         string $department_notes
     ): array {
@@ -3007,7 +3008,7 @@ class Recruitment_Database {
             $recommendation,
             $interviewer,
             $notes,
-            $department_name,
+            $department_id,
             $department_account_id,
             $department_notes
         );
@@ -3036,8 +3037,12 @@ class Recruitment_Database {
                 return [ 'success' => false, 'error' => 'Lamaran tidak lagi menunggu wawancara HR.' ];
             }
 
+            $department_name = '';
             if ( $department_account_id > 0 ) {
-                $this->validate_hr_interview_recipient( $connection, $application_id, $department_name, $department_account_id );
+                $recipient = $this->validate_hr_interview_recipient( $connection, $department_id, $department_account_id );
+                $department_name = $recipient['department_name'];
+            } elseif ( $department_id > 0 ) {
+                $department_name = $this->get_department_name( $connection, $department_id );
             }
             $this->insert_hr_interview_note_history(
                 $connection,
@@ -3076,19 +3081,24 @@ class Recruitment_Database {
     public function save_hr_interview_result(
         string $application_id,
         string $result,
+        int $department_id,
         int $department_account_id,
         string $interviewer,
         string $notes,
         string $interview_date,
         string $rating,
         string $recommendation,
-        string $department_name,
-        string $department_notes
+        string $department_notes,
+        string $changed_by
     ): array {
         $result = strtoupper( trim( $result ) );
+        $changed_by = trim( $changed_by );
+        $changed_by_length = function_exists( 'mb_strlen' ) ? mb_strlen( $changed_by, 'UTF-8' ) : strlen( $changed_by );
         if (
             ! in_array( $result, [ 'LOLOS', 'TIDAK_LOLOS' ], true )
-            || ( 'LOLOS' === $result && ( $department_account_id < 1 || '' === trim( $department_name ) ) )
+            || '' === $changed_by
+            || 100 < $changed_by_length
+            || ( 'LOLOS' === $result && ( $department_id < 1 || $department_account_id < 1 ) )
             || ( 'TIDAK_LOLOS' === $result && 0 !== $department_account_id )
             || ! $this->validate_hr_interview_note_data(
                 $application_id,
@@ -3097,7 +3107,7 @@ class Recruitment_Database {
                 $recommendation,
                 $interviewer,
                 $notes,
-                $department_name,
+                $department_id,
                 $department_account_id,
                 $department_notes
             )
@@ -3107,7 +3117,6 @@ class Recruitment_Database {
 
         $interviewer = trim( $interviewer );
         $notes = trim( $notes );
-        $department_name = trim( $department_name );
         $department_notes = trim( $department_notes );
         $connection = null;
         try {
@@ -3130,8 +3139,18 @@ class Recruitment_Database {
                 return [ 'success' => false, 'error' => 'Lamaran tidak lagi menunggu wawancara HR.' ];
             }
 
+            $department_name = '';
             if ( 'LOLOS' === $result ) {
-                $this->validate_hr_interview_recipient( $connection, $application_id, $department_name, $department_account_id );
+                $recipient = $this->validate_hr_interview_recipient( $connection, $department_id, $department_account_id );
+                $department_name = $recipient['department_name'];
+                if (
+                    (string) $department_id !== $this->get_application_vacancy_department_id( $connection, $application_id )
+                    && '' === $department_notes
+                ) {
+                    throw new InvalidArgumentException( 'Alasan wajib diisi saat penempatan berbeda dari departemen lowongan.' );
+                }
+            } elseif ( $department_id > 0 ) {
+                $department_name = $this->get_department_name( $connection, $department_id );
             }
 
             $recommendation = trim( $recommendation );
@@ -3160,6 +3179,23 @@ class Recruitment_Database {
                     'department_name' => '' !== $department_name ? $department_name : null,
                 ]
             );
+
+            if ( 'LOLOS' === $result ) {
+                $this->insert_user_department_assignment_history(
+                    $connection,
+                    $application_id,
+                    null,
+                    '',
+                    null,
+                    '',
+                    $department_account_id,
+                    $recipient['account_name'],
+                    $department_id,
+                    $department_name,
+                    '' !== $department_notes ? $department_notes : 'Penugasan awal setelah wawancara HR.',
+                    $changed_by
+                );
+            }
 
             $this->insert_hr_interview_note_history(
                 $connection,
@@ -3223,7 +3259,7 @@ class Recruitment_Database {
                 $connection->rollBack();
             }
             $this->log_oracle_failure( 'HR interview result save failed', $exception );
-            return [ 'success' => false, 'error' => 'Hasil wawancara HR gagal disimpan ke Oracle.' ];
+            return [ 'success' => false, 'error' => 'Hasil wawancara HR gagal disimpan ke Oracle. Periksa koneksi dan penerapan migrasi 024.' ];
         }
     }
 
@@ -3234,21 +3270,24 @@ class Recruitment_Database {
      */
     public function assign_application_to_user_department(
         string $application_id,
+        int $department_id,
         int $department_account_id,
         string $interviewer,
-        string $notes
+        string $reason
     ): array {
         $interviewer = trim( $interviewer );
-        $notes = trim( $notes );
+        $reason = trim( $reason );
         $interviewer_length = function_exists( 'mb_strlen' ) ? mb_strlen( $interviewer, 'UTF-8' ) : strlen( $interviewer );
-        $notes_length = function_exists( 'mb_strlen' ) ? mb_strlen( $notes, 'UTF-8' ) : strlen( $notes );
+        $reason_length = function_exists( 'mb_strlen' ) ? mb_strlen( $reason, 'UTF-8' ) : strlen( $reason );
         if (
             ! ctype_digit( $application_id )
             || '0' === $application_id
+            || $department_id < 1
             || $department_account_id < 1
             || '' === $interviewer
             || 100 < $interviewer_length
-            || 2000 < $notes_length
+            || '' === $reason
+            || 1000 < $reason_length
         ) {
             return [ 'success' => false, 'error' => 'Data penugasan Wawancara User tidak valid.' ];
         }
@@ -3274,19 +3313,19 @@ class Recruitment_Database {
                 throw new InvalidArgumentException( 'Penugasan User Department hanya dapat diperbarui setelah hasil Wawancara HR yang lolos tersimpan.' );
             }
 
-            $dept_id_expr = $this->get_vacancy_department_id_expression();
-            $dept_name_expr = $this->get_vacancy_department_name_expression();
-            $department_query = $connection->prepare(
-                'SELECT NVL(vacancy_department.nama_departemen, ' . $dept_name_expr . ') AS "department_name"
-                 FROM HRS_LAMARAN l
-                 JOIN HRS_DETAIL_INFO_LOWONGAN d ON d.detail_lowongan_id = l.detail_lowongan_id
-                 LEFT JOIN HRS_KOLOM_LANDING_PENDAFTARAN k ON k.kolom_pendaftaran_id = d.kolom_pendaftaran_id
-                 LEFT JOIN HRS_DEPARTEMEN vacancy_department ON vacancy_department.departemen_id = ' . $dept_id_expr . '
-                 WHERE l.lamaran_id = :application_id'
+            $recipient = $this->validate_hr_interview_recipient( $connection, $department_id, $department_account_id );
+            $previous_query = $connection->prepare(
+                'SELECT hr.role_akses_id AS "account_id",
+                        NVL(old_account.nama_lengkap, old_account.username) AS "account_name",
+                        old_account.departemen_id AS "department_id",
+                        NVL(old_department.nama_departemen, NVL(old_account.nama_departemen, hr.nama_departemen_tujuan)) AS "department_name"
+                 FROM HRS_HASIL_WAWANCARA_HR hr
+                 LEFT JOIN HRS_ROLE_AKSES old_account ON old_account.role_akses_id = hr.role_akses_id
+                 LEFT JOIN HRS_DEPARTEMEN old_department ON old_department.departemen_id = old_account.departemen_id
+                 WHERE hr.lamaran_id = :application_id'
             );
-            $department_query->execute( [ 'application_id' => $application_id ] );
-            $department_name = trim( (string) $department_query->fetchColumn() );
-            $this->validate_hr_interview_recipient( $connection, $application_id, $department_name, $department_account_id );
+            $previous_query->execute( [ 'application_id' => $application_id ] );
+            $previous = $previous_query->fetch( PDO::FETCH_ASSOC );
 
             $existing_result = $connection->prepare(
                 'SELECT status_hasil
@@ -3310,13 +3349,28 @@ class Recruitment_Database {
             $save_result->execute(
                 [
                     'account_id' => $department_account_id,
-                    'department_name' => $department_name,
+                    'department_name' => $recipient['department_name'],
                     'application_id' => $application_id,
                 ]
             );
             if ( 1 !== $save_result->rowCount() ) {
                 throw new RuntimeException( 'User Department assignment was not updated.' );
             }
+
+            $this->insert_user_department_assignment_history(
+                $connection,
+                $application_id,
+                is_array( $previous ) && null !== $previous['account_id'] ? (int) $previous['account_id'] : null,
+                (string) ( $previous['account_name'] ?? '' ),
+                is_array( $previous ) && null !== $previous['department_id'] ? (int) $previous['department_id'] : null,
+                (string) ( $previous['department_name'] ?? '' ),
+                $department_account_id,
+                $recipient['account_name'],
+                $department_id,
+                $recipient['department_name'],
+                $reason,
+                $interviewer
+            );
 
             $connection->commit();
             return [ 'success' => true ];
@@ -3330,8 +3384,32 @@ class Recruitment_Database {
                 $connection->rollBack();
             }
             $this->log_oracle_failure( 'User Department assignment failed', $exception );
-            return [ 'success' => false, 'error' => 'Penugasan Wawancara User gagal disimpan ke Oracle.' ];
+            return [ 'success' => false, 'error' => 'Penugasan Wawancara User gagal disimpan ke Oracle. Periksa koneksi dan penerapan migrasi 024.' ];
         }
+    }
+
+    /**
+     * @return array<int, array<string, string|null>>
+     */
+    public function get_user_department_assignment_history( string $application_id ): array {
+        if ( ! ctype_digit( $application_id ) || '0' === $application_id ) {
+            return [];
+        }
+
+        $this->last_error = null;
+        return $this->fetch_all(
+            'SELECT old_department_name AS "old_department",
+                    old_account_name AS "old_account",
+                    new_department_name AS "new_department",
+                    new_account_name AS "new_account",
+                    alasan AS "reason",
+                    diubah_oleh AS "changed_by",
+                    TO_CHAR(dibuat_pada, \'YYYY-MM-DD HH24:MI:SS\') AS "changed_at"
+             FROM HRS_RIWAYAT_PENUGASAN_USER
+             WHERE lamaran_id = :application_id
+             ORDER BY dibuat_pada DESC, riwayat_id DESC',
+            [ 'application_id' => $application_id ]
+        );
     }
 
     /**
@@ -3344,14 +3422,13 @@ class Recruitment_Database {
         string $recommendation,
         string $interviewer,
         string $notes,
-        string $department_name,
+        int $department_id,
         int $department_account_id,
         string $department_notes
     ): bool {
         $date = DateTime::createFromFormat( '!Y-m-d', $interview_date );
         $interviewer = trim( $interviewer );
         $notes = trim( $notes );
-        $department_name = trim( $department_name );
         $department_notes = trim( $department_notes );
         $interviewer_length = function_exists( 'mb_strlen' ) ? mb_strlen( $interviewer, 'UTF-8' ) : strlen( $interviewer );
         $note_length = function_exists( 'mb_strlen' ) ? mb_strlen( $notes, 'UTF-8' ) : strlen( $notes );
@@ -3365,54 +3442,115 @@ class Recruitment_Database {
             && '' !== $interviewer
             && 100 >= $interviewer_length
             && 2000 >= $note_length
-            && 100 >= ( function_exists( 'mb_strlen' ) ? mb_strlen( $department_name, 'UTF-8' ) : strlen( $department_name ) )
+            && 0 <= $department_id
+            && ( 0 === $department_account_id || $department_id > 0 )
             && 1000 >= $department_note_length;
     }
 
     /**
      * Ensure the selected recipient is an active User Department account in the chosen department.
+     *
+     * @return array{department_id: string, department_name: string, account_name: string}
      */
-    private function validate_hr_interview_recipient( PDO $connection, string $application_id, string $department_name, int $department_account_id ): void {
-        $dept_id_expr = $this->get_vacancy_department_id_expression();
-        $dept_name_expr = $this->get_vacancy_department_name_expression();
-        $vacancy = $connection->prepare(
-            'SELECT ' . $dept_id_expr . ' AS "DEPARTMENT_ID",
-                    NVL(vacancy_department.nama_departemen, ' . $dept_name_expr . ') AS "DEPARTMENT_NAME"
-             FROM HRS_LAMARAN l
-             JOIN HRS_DETAIL_INFO_LOWONGAN d ON d.detail_lowongan_id = l.detail_lowongan_id
-             LEFT JOIN HRS_KOLOM_LANDING_PENDAFTARAN k ON k.kolom_pendaftaran_id = d.kolom_pendaftaran_id
-             LEFT JOIN HRS_DEPARTEMEN vacancy_department ON vacancy_department.departemen_id = ' . $dept_id_expr . '
-             WHERE l.lamaran_id = :application_id'
-        );
-        $vacancy->execute( [ 'application_id' => $application_id ] );
-        $vacancy_row = $vacancy->fetch( PDO::FETCH_ASSOC );
-        $vacancy_department_id = is_array( $vacancy_row ) ? trim( (string) ( $vacancy_row['DEPARTMENT_ID'] ?? '' ) ) : '';
-        $vacancy_department_name = is_array( $vacancy_row ) ? trim( (string) ( $vacancy_row['DEPARTMENT_NAME'] ?? '' ) ) : '';
-        if (
-            '' === $vacancy_department_id
-            || '' === $vacancy_department_name
-            || 0 !== strcasecmp( $vacancy_department_name, trim( $department_name ) )
-        ) {
-            throw new InvalidArgumentException( 'Departemen tujuan harus mengikuti departemen pada lowongan.' );
+    private function validate_hr_interview_recipient( PDO $connection, int $department_id, int $department_account_id ): array {
+        if ( $department_id < 1 || $department_account_id < 1 ) {
+            throw new InvalidArgumentException( 'Pilih departemen dan akun User Department yang valid.' );
         }
-
         $recipient = $connection->prepare(
-            'SELECT u.role_akses_id
+            'SELECT u.departemen_id AS "department_id",
+                    d.nama_departemen AS "department_name",
+                    NVL(u.nama_lengkap, NVL(u.username, u.email)) AS "account_name"
              FROM HRS_ROLE_AKSES u
+             JOIN HRS_DEPARTEMEN d ON d.departemen_id = u.departemen_id
              WHERE u.role_akses_id = :account_id
                AND u.peran = \'KEPALA_DEPARTEMEN\'
                AND UPPER(TRIM(u.status_akun)) = \'ACTIVE\'
                AND u.departemen_id = :department_id'
         );
-        $recipient->execute(
+        $recipient->execute( [ 'account_id' => $department_account_id, 'department_id' => $department_id ] );
+        $recipient_row = $recipient->fetch( PDO::FETCH_ASSOC );
+        if (
+            ! is_array( $recipient_row )
+            || '' === trim( (string) ( $recipient_row['department_name'] ?? '' ) )
+        ) {
+            throw new InvalidArgumentException( 'Akun harus aktif dan terdaftar pada departemen penempatan yang dipilih.' );
+        }
+
+        return [
+            'department_id' => (string) $recipient_row['department_id'],
+            'department_name' => trim( (string) $recipient_row['department_name'] ),
+            'account_name' => trim( (string) $recipient_row['account_name'] ),
+        ];
+    }
+
+    private function get_department_name( PDO $connection, int $department_id ): string {
+        if ( $department_id < 1 ) {
+            throw new InvalidArgumentException( 'Departemen penempatan tidak valid.' );
+        }
+        $department = $connection->prepare(
+            'SELECT nama_departemen FROM HRS_DEPARTEMEN WHERE departemen_id = :department_id'
+        );
+        $department->execute( [ 'department_id' => $department_id ] );
+        $department_name = trim( (string) $department->fetchColumn() );
+        if ( '' === $department_name ) {
+            throw new InvalidArgumentException( 'Departemen penempatan tidak ditemukan.' );
+        }
+        return $department_name;
+    }
+
+    private function get_application_vacancy_department_id( PDO $connection, string $application_id ): string {
+        $department_id_expression = $this->get_vacancy_department_id_expression();
+        $query = $connection->prepare(
+            'SELECT ' . $department_id_expression . ' AS "department_id"
+             FROM HRS_LAMARAN l
+             JOIN HRS_DETAIL_INFO_LOWONGAN d ON d.detail_lowongan_id = l.detail_lowongan_id
+             LEFT JOIN HRS_KOLOM_LANDING_PENDAFTARAN k ON k.kolom_pendaftaran_id = d.kolom_pendaftaran_id
+             WHERE l.lamaran_id = :application_id'
+        );
+        $query->execute( [ 'application_id' => $application_id ] );
+        return trim( (string) $query->fetchColumn() );
+    }
+
+    private function insert_user_department_assignment_history(
+        PDO $connection,
+        string $application_id,
+        ?int $old_account_id,
+        string $old_account_name,
+        ?int $old_department_id,
+        string $old_department_name,
+        int $new_account_id,
+        string $new_account_name,
+        int $new_department_id,
+        string $new_department_name,
+        string $reason,
+        string $changed_by
+    ): void {
+        $history = $connection->prepare(
+            'INSERT INTO HRS_RIWAYAT_PENUGASAN_USER (
+                RIWAYAT_ID, LAMARAN_ID, OLD_ROLE_AKSES_ID, OLD_ACCOUNT_NAME,
+                OLD_DEPARTMENT_ID, OLD_DEPARTMENT_NAME, NEW_ROLE_AKSES_ID, NEW_ACCOUNT_NAME,
+                NEW_DEPARTMENT_ID, NEW_DEPARTMENT_NAME, ALASAN, DIUBAH_OLEH, DIBUAT_PADA
+            ) VALUES (
+                SEQ_HR_USER_ASSIGN.NEXTVAL, :application_id, :old_account_id, :old_account_name,
+                :old_department_id, :old_department_name, :new_account_id, :new_account_name,
+                :new_department_id, :new_department_name, :reason, :changed_by, CURRENT_TIMESTAMP
+            )'
+        );
+        $history->execute(
             [
-                'account_id' => $department_account_id,
-                'department_id' => $vacancy_department_id,
+                'application_id' => $application_id,
+                'old_account_id' => $old_account_id,
+                'old_account_name' => '' !== trim( $old_account_name ) ? trim( $old_account_name ) : null,
+                'old_department_id' => $old_department_id,
+                'old_department_name' => '' !== trim( $old_department_name ) ? trim( $old_department_name ) : null,
+                'new_account_id' => $new_account_id,
+                'new_account_name' => trim( $new_account_name ),
+                'new_department_id' => $new_department_id,
+                'new_department_name' => trim( $new_department_name ),
+                'reason' => trim( $reason ),
+                'changed_by' => trim( $changed_by ),
             ]
         );
-        if ( ! $recipient->fetchColumn() ) {
-            throw new InvalidArgumentException( 'Pilih akun User Department aktif pada departemen lowongan.' );
-        }
     }
 
     private function insert_hr_interview_note_history(
@@ -3456,6 +3594,9 @@ class Recruitment_Database {
     public function get_applications(): array {
         $this->last_error = null;
         $dept_id_expr = $this->get_vacancy_department_id_expression();
+        $psychotest_score_expression = $this->has_psychotest_candidate_score_columns()
+            ? '(SELECT MAX(h.nilai) KEEP (DENSE_RANK LAST ORDER BY h.dikumpulkan_pada NULLS FIRST, h.hasil_tes_psikologi NULLS FIRST) FROM HRS_HASIL_TES_PSIKOLOGI h WHERE h.kandidat_id = p.kandidat_id AND h.lamaran_id = l.lamaran_id)'
+            : 'CAST(NULL AS NUMBER)';
         $booking_table_available = $this->has_interview_booking_table();
         $scheduled_interviewer_expression = $booking_table_available && $this->has_interview_schedule_interviewer_column()
             ? '(SELECT s.interviewer_name FROM HRS_INTERVIEW_BOOKING b JOIN HRS_INTERVIEW_SCHEDULE s ON s.schedule_id = b.schedule_id WHERE b.lamaran_id = l.lamaran_id AND b.interview_type = \'USER\' AND b.booking_status = \'BOOKED\' AND ROWNUM = 1)'
@@ -3494,6 +3635,7 @@ class Recruitment_Database {
             'SELECT l.lamaran_id AS "id",
                    l.detail_lowongan_id AS "vacancy_id",
                    l.profile_kandidat_id AS "applicant_id",
+                   p.kandidat_id AS "candidate_id",
                    l.status_terkini AS "status",
                    l.status_akhir AS "final_status",
                    NVL(l.created_at, l.tanggal_melamar) AS "created_at",
@@ -3509,11 +3651,12 @@ class Recruitment_Database {
                    assigned_account.peran AS "department_account_role",
                    assigned_account.status_akun AS "department_account_status",
                    assigned_account.departemen_id AS "assigned_department_id",
+                   NVL(assigned_department.nama_departemen, hr.nama_departemen_tujuan) AS "assigned_department",
                    NVL(p.nama_lengkap, p.nama_kandidat) AS "applicant_name",
                    NVL(p.email, pkl.email) AS "applicant_email",
                    NVL(p.nomor_hp, p.nomor_telepon) AS "applicant_phone",
                    p.provinsi AS "province",
-                   (SELECT MAX(h.nilai) KEEP (DENSE_RANK LAST ORDER BY h.dikumpulkan_pada NULLS FIRST, h.hasil_tes_psikologi NULLS FIRST) FROM HRS_HASIL_TES_PSIKOLOGI h WHERE h.kandidat_id = p.kandidat_id) AS "psychotest_score",
+                   ' . $psychotest_score_expression . ' AS "psychotest_score",
                    ' . $booking_fields . '
                    ' . $user_interview_fields . '
                    hr.status_hasil AS "hr_result",
@@ -3530,6 +3673,7 @@ class Recruitment_Database {
             LEFT JOIN HRS_PROFIL_KANDIDAT p ON p.kandidat_id = pkl.kandidat_id
             LEFT JOIN HRS_HASIL_WAWANCARA_HR hr ON hr.lamaran_id = l.lamaran_id
             LEFT JOIN HRS_ROLE_AKSES assigned_account ON assigned_account.role_akses_id = hr.role_akses_id
+            LEFT JOIN HRS_DEPARTEMEN assigned_department ON assigned_department.departemen_id = assigned_account.departemen_id
             ORDER BY NVL(l.created_at, l.tanggal_melamar) DESC, l.lamaran_id DESC'
         );
 
@@ -3569,6 +3713,7 @@ class Recruitment_Database {
 
         $this->last_error = null;
         $dept_id_expr = $this->get_vacancy_department_id_expression();
+        $dept_name_expr = $this->get_vacancy_department_name_expression();
         $booking_table_available = $this->has_interview_booking_table();
         $scheduled_date_expression = $booking_table_available
             ? 'NVL((SELECT TO_CHAR(s.schedule_date, \'YYYY-MM-DD\') FROM HRS_INTERVIEW_BOOKING b JOIN HRS_INTERVIEW_SCHEDULE s ON s.schedule_id = b.schedule_id WHERE b.lamaran_id = l.lamaran_id AND b.interview_type = \'USER\' AND b.booking_status = \'BOOKED\' AND ROWNUM = 1), TO_CHAR(j.tanggal_wawancara, \'YYYY-MM-DD\'))'
@@ -3606,9 +3751,10 @@ class Recruitment_Database {
                    NVL(p.nomor_hp, p.nomor_telepon) AS "CANDIDATE_PHONE",
                    d.judul_pekerjaan AS "POSITION",
                    NVL(assigned_department.nama_departemen, assigned_account.nama_departemen) AS "DEPARTMENT",
+                   NVL(vacancy_department.nama_departemen, ' . $dept_name_expr . ') AS "VACANCY_DEPARTMENT",
                    d.lokasi_penempatan AS "BRANCH",
                    k.nama_dealer AS "DEALER",
-                   NVL(NULLIF(TRIM(hr.nama_departemen_tujuan), \'\'), d.nama_departement) AS "ASSIGNED_DEPARTMENT",
+                   NVL(NULLIF(TRIM(hr.nama_departemen_tujuan), \'\'), NVL(assigned_department.nama_departemen, assigned_account.nama_departemen)) AS "ASSIGNED_DEPARTMENT",
                    NVL(w.status_seleksi, \'\') AS "INTERVIEW_STATUS",
                    CASE UPPER(TRIM(NVL(l.status_akhir, l.status_terkini)))
                        WHEN \'DITERIMA\' THEN \'Diterima\'
@@ -3653,6 +3799,7 @@ class Recruitment_Database {
             JOIN HRS_HASIL_WAWANCARA_HR hr ON hr.lamaran_id = l.lamaran_id
             JOIN HRS_ROLE_AKSES assigned_account ON assigned_account.role_akses_id = hr.role_akses_id
             LEFT JOIN HRS_DEPARTEMEN assigned_department ON assigned_department.departemen_id = assigned_account.departemen_id
+            LEFT JOIN HRS_DEPARTEMEN vacancy_department ON vacancy_department.departemen_id = ' . $dept_id_expr . '
             LEFT JOIN ranked_schedules j ON j.kandidat_id = p.kandidat_id AND j.row_num = 1
             LEFT JOIN ranked_results w ON w.lamaran_id = l.lamaran_id AND w.row_num = 1
             WHERE (
@@ -3663,7 +3810,6 @@ class Recruitment_Database {
               AND hr.role_akses_id = :account_id
               AND assigned_account.peran = \'KEPALA_DEPARTEMEN\'
               AND UPPER(TRIM(assigned_account.status_akun)) = \'ACTIVE\'
-              AND assigned_account.departemen_id = ' . $dept_id_expr . '
             ORDER BY NVL(l.created_at, l.tanggal_melamar) DESC, l.lamaran_id DESC',
             [
                 'account_id' => $account_id,
@@ -3734,11 +3880,10 @@ class Recruitment_Database {
         $this->last_error = null;
         $dept_id_expr = $this->get_vacancy_department_id_expression();
         $dept_name_expr = $this->get_vacancy_department_name_expression();
-        $detail_dept_name_col = $this->get_detail_vacancy_department_name_column();
         $psychotest_score_expression = $this->has_psychotest_candidate_score_columns()
             ? '(SELECT MAX(h.nilai) KEEP (DENSE_RANK LAST ORDER BY h.dikumpulkan_pada NULLS FIRST, h.hasil_tes_psikologi NULLS FIRST)
                FROM HRS_HASIL_TES_PSIKOLOGI h
-               WHERE h.kandidat_id = p.kandidat_id)'
+               WHERE h.kandidat_id = p.kandidat_id AND h.lamaran_id = l.lamaran_id)'
             : 'CAST(NULL AS NUMBER)';
         $rows = $this->fetch_all(
             'SELECT l.lamaran_id AS "application_id",
@@ -3764,7 +3909,7 @@ class Recruitment_Database {
                     hr.rekomendasi AS "hr_recommendation",
                     hr.nama_pewawancara AS "hr_interviewer",
                     hr.catatan_wawancara AS "hr_interview_notes",
-                    NVL(NULLIF(TRIM(hr.nama_departemen_tujuan), \'\'), ' . $detail_dept_name_col . ') AS "assigned_department",
+                    NVL(NULLIF(TRIM(hr.nama_departemen_tujuan), \'\'), NVL(current_department.nama_departemen, current_account.nama_departemen)) AS "assigned_department",
                     current_account.username AS "department_account_username",
                     current_account.email AS "department_account_email",
                     w.status_seleksi AS "user_interview_result",
@@ -3791,8 +3936,7 @@ class Recruitment_Database {
                AND hr.role_akses_id = :account_id
                AND current_account.peran = \'KEPALA_DEPARTEMEN\'
                AND UPPER(TRIM(current_account.status_akun)) = \'ACTIVE\'
-               AND current_account.departemen_id = ' . $dept_id_expr . '
-               AND UPPER(TRIM(NVL(NULLIF(TRIM(hr.nama_departemen_tujuan), \'\'), ' . $detail_dept_name_col . '))) = UPPER(TRIM(NVL(current_department.nama_departemen, current_account.nama_departemen)))
+               AND UPPER(TRIM(NVL(NULLIF(TRIM(hr.nama_departemen_tujuan), \'\'), NVL(current_department.nama_departemen, current_account.nama_departemen)))) = UPPER(TRIM(NVL(current_department.nama_departemen, current_account.nama_departemen)))
                AND ROWNUM = 1',
             [
                 'application_id' => $application_id,
@@ -3907,11 +4051,9 @@ class Recruitment_Database {
                        WHERE schedule.kandidat_id = p.kandidat_id
                          AND schedule.tanggal_wawancara IS NOT NULL
                    )';
-            $dept_id_expr = $this->get_vacancy_department_id_expression();
-            $detail_dept_name_col = $this->get_detail_vacancy_department_name_column();
             $assignment = $connection->prepare(
                 'SELECT p.kandidat_id AS "CANDIDATE_ID",
-                        NVL(NULLIF(TRIM(hr.nama_departemen_tujuan), \'\'), ' . $detail_dept_name_col . ') AS "ASSIGNED_DEPARTMENT"
+                        NVL(NULLIF(TRIM(hr.nama_departemen_tujuan), \'\'), NVL(current_department.nama_departemen, current_account.nama_departemen)) AS "ASSIGNED_DEPARTMENT"
                  FROM HRS_LAMARAN l
                  JOIN HRS_DETAIL_INFO_LOWONGAN d ON d.detail_lowongan_id = l.detail_lowongan_id
                  LEFT JOIN HRS_KOLOM_LANDING_PENDAFTARAN k ON k.kolom_pendaftaran_id = d.kolom_pendaftaran_id
@@ -3926,8 +4068,7 @@ class Recruitment_Database {
                    AND hr.role_akses_id = :account_id
                    AND current_account.peran = \'KEPALA_DEPARTEMEN\'
                    AND UPPER(TRIM(current_account.status_akun)) = \'ACTIVE\'
-                   AND current_account.departemen_id = ' . $dept_id_expr . '
-                   AND UPPER(TRIM(NVL(NULLIF(TRIM(hr.nama_departemen_tujuan), \'\'), ' . $detail_dept_name_col . '))) = UPPER(TRIM(NVL(current_department.nama_departemen, current_account.nama_departemen)))
+                   AND UPPER(TRIM(NVL(NULLIF(TRIM(hr.nama_departemen_tujuan), \'\'), NVL(current_department.nama_departemen, current_account.nama_departemen)))) = UPPER(TRIM(NVL(current_department.nama_departemen, current_account.nama_departemen)))
                    ' . $schedule_assignment_clause . '
                  FOR UPDATE OF l.status_terkini'
             );
@@ -6199,10 +6340,10 @@ class Recruitment_Database {
     public function get_psychotest_results(): array {
         $rows = $this->fetch_all(
             'SELECT * FROM (' .
-                'SELECT "candidate_id", "candidate_name", "candidate_email", "test_id", "test_title", "result_id", "status", "started_at", "completed_at", "score", "response_count", "question_count" FROM (' .
-                'SELECT p.KANDIDAT_ID AS "candidate_id", NVL(p.NAMA_LENGKAP, p.NAMA_KANDIDAT) AS "candidate_name", p.EMAIL AS "candidate_email", t.TES_PSIKOLOGI_ID AS "test_id", t.JUDUL AS "test_title", h.HASIL_TES_PSIKOLOGI AS "result_id", \'complete\' AS "status", TO_CHAR(h.MULAI_PADA, \'YYYY-MM-DD HH24:MI:SS\') AS "started_at", TO_CHAR(h.DIKUMPULKAN_PADA, \'YYYY-MM-DD HH24:MI:SS\') AS "completed_at", h.NILAI AS "score", COUNT(r.RESPON_PSIKOTES_ID) AS "response_count", (SELECT COUNT(*) FROM HRS_PERTANYAAN_PSIKOTES q WHERE q.TES_PSIKOLOGI_ID = t.TES_PSIKOLOGI_ID) AS "question_count" FROM HRS_HASIL_TES_PSIKOLOGI h JOIN HRS_TES_PSIKOLOGI t ON t.TES_PSIKOLOGI_ID = h.TES_PSIKOLOGI_ID JOIN HRS_PROFIL_KANDIDAT p ON p.KANDIDAT_ID = h.KANDIDAT_ID LEFT JOIN HRS_RESPON_PSIKOTES r ON r.HASIL_TES_PSIKOLOGI_ID = h.HASIL_TES_PSIKOLOGI AND r.KANDIDAT_ID = h.KANDIDAT_ID GROUP BY p.KANDIDAT_ID, p.NAMA_LENGKAP, p.NAMA_KANDIDAT, p.EMAIL, t.TES_PSIKOLOGI_ID, t.JUDUL, h.HASIL_TES_PSIKOLOGI, h.MULAI_PADA, h.DIKUMPULKAN_PADA, h.NILAI ' .
+                'SELECT "candidate_id", "candidate_name", "candidate_email", "application_id", "test_id", "test_title", "result_id", "status", "started_at", "completed_at", "score", "response_count", "question_count" FROM (' .
+                'SELECT p.KANDIDAT_ID AS "candidate_id", NVL(p.NAMA_LENGKAP, p.NAMA_KANDIDAT) AS "candidate_name", p.EMAIL AS "candidate_email", h.LAMARAN_ID AS "application_id", t.TES_PSIKOLOGI_ID AS "test_id", t.JUDUL AS "test_title", h.HASIL_TES_PSIKOLOGI AS "result_id", \'complete\' AS "status", TO_CHAR(h.MULAI_PADA, \'YYYY-MM-DD HH24:MI:SS\') AS "started_at", TO_CHAR(h.DIKUMPULKAN_PADA, \'YYYY-MM-DD HH24:MI:SS\') AS "completed_at", h.NILAI AS "score", COUNT(r.RESPON_PSIKOTES_ID) AS "response_count", (SELECT COUNT(*) FROM HRS_PERTANYAAN_PSIKOTES q WHERE q.TES_PSIKOLOGI_ID = t.TES_PSIKOLOGI_ID) AS "question_count" FROM HRS_HASIL_TES_PSIKOLOGI h JOIN HRS_TES_PSIKOLOGI t ON t.TES_PSIKOLOGI_ID = h.TES_PSIKOLOGI_ID JOIN HRS_PROFIL_KANDIDAT p ON p.KANDIDAT_ID = h.KANDIDAT_ID LEFT JOIN HRS_RESPON_PSIKOTES r ON r.HASIL_TES_PSIKOLOGI_ID = h.HASIL_TES_PSIKOLOGI AND r.KANDIDAT_ID = h.KANDIDAT_ID GROUP BY p.KANDIDAT_ID, p.NAMA_LENGKAP, p.NAMA_KANDIDAT, p.EMAIL, h.LAMARAN_ID, t.TES_PSIKOLOGI_ID, t.JUDUL, h.HASIL_TES_PSIKOLOGI, h.MULAI_PADA, h.DIKUMPULKAN_PADA, h.NILAI ' .
                 'UNION ALL ' .
-                'SELECT p.KANDIDAT_ID AS "candidate_id", NVL(p.NAMA_LENGKAP, p.NAMA_KANDIDAT) AS "candidate_name", p.EMAIL AS "candidate_email", t.TES_PSIKOLOGI_ID AS "test_id", t.JUDUL AS "test_title", CAST(NULL AS NUMBER) AS "result_id", \'active\' AS "status", TO_CHAR(MIN(r.DIBUAT_PADA), \'YYYY-MM-DD HH24:MI:SS\') AS "started_at", CAST(NULL AS VARCHAR2(19)) AS "completed_at", SUM(r.NILAI_DIPEROLEH) AS "score", COUNT(r.RESPON_PSIKOTES_ID) AS "response_count", (SELECT COUNT(*) FROM HRS_PERTANYAAN_PSIKOTES q WHERE q.TES_PSIKOLOGI_ID = t.TES_PSIKOLOGI_ID) AS "question_count" FROM HRS_RESPON_PSIKOTES r JOIN HRS_PERTANYAAN_PSIKOTES q ON q.PERTANYAAN_PSIKOTES_ID = r.PERTANYAAN_PSIKOTES_ID JOIN HRS_TES_PSIKOLOGI t ON t.TES_PSIKOLOGI_ID = q.TES_PSIKOLOGI_ID JOIN HRS_PROFIL_KANDIDAT p ON p.KANDIDAT_ID = r.KANDIDAT_ID WHERE r.HASIL_TES_PSIKOLOGI_ID IS NULL GROUP BY p.KANDIDAT_ID, p.NAMA_LENGKAP, p.NAMA_KANDIDAT, p.EMAIL, t.TES_PSIKOLOGI_ID, t.JUDUL' .
+                'SELECT p.KANDIDAT_ID AS "candidate_id", NVL(p.NAMA_LENGKAP, p.NAMA_KANDIDAT) AS "candidate_name", p.EMAIL AS "candidate_email", CAST(NULL AS NUMBER) AS "application_id", t.TES_PSIKOLOGI_ID AS "test_id", t.JUDUL AS "test_title", CAST(NULL AS NUMBER) AS "result_id", \'active\' AS "status", TO_CHAR(MIN(r.DIBUAT_PADA), \'YYYY-MM-DD HH24:MI:SS\') AS "started_at", CAST(NULL AS VARCHAR2(19)) AS "completed_at", SUM(r.NILAI_DIPEROLEH) AS "score", COUNT(r.RESPON_PSIKOTES_ID) AS "response_count", (SELECT COUNT(*) FROM HRS_PERTANYAAN_PSIKOTES q WHERE q.TES_PSIKOLOGI_ID = t.TES_PSIKOLOGI_ID) AS "question_count" FROM HRS_RESPON_PSIKOTES r JOIN HRS_PERTANYAAN_PSIKOTES q ON q.PERTANYAAN_PSIKOTES_ID = r.PERTANYAAN_PSIKOTES_ID JOIN HRS_TES_PSIKOLOGI t ON t.TES_PSIKOLOGI_ID = q.TES_PSIKOLOGI_ID JOIN HRS_PROFIL_KANDIDAT p ON p.KANDIDAT_ID = r.KANDIDAT_ID WHERE r.HASIL_TES_PSIKOLOGI_ID IS NULL GROUP BY p.KANDIDAT_ID, p.NAMA_LENGKAP, p.NAMA_KANDIDAT, p.EMAIL, t.TES_PSIKOLOGI_ID, t.JUDUL' .
                 ') ORDER BY "started_at" DESC' .
             ') WHERE ROWNUM <= 250'
         );
@@ -6231,6 +6372,7 @@ class Recruitment_Database {
             $test_title = (string) ( $row['test_title'] ?? '' );
             $test_id    = absint( $row['test_id'] ?? 0 );
             $cid        = absint( $row['candidate_id'] ?? 0 );
+            $application_id = absint( $row['application_id'] ?? 0 );
             $is_iq      = in_array( $test_id, [ 3, 4, 5, 6 ], true ) || false !== stripos( $test_title, 'IQ' );
 
             if ( ! $is_iq ) {
@@ -6244,7 +6386,9 @@ class Recruitment_Database {
 
             $matched_key = null;
             foreach ( $iq_sessions as $skey => $sess ) {
-                if ( $sess['candidate_id'] === $cid && $sess['status'] === $status_key ) {
+                if ( $sess['candidate_id'] === $cid
+                    && $sess['application_id'] === $application_id
+                    && $sess['status'] === $status_key ) {
                     $sess_start  = ! empty( $sess['started_at'] ) ? strtotime( (string) $sess['started_at'] ) : 0;
                     $sess_done   = ! empty( $sess['completed_at'] ) ? strtotime( (string) $sess['completed_at'] ) : 0;
                     $close_start = ( $started_ts > 0 && $sess_start > 0 && abs( $started_ts - $sess_start ) <= 86400 );
@@ -6260,6 +6404,7 @@ class Recruitment_Database {
                 $matched_key = "iq_{$cid}_{$status_key}_" . uniqid( '', true );
                 $iq_sessions[ $matched_key ] = [
                     'candidate_id'       => $cid,
+                    'application_id'     => $application_id,
                     'candidate_name'     => (string) ( $row['candidate_name'] ?? '' ),
                     'candidate_email'    => (string) ( $row['candidate_email'] ?? '' ),
                     'test_id'            => 3,
@@ -6290,10 +6435,12 @@ class Recruitment_Database {
         $candidate_breakdowns = [];
         foreach ( $iq_sessions as &$sess ) {
             $cid = absint( $sess['candidate_id'] ?? 0 );
-            if ( ! isset( $candidate_breakdowns[ $cid ] ) ) {
-                $candidate_breakdowns[ $cid ] = $this->get_candidate_psychotest_score_breakdown( $cid );
+            $application_id = absint( $sess['application_id'] ?? 0 );
+            $breakdown_key = $cid . ':' . $application_id;
+            if ( $application_id > 0 && ! isset( $candidate_breakdowns[ $breakdown_key ] ) ) {
+                $candidate_breakdowns[ $breakdown_key ] = $this->get_candidate_psychotest_score_breakdown( $cid, $application_id );
             }
-            $breakdown = $candidate_breakdowns[ $cid ];
+            $breakdown = $candidate_breakdowns[ $breakdown_key ] ?? [];
             if ( ! empty( $breakdown['score_iq'] ) ) {
                 $sess['score'] = (int) $breakdown['score_iq'];
             } else {
@@ -6320,21 +6467,19 @@ class Recruitment_Database {
         foreach ( $candidate_ids as $cid ) {
             $cand_apps = $this->get_applicant_applications( (string) $cid );
             if ( ! empty( $cand_apps ) ) {
-                $chosen = $cand_apps[0];
-                foreach ( $cand_apps as $c_app ) {
-                    if ( 'PSIKOTES' === strtoupper( (string) ( $c_app['status'] ?? '' ) ) ) {
-                        $chosen = $c_app;
-                        break;
+                foreach ( $cand_apps as $candidate_app ) {
+                    $app_id = absint( $candidate_app['id'] ?? 0 );
+                    if ( $app_id > 0 ) {
+                        $apps_by_candidate[ $cid . ':' . $app_id ] = $candidate_app;
                     }
                 }
-                $apps_by_candidate[ $cid ] = $chosen;
             }
         }
 
         foreach ( $rows as &$row ) {
             $cid = absint( $row['candidate_id'] ?? 0 );
-            $app = $apps_by_candidate[ $cid ] ?? null;
-            $row['application_id'] = absint( $app['id'] ?? 0 );
+            $application_id = absint( $row['application_id'] ?? 0 );
+            $app = $application_id > 0 ? ( $apps_by_candidate[ $cid . ':' . $application_id ] ?? null ) : null;
             $row['position'] = (string) ( $app['title'] ?? '' );
             $row['location'] = (string) ( $app['location'] ?? '' );
             $row['application_code'] = (string) ( $app['token'] ?? '' );
@@ -6384,7 +6529,7 @@ class Recruitment_Database {
      * @param array<int, int> $result_ids
      * @return array<int, array<string, mixed>>
      */
-    public function get_psychotest_results_for_report( int $candidate_id, array $result_ids ): array {
+    public function get_psychotest_results_for_report( int $candidate_id, int $application_id, array $result_ids ): array {
         $result_ids = array_values(
             array_unique(
                 array_filter(
@@ -6393,11 +6538,11 @@ class Recruitment_Database {
                 )
             )
         );
-        if ( $candidate_id < 1 || empty( $result_ids ) ) {
+        if ( $candidate_id < 1 || $application_id < 1 || empty( $result_ids ) ) {
             return [];
         }
 
-        $parameters = [ 'candidate_id' => $candidate_id ];
+        $parameters = [ 'candidate_id' => $candidate_id, 'application_id' => $application_id ];
         $placeholders = [];
         foreach ( $result_ids as $index => $result_id ) {
             $placeholder = 'result_id_' . $index;
@@ -6426,6 +6571,7 @@ class Recruitment_Database {
                ON r.HASIL_TES_PSIKOLOGI_ID = h.HASIL_TES_PSIKOLOGI
               AND r.KANDIDAT_ID = h.KANDIDAT_ID
              WHERE p.KANDIDAT_ID = :candidate_id
+               AND h.LAMARAN_ID = :application_id
                AND h.HASIL_TES_PSIKOLOGI IN (' . implode( ', ', $placeholders ) . ')
              GROUP BY p.KANDIDAT_ID, p.NAMA_LENGKAP, p.NAMA_KANDIDAT, p.EMAIL,
                       t.TES_PSIKOLOGI_ID, t.JUDUL, h.HASIL_TES_PSIKOLOGI,
@@ -6527,8 +6673,8 @@ class Recruitment_Database {
      * @param array<int, int> $response_ids
      * @return array{success: bool, result_id?: int, error?: string}
      */
-    public function complete_iq_subtest( int $candidate_id, int $test_id, string $started_at, array $response_ids ): array {
-        return $this->complete_psychotest_result( $candidate_id, $test_id, $started_at, $response_ids );
+    public function complete_iq_subtest( int $candidate_id, int $application_id, int $test_id, string $started_at, array $response_ids ): array {
+        return $this->complete_psychotest_result( $candidate_id, $application_id, $test_id, $started_at, $response_ids );
     }
 
     /**
@@ -6627,8 +6773,8 @@ class Recruitment_Database {
      * @param array<int, int> $response_ids
      * @return array{success: bool, result_id?: int, score?: int, error?: string}
      */
-    public function complete_pauli_assessment( int $candidate_id, int $test_id, string $started_at, array $response_ids ): array {
-        return $this->complete_psychotest_result( $candidate_id, $test_id, $started_at, $response_ids );
+    public function complete_pauli_assessment( int $candidate_id, int $application_id, int $test_id, string $started_at, array $response_ids ): array {
+        return $this->complete_psychotest_result( $candidate_id, $application_id, $test_id, $started_at, $response_ids );
     }
 
     /**
@@ -6667,8 +6813,8 @@ class Recruitment_Database {
      * @param array<int, int> $response_ids
      * @return array{success: bool, result_id?: int, error?: string}
      */
-    public function complete_personality_assessment( int $candidate_id, int $test_id, int $started_at, array $response_ids ): array {
-        return $this->complete_psychotest_result( $candidate_id, $test_id, gmdate( 'Y-m-d H:i:s', $started_at ), $response_ids );
+    public function complete_personality_assessment( int $candidate_id, int $application_id, int $test_id, int $started_at, array $response_ids ): array {
+        return $this->complete_psychotest_result( $candidate_id, $application_id, $test_id, gmdate( 'Y-m-d H:i:s', $started_at ), $response_ids );
     }
 
     /**
@@ -6708,6 +6854,9 @@ class Recruitment_Database {
             return null;
         }
 
+        $psychotest_score_expression = $this->has_psychotest_candidate_score_columns()
+            ? '(SELECT MAX(h.nilai) KEEP (DENSE_RANK LAST ORDER BY h.dikumpulkan_pada NULLS FIRST, h.hasil_tes_psikologi NULLS FIRST) FROM HRS_HASIL_TES_PSIKOLOGI h WHERE h.kandidat_id = p.kandidat_id AND h.lamaran_id = l.lamaran_id)'
+            : 'CAST(NULL AS NUMBER)';
         $rows = $this->fetch_all(
             'SELECT l.lamaran_id AS "application_id",
                     l.profile_kandidat_id AS "applicant_id",
@@ -6733,8 +6882,7 @@ class Recruitment_Database {
                     hr.rekomendasi AS "hr_recommendation",
                     hr.nama_pewawancara AS "hr_interviewer",
                     hr.catatan_wawancara AS "hr_interview_notes",
-                    (SELECT MAX(h.nilai) KEEP (DENSE_RANK LAST ORDER BY h.dikumpulkan_pada NULLS FIRST, h.hasil_tes_psikologi NULLS FIRST) FROM HRS_HASIL_TES_PSIKOLOGI h
-                     WHERE h.kandidat_id = p.kandidat_id) AS "psychotest_score",
+                    ' . $psychotest_score_expression . ' AS "psychotest_score",
                     w.status_seleksi AS "user_interview_result",
                     w.rekomendasi AS "user_recommendation",
                     w.nilai_total AS "user_interview_score",
@@ -7051,6 +7199,41 @@ class Recruitment_Database {
             $update->execute( [ 'status_value' => $normalized, 'is_final' => $is_final, 'final_status' => $normalized, 'application_id' => $application_id ] );
             if ( 1 !== $update->rowCount() ) {
                 throw new InvalidArgumentException( 'Application not found.' );
+            }
+            if ( 'PSIKOTES' === $normalized && 'PSIKOTES' === $effective_stage ) {
+                $candidate_query = $connection->prepare(
+                    'SELECT pkl.KANDIDAT_ID FROM HRS_LAMARAN l JOIN HRS_PROFILE_KANDIDAT_LOGIN pkl ON pkl.PROFILE_KANDIDAT_LOGIN = l.PROFILE_KANDIDAT_ID WHERE l.LAMARAN_ID = :application_id'
+                );
+                $candidate_query->execute( [ 'application_id' => $application_id ] );
+                $candidate_profile_id = absint( $candidate_query->fetchColumn() );
+                if ( $candidate_profile_id > 0 ) {
+                    $profile_query = $connection->prepare(
+                        'SELECT DATA_PROFIL FROM HRS_PROFIL_KANDIDAT_DETAIL WHERE KANDIDAT_ID = :candidate_id FOR UPDATE'
+                    );
+                    $profile_query->execute( [ 'candidate_id' => $candidate_profile_id ] );
+                    $profile_json = $this->oracle_lob_to_string( $profile_query->fetchColumn() );
+                    $profile_details = [];
+                    if ( '' !== trim( $profile_json ) ) {
+                        $decoded_profile_details = json_decode( $profile_json, true );
+                        if ( ! is_array( $decoded_profile_details ) ) {
+                            throw new RuntimeException( 'Candidate profile details could not be decoded for psychotest mode assignment.' );
+                        }
+                        $profile_details = $decoded_profile_details;
+                    }
+                    $mode_by_application = is_array( $profile_details['psychotest_mode_by_application'] ?? null )
+                        ? $profile_details['psychotest_mode_by_application']
+                        : [];
+                    $saved_mode = strtolower( trim( (string) ( $mode_by_application[ $application_id ] ?? '' ) ) );
+                    if ( ! in_array( $saved_mode, [ 'online', 'offline' ], true ) ) {
+                        $settings = (array) get_option( 'recruitment_psychotest_settings', [] );
+                        $configured_mode = strtolower( trim( (string) ( $settings['mode'] ?? 'offline' ) ) );
+                        $mode_by_application[ $application_id ] = in_array( $configured_mode, [ 'online', 'offline' ], true )
+                            ? $configured_mode
+                            : 'offline';
+                        $profile_details['psychotest_mode_by_application'] = $mode_by_application;
+                        $this->save_applicant_profile_details( $connection, (string) $candidate_profile_id, $profile_details );
+                    }
+                }
             }
             $history = $connection->prepare(
                 'INSERT INTO HRS_RIWAYAT_STATUS_PELAMAR (LAMARAN_ID, TAHAP_SELEKSI, STATUS_SELEKSI, TANGGAL_STATUS, KETERANGAN_PELAMAR) VALUES (:application_id, :stage, :status, CURRENT_TIMESTAMP, :note)'
@@ -7526,6 +7709,23 @@ class Recruitment_Database {
         if ( ! $application || strtoupper( trim( (string) $application['stage'] ) ) !== $type ) {
             return [];
         }
+        $department_id = (int) $application['department_id'];
+        if ( 'INTERVIEW_USER' === $type ) {
+            $assignments = $this->fetch_all(
+                'SELECT account.departemen_id AS "department_id"
+                 FROM HRS_HASIL_WAWANCARA_HR hr
+                 JOIN HRS_ROLE_AKSES account ON account.role_akses_id = hr.role_akses_id
+                 WHERE hr.lamaran_id = :application_id
+                   AND hr.status_hasil = \'LOLOS\'
+                   AND account.peran = \'KEPALA_DEPARTEMEN\'
+                   AND UPPER(TRIM(account.status_akun)) = \'ACTIVE\'',
+                [ 'application_id' => (int) $application_id ]
+            );
+            $department_id = (int) ( $assignments[0]['department_id'] ?? 0 );
+            if ( $this->has_error() || $department_id < 1 ) {
+                return [];
+            }
+        }
 
         $this->last_error = null;
         return $this->fetch_all(
@@ -7552,7 +7752,7 @@ class Recruitment_Database {
             [
                 'type' => $type,
                 'is_hr' => 'INTERVIEW_HR' === $type ? 1 : 0,
-                'department_id' => 'INTERVIEW_USER' === $type ? (int) $application['department_id'] : 0,
+                'department_id' => 'INTERVIEW_USER' === $type ? $department_id : 0,
             ]
         );
     }
@@ -7623,6 +7823,24 @@ class Recruitment_Database {
                 || in_array( strtoupper( trim( (string) $application['STATUS_AKHIR'] ) ), [ 'DITERIMA', 'ACCEPTED', 'DITOLAK', 'REJECTED' ], true ) ) {
                 throw new InvalidArgumentException( 'Lamaran belum berada pada tahap wawancara ini atau sudah selesai.' );
             }
+            $department_id = (int) $application['DEPARTEMENT_ID'];
+            if ( 'INTERVIEW_USER' === $type ) {
+                $assigned_department_query = $connection->prepare(
+                    'SELECT account.departemen_id
+                     FROM HRS_HASIL_WAWANCARA_HR hr
+                     JOIN HRS_ROLE_AKSES account ON account.role_akses_id = hr.role_akses_id
+                     WHERE hr.lamaran_id = :application_id
+                       AND hr.status_hasil = \'LOLOS\'
+                       AND account.peran = \'KEPALA_DEPARTEMEN\'
+                       AND UPPER(TRIM(account.status_akun)) = \'ACTIVE\''
+                );
+                $assigned_department_query->execute( [ 'application_id' => (int) $application_id ] );
+                $assigned_department_id = $assigned_department_query->fetchColumn();
+                if ( false === $assigned_department_id || (int) $assigned_department_id < 1 ) {
+                    throw new InvalidArgumentException( 'Lamaran ini belum memiliki penempatan wawancara User Department yang aktif.' );
+                }
+                $department_id = (int) $assigned_department_id;
+            }
 
             $existing = $connection->prepare(
                 'SELECT COUNT(*) FROM HRS_BOOKING_INTERVIEW WHERE LAMARAN_ID = :application_id AND JENIS_WAWANCARA = :type'
@@ -7646,7 +7864,7 @@ class Recruitment_Database {
                     'slot_id' => (int) $slot_id,
                     'type' => $type,
                     'is_hr' => 'INTERVIEW_HR' === $type ? 1 : 0,
-                    'department_id' => 'INTERVIEW_USER' === $type ? (int) $application['DEPARTEMENT_ID'] : 0,
+                    'department_id' => 'INTERVIEW_USER' === $type ? $department_id : 0,
                 ]
             );
             $slot = $slot_query->fetch( PDO::FETCH_ASSOC );
@@ -7990,7 +8208,7 @@ class Recruitment_Database {
         if ( null === $this->psychotest_candidate_score_columns_exist ) {
             try {
                 $statement = $this->get_connection()->prepare(
-                    'SELECT COUNT(*) FROM USER_TAB_COLUMNS WHERE TABLE_NAME = :table_name AND COLUMN_NAME IN (:candidate_column, :score_column, :date_column)'
+                    'SELECT COUNT(*) FROM USER_TAB_COLUMNS WHERE TABLE_NAME = :table_name AND COLUMN_NAME IN (:candidate_column, :score_column, :date_column, :application_column)'
                 );
                 $statement->execute(
                     [
@@ -7998,9 +8216,13 @@ class Recruitment_Database {
                         'candidate_column' => 'KANDIDAT_ID',
                         'score_column' => 'NILAI',
                         'date_column' => 'DIKUMPULKAN_PADA',
+                        'application_column' => 'LAMARAN_ID',
                     ]
                 );
-                $this->psychotest_candidate_score_columns_exist = 3 === (int) $statement->fetchColumn();
+                $this->psychotest_candidate_score_columns_exist = 4 === (int) $statement->fetchColumn();
+                if ( ! $this->psychotest_candidate_score_columns_exist ) {
+                    error_log( 'Recruitment Oracle schema warning: Application-specific psychotest scores are omitted because HRS_HASIL_TES_PSIKOLOGI.LAMARAN_ID is unavailable; review and apply migration 019.' );
+                }
             } catch ( PDOException | RuntimeException $exception ) {
                 $this->psychotest_candidate_score_columns_exist = false;
                 $this->log_error( 'Psychotest score schema lookup failed', $exception );
@@ -8589,15 +8811,24 @@ class Recruitment_Database {
                  * @param array<int, int> $response_ids
                  * @return array{success: bool, result_id?: int, score?: int, error?: string}
                  */
-                private function complete_psychotest_result( int $candidate_id, int $test_id, string $started_at, array $response_ids ): array {
+                private function complete_psychotest_result( int $candidate_id, int $application_id, int $test_id, string $started_at, array $response_ids ): array {
                     $response_ids = array_values( array_unique( array_filter( array_map( 'absint', $response_ids ) ) ) );
-                    if ( $candidate_id < 1 || $test_id < 1 || ! preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $started_at ) ) {
+                    if ( $candidate_id < 1 || $application_id < 1 || $test_id < 1 || ! preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $started_at ) ) {
                         return [ 'success' => false, 'error' => 'Data penyelesaian tes tidak valid.' ];
                     }
                     $connection = null;
                     try {
                         $connection = $this->get_connection();
                         $connection->beginTransaction();
+                        $application_check = $connection->prepare(
+                            'SELECT COUNT(*) FROM HRS_LAMARAN l
+                             JOIN HRS_PROFILE_KANDIDAT_LOGIN pkl ON pkl.PROFILE_KANDIDAT_LOGIN = l.PROFILE_KANDIDAT_ID
+                             WHERE l.LAMARAN_ID = :application_id AND pkl.KANDIDAT_ID = :candidate_id'
+                        );
+                        $application_check->execute( [ 'application_id' => $application_id, 'candidate_id' => $candidate_id ] );
+                        if ( 1 !== (int) $application_check->fetchColumn() ) {
+                            throw new InvalidArgumentException( 'Assessment application does not match this candidate.' );
+                        }
                         if ( $response_ids ) {
                             $placeholders = [];
                             $parameters = [ 'candidate_id' => $candidate_id, 'test_id' => $test_id ];
@@ -8620,10 +8851,11 @@ class Recruitment_Database {
                         }
 
                         $insert = $connection->prepare(
-                            'INSERT INTO HRS_HASIL_TES_PSIKOLOGI (KANDIDAT_ID, MULAI_PADA, DIKUMPULKAN_PADA, NILAI, TES_PSIKOLOGI_ID) VALUES (:candidate_id, TO_TIMESTAMP(:started_at, \'YYYY-MM-DD HH24:MI:SS\'), CURRENT_TIMESTAMP, :score, :test_id) RETURNING HASIL_TES_PSIKOLOGI INTO :result_id'
+                            'INSERT INTO HRS_HASIL_TES_PSIKOLOGI (KANDIDAT_ID, LAMARAN_ID, MULAI_PADA, DIKUMPULKAN_PADA, NILAI, TES_PSIKOLOGI_ID) VALUES (:candidate_id, :application_id, TO_TIMESTAMP(:started_at, \'YYYY-MM-DD HH24:MI:SS\'), CURRENT_TIMESTAMP, :score, :test_id) RETURNING HASIL_TES_PSIKOLOGI INTO :result_id'
                         );
                         $result_id = 0;
                         $insert->bindValue( ':candidate_id', $candidate_id, PDO::PARAM_INT );
+                        $insert->bindValue( ':application_id', $application_id, PDO::PARAM_INT );
                         $insert->bindValue( ':started_at', $started_at, PDO::PARAM_STR );
                         $insert->bindValue( ':score', $score );
                         $insert->bindValue( ':test_id', $test_id, PDO::PARAM_INT );
@@ -8655,7 +8887,7 @@ class Recruitment_Database {
                         if ( $connection instanceof PDO && $connection->inTransaction() ) {
                             $connection->rollBack();
                         }
-                        return [ 'success' => false, 'error' => 'Jawaban tes tidak cocok dengan sesi kandidat.' ];
+                        return [ 'success' => false, 'error' => 'Jawaban tes tidak cocok dengan sesi kandidat dan lamaran.' ];
                     } catch ( PDOException | RuntimeException $exception ) {
                         if ( $connection instanceof PDO && $connection->inTransaction() ) {
                             $connection->rollBack();
@@ -8821,9 +9053,9 @@ class Recruitment_Database {
      *
      * @return array<string, mixed>|null
      */
-    public function get_offline_psychotest_score( int $candidate_id ): ?array {
+    public function get_offline_psychotest_score( int $candidate_id, ?int $application_id = null ): ?array {
         $kandidat_id = $this->resolve_kandidat_id( $candidate_id );
-        if ( $kandidat_id <= 0 ) {
+        if ( $kandidat_id <= 0 || ( null !== $application_id && $application_id < 1 ) ) {
             return null;
         }
 
@@ -8835,18 +9067,30 @@ class Recruitment_Database {
         if ( ! empty( $details[0]['details'] ) ) {
             try {
                 $parsed = $this->decode_applicant_profile_details( $details[0]['details'] );
-                if ( ! empty( $parsed['offline_psychotest'] ) && is_array( $parsed['offline_psychotest'] ) ) {
-                    return $parsed['offline_psychotest'];
+                $offline_data = null !== $application_id
+                    ? ( $parsed['offline_psychotest_by_application'][ (string) $application_id ] ?? null )
+                    : ( $parsed['offline_psychotest'] ?? null );
+                if ( is_array( $offline_data ) && ! empty( $offline_data ) ) {
+                    return $offline_data;
                 }
             } catch ( Throwable $t ) {
                 // Ignore parse errors and fall through
             }
         }
 
+        if ( null !== $application_id ) {
+            return null;
+        }
+
         // 2. Fallback to HRS_HASIL_TES_PSIKOLOGI
+        $application_filter = null !== $application_id ? ' AND h.LAMARAN_ID = :application_id' : '';
+        $parameters = [ 'id' => $kandidat_id ];
+        if ( null !== $application_id ) {
+            $parameters['application_id'] = $application_id;
+        }
         $rows = $this->fetch_all(
-            'SELECT * FROM (SELECT h.NILAI AS "score", TO_CHAR(h.DIKUMPULKAN_PADA, \'YYYY-MM-DD\') AS "test_date", t.JUDUL AS "title" FROM HRS_HASIL_TES_PSIKOLOGI h LEFT JOIN HRS_TES_PSIKOLOGI t ON t.TES_PSIKOLOGI_ID = h.TES_PSIKOLOGI_ID WHERE h.KANDIDAT_ID = :id ORDER BY h.DIKUMPULKAN_PADA DESC NULLS LAST, h.HASIL_TES_PSIKOLOGI DESC) WHERE ROWNUM = 1',
-            [ 'id' => $kandidat_id ]
+            'SELECT * FROM (SELECT h.NILAI AS "score", TO_CHAR(h.DIKUMPULKAN_PADA, \'YYYY-MM-DD\') AS "test_date", t.JUDUL AS "title" FROM HRS_HASIL_TES_PSIKOLOGI h LEFT JOIN HRS_TES_PSIKOLOGI t ON t.TES_PSIKOLOGI_ID = h.TES_PSIKOLOGI_ID WHERE h.KANDIDAT_ID = :id' . $application_filter . ' ORDER BY h.DIKUMPULKAN_PADA DESC NULLS LAST, h.HASIL_TES_PSIKOLOGI DESC) WHERE ROWNUM = 1',
+            $parameters
         );
         if ( ! empty( $rows[0] ) ) {
             return [
@@ -8874,6 +9118,7 @@ class Recruitment_Database {
      */
     public function save_offline_psychotest_score(
         int $candidate_id,
+        int $application_id,
         float $total_score,
         array $subtest_scores = [],
         string $recommendation = '',
@@ -8882,8 +9127,15 @@ class Recruitment_Database {
         string $evaluator = ''
     ): array {
         $kandidat_id = $this->resolve_kandidat_id( $candidate_id );
-        if ( $kandidat_id <= 0 ) {
+        if ( $kandidat_id <= 0 || $application_id < 1 ) {
             return [ 'success' => false, 'error' => 'Kandidat tidak ditemukan.' ];
+        }
+        $application = $this->get_admin_application_profile( (string) $application_id );
+        if ( $this->has_error() ) {
+            return [ 'success' => false, 'error' => 'Lamaran tidak dapat diverifikasi.' ];
+        }
+        if ( ! is_array( $application ) || $kandidat_id !== absint( $application['application']['candidate_id'] ?? 0 ) ) {
+            return [ 'success' => false, 'error' => 'Lamaran tidak sesuai dengan kandidat.' ];
         }
 
         if ( '' === trim( $test_date ) ) {
@@ -8940,8 +9192,8 @@ class Recruitment_Database {
 
             // Upsert Primary Score in HRS_HASIL_TES_PSIKOLOGI
             $existing_primary = $this->fetch_all(
-                'SELECT * FROM (SELECT HASIL_TES_PSIKOLOGI AS "id" FROM HRS_HASIL_TES_PSIKOLOGI WHERE KANDIDAT_ID = :candidate_id AND TES_PSIKOLOGI_ID = :test_id ORDER BY DIKUMPULKAN_PADA DESC NULLS LAST, HASIL_TES_PSIKOLOGI DESC) WHERE ROWNUM = 1',
-                [ 'candidate_id' => $kandidat_id, 'test_id' => $primary_test_id ]
+                'SELECT * FROM (SELECT HASIL_TES_PSIKOLOGI AS "id" FROM HRS_HASIL_TES_PSIKOLOGI WHERE KANDIDAT_ID = :candidate_id AND LAMARAN_ID = :application_id AND TES_PSIKOLOGI_ID = :test_id ORDER BY DIKUMPULKAN_PADA DESC NULLS LAST, HASIL_TES_PSIKOLOGI DESC) WHERE ROWNUM = 1',
+                [ 'candidate_id' => $kandidat_id, 'application_id' => $application_id, 'test_id' => $primary_test_id ]
             );
 
             if ( ! empty( $existing_primary[0]['id'] ) ) {
@@ -8954,10 +9206,11 @@ class Recruitment_Database {
                 $update_stmt->execute();
             } else {
                 $insert_stmt = $connection->prepare(
-                    'INSERT INTO HRS_HASIL_TES_PSIKOLOGI (KANDIDAT_ID, MULAI_PADA, DIKUMPULKAN_PADA, NILAI, TES_PSIKOLOGI_ID) ' .
-                    'VALUES (:candidate_id, TO_TIMESTAMP(:started_at, \'YYYY-MM-DD HH24:MI:SS\'), TO_TIMESTAMP(:completed_at, \'YYYY-MM-DD HH24:MI:SS\'), :score, :test_id)'
+                    'INSERT INTO HRS_HASIL_TES_PSIKOLOGI (KANDIDAT_ID, LAMARAN_ID, MULAI_PADA, DIKUMPULKAN_PADA, NILAI, TES_PSIKOLOGI_ID) ' .
+                    'VALUES (:candidate_id, :application_id, TO_TIMESTAMP(:started_at, \'YYYY-MM-DD HH24:MI:SS\'), TO_TIMESTAMP(:completed_at, \'YYYY-MM-DD HH24:MI:SS\'), :score, :test_id)'
                 );
                 $insert_stmt->bindValue( ':candidate_id', $kandidat_id, PDO::PARAM_INT );
+                $insert_stmt->bindValue( ':application_id', $application_id, PDO::PARAM_INT );
                 $insert_stmt->bindValue( ':started_at', $test_datetime );
                 $insert_stmt->bindValue( ':completed_at', $test_datetime );
                 $insert_stmt->bindValue( ':score', $total_score );
@@ -8972,8 +9225,8 @@ class Recruitment_Database {
                     $sub_val = is_numeric( $subtest_scores[ $sub_key ] ) ? (float) $subtest_scores[ $sub_key ] : 1.0;
 
                     $exist_sub = $this->fetch_all(
-                        'SELECT * FROM (SELECT HASIL_TES_PSIKOLOGI AS "id" FROM HRS_HASIL_TES_PSIKOLOGI WHERE KANDIDAT_ID = :candidate_id AND TES_PSIKOLOGI_ID = :test_id ORDER BY DIKUMPULKAN_PADA DESC NULLS LAST, HASIL_TES_PSIKOLOGI DESC) WHERE ROWNUM = 1',
-                        [ 'candidate_id' => $kandidat_id, 'test_id' => $sub_tid ]
+                        'SELECT * FROM (SELECT HASIL_TES_PSIKOLOGI AS "id" FROM HRS_HASIL_TES_PSIKOLOGI WHERE KANDIDAT_ID = :candidate_id AND LAMARAN_ID = :application_id AND TES_PSIKOLOGI_ID = :test_id ORDER BY DIKUMPULKAN_PADA DESC NULLS LAST, HASIL_TES_PSIKOLOGI DESC) WHERE ROWNUM = 1',
+                        [ 'candidate_id' => $kandidat_id, 'application_id' => $application_id, 'test_id' => $sub_tid ]
                     );
                     if ( ! empty( $exist_sub[0]['id'] ) ) {
                         $up_sub = $connection->prepare(
@@ -8985,10 +9238,11 @@ class Recruitment_Database {
                         $up_sub->execute();
                     } else {
                         $in_sub = $connection->prepare(
-                            'INSERT INTO HRS_HASIL_TES_PSIKOLOGI (KANDIDAT_ID, MULAI_PADA, DIKUMPULKAN_PADA, NILAI, TES_PSIKOLOGI_ID) ' .
-                            'VALUES (:candidate_id, TO_TIMESTAMP(:started_at, \'YYYY-MM-DD HH24:MI:SS\'), TO_TIMESTAMP(:completed_at, \'YYYY-MM-DD HH24:MI:SS\'), :score, :test_id)'
+                            'INSERT INTO HRS_HASIL_TES_PSIKOLOGI (KANDIDAT_ID, LAMARAN_ID, MULAI_PADA, DIKUMPULKAN_PADA, NILAI, TES_PSIKOLOGI_ID) ' .
+                            'VALUES (:candidate_id, :application_id, TO_TIMESTAMP(:started_at, \'YYYY-MM-DD HH24:MI:SS\'), TO_TIMESTAMP(:completed_at, \'YYYY-MM-DD HH24:MI:SS\'), :score, :test_id)'
                         );
                         $in_sub->bindValue( ':candidate_id', $kandidat_id, PDO::PARAM_INT );
+                        $in_sub->bindValue( ':application_id', $application_id, PDO::PARAM_INT );
                         $in_sub->bindValue( ':started_at', $test_datetime );
                         $in_sub->bindValue( ':completed_at', $test_datetime );
                         $in_sub->bindValue( ':score', $sub_val );
@@ -9004,7 +9258,10 @@ class Recruitment_Database {
             $raw_prof = $det_stmt->fetchColumn();
             $prof_details = '' !== $raw_prof && false !== $raw_prof ? $this->decode_applicant_profile_details( $raw_prof ) : [];
 
-            $prof_details['offline_psychotest'] = [
+            $prof_details['offline_psychotest_by_application'] = is_array( $prof_details['offline_psychotest_by_application'] ?? null )
+                ? $prof_details['offline_psychotest_by_application']
+                : [];
+            $prof_details['offline_psychotest_by_application'][ (string) $application_id ] = [
                 'score_total'    => $total_score,
                 'score_iq'       => (string) ( $subtest_scores['iq'] ?? '' ),
                 'score_pauli'    => (string) ( $subtest_scores['pauli'] ?? '' ),
@@ -9037,7 +9294,7 @@ class Recruitment_Database {
      * @param int $candidate_id
      * @return array<string, mixed>
      */
-    public function get_candidate_psychotest_score_breakdown( int $candidate_id ): array {
+    public function get_candidate_psychotest_score_breakdown( int $candidate_id, ?int $application_id = null ): array {
         $kandidat_id = $this->resolve_kandidat_id( $candidate_id );
         if ( $kandidat_id <= 0 ) {
             return [
@@ -9059,7 +9316,10 @@ class Recruitment_Database {
 
         $profile = $this->get_admin_applicant( (string) $kandidat_id );
         $profile_details = is_array( $profile['profile_details'] ?? null ) ? $profile['profile_details'] : [];
-        $offline_data = is_array( $profile_details['offline_psychotest'] ?? null ) ? $profile_details['offline_psychotest'] : [];
+        $offline_data = null !== $application_id
+            ? ( $profile_details['offline_psychotest_by_application'][ (string) $application_id ] ?? [] )
+            : ( $profile_details['offline_psychotest'] ?? [] );
+        $offline_data = is_array( $offline_data ) ? $offline_data : [];
 
         // 1. Ambil data riil jawaban tes bernilai (IQ/TIKI & Pauli) dari HRS_RESPON_PSIKOTES
         // Abaikan soal kepribadian (DISC/PAPI) agar tidak terhitung sebagai jawaban salah.
@@ -9070,6 +9330,11 @@ class Recruitment_Database {
         $has_db_responses = false;
 
         try {
+            $result_application_filter = null !== $application_id ? ' AND h.LAMARAN_ID = :application_id' : '';
+            $response_parameters = [ 'candidate_id' => $kandidat_id ];
+            if ( null !== $application_id ) {
+                $response_parameters['application_id'] = $application_id;
+            }
             $response_stats = $this->fetch_all(
                 'SELECT 
                     COUNT(r.RESPON_PSIKOTES_ID) AS "total_resp",
@@ -9077,16 +9342,18 @@ class Recruitment_Database {
                     NVL(SUM(CASE WHEN r.NILAI_DIPEROLEH <= 0 THEN 1 ELSE 0 END), 0) AS "wrong_cnt",
                     NVL(SUM(r.NILAI_DIPEROLEH), 0) AS "sum_score"
                 FROM HRS_RESPON_PSIKOTES r
+                JOIN HRS_HASIL_TES_PSIKOLOGI h ON h.HASIL_TES_PSIKOLOGI = r.HASIL_TES_PSIKOLOGI_ID AND h.KANDIDAT_ID = r.KANDIDAT_ID
                 JOIN HRS_PERTANYAAN_PSIKOTES q ON q.PERTANYAAN_PSIKOTES_ID = r.PERTANYAAN_PSIKOTES_ID
                 JOIN HRS_TES_PSIKOLOGI t ON t.TES_PSIKOLOGI_ID = q.TES_PSIKOLOGI_ID
                 WHERE r.KANDIDAT_ID = :candidate_id
+                  ' . $result_application_filter . '
                   AND UPPER(NVL(q.JENIS_PERTANYAAN, \'MULTIPLE_CHOICE\')) <> \'PAIRED\'
                   AND UPPER(t.JUDUL) NOT LIKE \'%DISC%\'
                   AND UPPER(t.JUDUL) NOT LIKE \'%PAPI%\'
                   AND UPPER(t.JUDUL) NOT LIKE \'%WPA%\'
                   AND UPPER(t.JUDUL) NOT LIKE \'%WBA%\'
                   AND UPPER(t.JUDUL) NOT LIKE \'%KOSTICK%\'',
-                [ 'candidate_id' => $kandidat_id ]
+                $response_parameters
             );
             if ( ! empty( $response_stats[0]['total_resp'] ) && (int) $response_stats[0]['total_resp'] > 0 ) {
                 $total_answered = (int) $response_stats[0]['total_resp'];
@@ -9106,15 +9373,20 @@ class Recruitment_Database {
         $has_hasil_test = false;
 
         try {
+            $result_application_join = null !== $application_id ? ' AND h.LAMARAN_ID = :application_id' : '';
+            $subtest_parameters = [ 'candidate_id' => $kandidat_id, 'candidate_id2' => $kandidat_id ];
+            if ( null !== $application_id ) {
+                $subtest_parameters['application_id'] = $application_id;
+            }
             $sub_rows = $this->fetch_all(
                 'SELECT t.TES_PSIKOLOGI_ID, t.JUDUL, NVL(t.JUMLAH_SOAL, 0) as "jumlah_soal", NVL(h.NILAI, 0) as "nilai",
                        COUNT(r.RESPON_PSIKOTES_ID) as "jawab",
                        NVL(SUM(CASE WHEN r.NILAI_DIPEROLEH > 0 THEN 1 ELSE 0 END), 0) as "benar"
                 FROM HRS_TES_PSIKOLOGI t
-                JOIN HRS_HASIL_TES_PSIKOLOGI h ON h.TES_PSIKOLOGI_ID = t.TES_PSIKOLOGI_ID AND h.KANDIDAT_ID = :candidate_id
+                JOIN HRS_HASIL_TES_PSIKOLOGI h ON h.TES_PSIKOLOGI_ID = t.TES_PSIKOLOGI_ID AND h.KANDIDAT_ID = :candidate_id' . $result_application_join . '
                 LEFT JOIN HRS_RESPON_PSIKOTES r ON r.HASIL_TES_PSIKOLOGI_ID = h.HASIL_TES_PSIKOLOGI AND r.KANDIDAT_ID = :candidate_id2
                 GROUP BY t.TES_PSIKOLOGI_ID, t.JUDUL, t.JUMLAH_SOAL, h.NILAI',
-                [ 'candidate_id' => $kandidat_id, 'candidate_id2' => $kandidat_id ]
+                $subtest_parameters
             );
             if ( ! empty( $sub_rows ) ) {
                 $has_hasil_test = true;
@@ -9168,7 +9440,7 @@ class Recruitment_Database {
         $has_offline_test = ! empty( $offline_data['score_total'] ) || ! empty( $offline_data['is_offline'] );
 
         // Jika tidak ada tes online tapi ada tes offline
-        if ( ! $has_online_test && $has_offline_test ) {
+        if ( ! $has_db_responses && $has_offline_test ) {
             return [
                 'has_data'        => true,
                 'total_score'     => (float) ( $offline_data['score_total'] ?? 0 ),
@@ -9226,7 +9498,7 @@ class Recruitment_Database {
         $score_papi = '';
         if ( class_exists( 'Recruitment_Psychotest_Scoring_Service' ) || file_exists( __DIR__ . '/../services/class-psychotest-scoring-service.php' ) ) {
             require_once __DIR__ . '/../services/class-psychotest-scoring-service.php';
-            $personality = $this->get_candidate_personality_responses( $kandidat_id );
+            $personality = $this->get_candidate_personality_responses( $kandidat_id, $application_id );
             $scorer = new Recruitment_Psychotest_Scoring_Service();
             if ( ! empty( $personality['disc']['responses'] ) ) {
                 $disc_eval = $scorer->evaluate_disc( $personality['disc']['responses'], (string) ( $profile['name'] ?? 'Kandidat' ) );
@@ -9268,10 +9540,17 @@ class Recruitment_Database {
      * @param array<string, mixed> $summary
      * @return array{success: bool, error?: string}
      */
-    public function save_online_psychotest_summary( int $candidate_id, array $summary ): array {
+    public function save_online_psychotest_summary( int $candidate_id, int $application_id, array $summary ): array {
         $kandidat_id = $this->resolve_kandidat_id( $candidate_id );
-        if ( $kandidat_id <= 0 ) {
+        if ( $kandidat_id <= 0 || $application_id < 1 ) {
             return [ 'success' => false, 'error' => 'Kandidat tidak ditemukan.' ];
+        }
+        $application = $this->get_admin_application_profile( (string) $application_id );
+        if ( $this->has_error() ) {
+            return [ 'success' => false, 'error' => 'Lamaran tidak dapat diverifikasi.' ];
+        }
+        if ( ! is_array( $application ) || $kandidat_id !== absint( $application['application']['candidate_id'] ?? 0 ) ) {
+            return [ 'success' => false, 'error' => 'Lamaran tidak sesuai dengan kandidat.' ];
         }
 
         $connection = null;
@@ -9285,8 +9564,13 @@ class Recruitment_Database {
             $raw_prof = $det_stmt->fetchColumn();
             $prof_details = '' !== $raw_prof && false !== $raw_prof ? $this->decode_applicant_profile_details( $raw_prof ) : [];
 
-            $prof_details['online_psychotest'] = array_merge(
-                is_array( $prof_details['online_psychotest'] ?? null ) ? $prof_details['online_psychotest'] : [],
+            $prof_details['online_psychotest_by_application'] = is_array( $prof_details['online_psychotest_by_application'] ?? null )
+                ? $prof_details['online_psychotest_by_application']
+                : [];
+            $prof_details['online_psychotest_by_application'][ (string) $application_id ] = array_merge(
+                is_array( $prof_details['online_psychotest_by_application'][ (string) $application_id ] ?? null )
+                    ? $prof_details['online_psychotest_by_application'][ (string) $application_id ]
+                    : [],
                 [
                     'score_total'      => $score_total,
                     'total_questions'  => (int) ( $summary['total_questions'] ?? 0 ),
@@ -9308,9 +9592,9 @@ class Recruitment_Database {
 
             try {
                 $upd_lamaran = $connection->prepare(
-                    'UPDATE HRS_LAMARAN SET NILAI_PSIKOTES = :score WHERE KANDIDAT_ID = :kandidat_id'
+                    'UPDATE HRS_LAMARAN SET NILAI_PSIKOTES = :score WHERE LAMARAN_ID = :application_id'
                 );
-                $upd_lamaran->execute( [ 'score' => (string) round( $score_total ), 'kandidat_id' => $kandidat_id ] );
+                $upd_lamaran->execute( [ 'score' => (string) round( $score_total ), 'application_id' => $application_id ] );
             } catch ( Throwable $e ) {
                 // Column might not exist or already set
             }
@@ -9332,7 +9616,7 @@ class Recruitment_Database {
      * @param int $candidate_id
      * @return array<int, array<string, mixed>>
      */
-    public function get_candidate_psychotest_subtests( int $candidate_id ): array {
+    public function get_candidate_psychotest_subtests( int $candidate_id, ?int $application_id = null ): array {
         $kandidat_id = $this->resolve_kandidat_id( $candidate_id );
         $default_subtests = [
             [
@@ -9374,6 +9658,11 @@ class Recruitment_Database {
         }
 
         try {
+            $application_filter = null !== $application_id ? ' AND h1.LAMARAN_ID = :application_id' : '';
+            $parameters = [ 'kandidat_id' => $kandidat_id ];
+            if ( null !== $application_id ) {
+                $parameters['application_id'] = $application_id;
+            }
             $sql = '
                 SELECT 
                     t.TES_PSIKOLOGI_ID,
@@ -9389,7 +9678,7 @@ class Recruitment_Database {
                     SELECT * FROM (
                         SELECT h1.*, ROW_NUMBER() OVER (PARTITION BY h1.TES_PSIKOLOGI_ID ORDER BY h1.HASIL_TES_PSIKOLOGI DESC) as rn
                         FROM HRS_HASIL_TES_PSIKOLOGI h1
-                        WHERE h1.KANDIDAT_ID = :kandidat_id
+                        WHERE h1.KANDIDAT_ID = :kandidat_id' . $application_filter . '
                     ) WHERE rn = 1
                 ) h ON t.TES_PSIKOLOGI_ID = h.TES_PSIKOLOGI_ID
                 LEFT JOIN HRS_RESPON_PSIKOTES r ON h.HASIL_TES_PSIKOLOGI = r.HASIL_TES_PSIKOLOGI_ID
@@ -9397,7 +9686,7 @@ class Recruitment_Database {
                 GROUP BY t.TES_PSIKOLOGI_ID, t.JUDUL, t.URUTAN_TAMPILAN, t.JUMLAH_SOAL, h.NILAI, h.HASIL_TES_PSIKOLOGI
                 ORDER BY t.URUTAN_TAMPILAN ASC
             ';
-            $rows = $this->fetch_all( $sql, [ 'kandidat_id' => $kandidat_id ] );
+            $rows = $this->fetch_all( $sql, $parameters );
             if ( ! empty( $rows ) ) {
                 $subtests = [];
                 $aspects = [
@@ -9446,7 +9735,7 @@ class Recruitment_Database {
      * @param int $candidate_id
      * @return array{disc: array{completed_at: string, responses: array<int, array<string, mixed>>}, papi: array{completed_at: string, responses: array<int, array<string, mixed>>}}
      */
-    public function get_candidate_personality_responses( int $candidate_id ): array {
+    public function get_candidate_personality_responses( int $candidate_id, ?int $application_id = null ): array {
         $empty = [
             'disc' => [ 'completed_at' => '', 'responses' => [] ],
             'papi' => [ 'completed_at' => '', 'responses' => [] ],
@@ -9457,6 +9746,11 @@ class Recruitment_Database {
         }
 
         try {
+            $application_filter = null !== $application_id ? ' AND h.LAMARAN_ID = :application_id' : '';
+            $parameters = [ 'kandidat_id' => $kandidat_id ];
+            if ( null !== $application_id ) {
+                $parameters['application_id'] = $application_id;
+            }
             $rows = $this->fetch_all(
                 'SELECT UPPER(t.JUDUL) AS "test_title",
                         q.DISPLAY_ORDER AS "display_order",
@@ -9473,9 +9767,9 @@ class Recruitment_Database {
                        OR UPPER(t.JUDUL) LIKE \'%PAPI%\'
                        OR UPPER(t.JUDUL) LIKE \'%WBA%\'
                        OR UPPER(t.JUDUL) LIKE \'%KOSTICK%\'
-                   )
+                   )' . $application_filter . '
                  ORDER BY q.DISPLAY_ORDER ASC, r.RESPON_PSIKOTES_ID DESC',
-                [ 'kandidat_id' => $kandidat_id ]
+                $parameters
             );
             $seen = [ 'disc' => [], 'papi' => [] ];
             foreach ( $rows as $row ) {
@@ -9509,12 +9803,134 @@ class Recruitment_Database {
     }
 
     /**
-     * Get candidate proctor images and activity logs from database.
+     * Get candidate Pauli column responses from database for HR scoring and PDF chart.
      *
      * @param int $candidate_id
+     * @return array{completed_at: string, columns: array<int, array<string, mixed>>}
+     */
+    public function get_candidate_pauli_responses( int $candidate_id, ?int $application_id = null ): array {
+        $result = [
+            'completed_at' => '',
+            'columns'      => [],
+        ];
+        $kandidat_id = $this->resolve_kandidat_id( $candidate_id );
+        if ( $kandidat_id <= 0 ) {
+            return $result;
+        }
+
+        try {
+            $application_filter = null !== $application_id ? ' AND h.LAMARAN_ID = :application_id' : '';
+            $parameters = [ 'kandidat_id' => $kandidat_id ];
+            if ( null !== $application_id ) {
+                $parameters['application_id'] = $application_id;
+            }
+            $rows = $this->fetch_all(
+                'SELECT q.DISPLAY_ORDER AS "display_order",
+                        r.TEKS_JAWABAN AS "answer_json",
+                        NVL(r.NILAI_DIPEROLEH, 0) AS "score",
+                        TO_CHAR(NVL(h.DIKUMPULKAN_PADA, r.DIJAWAB_PADA), \'DD-MM-YYYY HH24:MI:SS\') AS "completed_at"
+                 FROM HRS_RESPON_PSIKOTES r
+                 JOIN HRS_PERTANYAAN_PSIKOTES q ON q.PERTANYAAN_PSIKOTES_ID = r.PERTANYAAN_PSIKOTES_ID
+                 JOIN HRS_TES_PSIKOLOGI t ON t.TES_PSIKOLOGI_ID = q.TES_PSIKOLOGI_ID
+                 LEFT JOIN HRS_HASIL_TES_PSIKOLOGI h ON h.HASIL_TES_PSIKOLOGI = r.HASIL_TES_PSIKOLOGI_ID
+                 WHERE r.KANDIDAT_ID = :kandidat_id
+                   AND ( t.TES_PSIKOLOGI_ID = 21 OR UPPER(t.JUDUL) LIKE \'%PAULI%\' )' . $application_filter . '
+                 ORDER BY q.DISPLAY_ORDER ASC, r.RESPON_PSIKOTES_ID DESC',
+                $parameters
+            );
+
+            $seen_orders = [];
+            foreach ( $rows as $row ) {
+                $order = (int) ( $row['display_order'] ?? 0 );
+                if ( $order > 0 && isset( $seen_orders[ $order ] ) ) {
+                    continue;
+                }
+                if ( $order > 0 ) {
+                    $seen_orders[ $order ] = true;
+                }
+                if ( '' === $result['completed_at'] && ! empty( $row['completed_at'] ) ) {
+                    $result['completed_at'] = (string) $row['completed_at'];
+                }
+
+                $decoded = json_decode( (string) ( $row['answer_json'] ?? '' ), true );
+                $total_answered = 0;
+                $total_wrong = 0;
+                $total_correct = (int) round( (float) ( $row['score'] ?? 0 ) );
+
+                if ( is_array( $decoded ) ) {
+                    if ( 'pauli-v2' === ( $decoded['format'] ?? '' ) && ! empty( $decoded['numbers'] ) && ! empty( $decoded['answers'] ) ) {
+                        $nums_raw = base64_decode( (string) $decoded['numbers'], true );
+                        $ans_raw  = base64_decode( (string) $decoded['answers'], true );
+                        if ( false !== $nums_raw && false !== $ans_raw ) {
+                            $nums = array_values( unpack( 'C*', $nums_raw ) ?: [] );
+                            $ans  = array_values( unpack( 'C*', $ans_raw ) ?: [] );
+                            $count = min( count( $ans ), max( 0, count( $nums ) - 1 ) );
+                            $recomputed_correct = 0;
+                            for ( $i = 0; $i < $count; $i++ ) {
+                                if ( 255 !== $ans[ $i ] ) {
+                                    $total_answered++;
+                                    $expected = $nums[ $i ] + $nums[ $i + 1 ];
+                                    if ( $ans[ $i ] === $expected || $ans[ $i ] === ( $expected % 10 ) ) {
+                                        $recomputed_correct++;
+                                    } else {
+                                        $total_wrong++;
+                                    }
+                                }
+                            }
+                            if ( $total_answered > 0 ) {
+                                $total_correct = $recomputed_correct;
+                            }
+                        }
+                    } elseif ( isset( $decoded['answers'] ) && is_string( $decoded['answers'] ) ) {
+                        $ans_str = $decoded['answers'];
+                        $nums    = is_array( $decoded['numbers'] ?? null ) ? array_values( $decoded['numbers'] ) : [];
+                        $len     = strlen( $ans_str );
+                        $recomputed_correct = 0;
+                        for ( $i = 0; $i < $len; $i++ ) {
+                            $ch = $ans_str[ $i ];
+                            if ( ctype_digit( $ch ) ) {
+                                $total_answered++;
+                                if ( isset( $nums[ $i ], $nums[ $i + 1 ] ) ) {
+                                    $expected = ( (int) $nums[ $i ] + (int) $nums[ $i + 1 ] ) % 10;
+                                    if ( (int) $ch === $expected ) {
+                                        $recomputed_correct++;
+                                    } else {
+                                        $total_wrong++;
+                                    }
+                                }
+                            }
+                        }
+                        if ( ! empty( $nums ) && $total_answered > 0 ) {
+                            $total_correct = $recomputed_correct;
+                        } else {
+                            $total_wrong = max( 0, $total_answered - $total_correct );
+                        }
+                    }
+                }
+
+                $result['columns'][] = [
+                    'column'         => $order > 0 ? $order : ( count( $result['columns'] ) + 1 ),
+                    'total_answered' => $total_answered,
+                    'total_correct'  => $total_correct,
+                    'total_wrong'    => $total_wrong,
+                    'score'          => (float) ( $row['score'] ?? $total_correct ),
+                ];
+            }
+        } catch ( Throwable $t ) {
+            // Non-blocking fallback
+        }
+
+        return $result;
+    }
+
+    /**
+     * Get proctor images and activity logs for one application from database.
+     *
+     * @param int $candidate_id
+     * @param int $application_id
      * @return array<string, mixed>
      */
-    public function get_candidate_proctor_details( int $candidate_id ): array {
+    public function get_candidate_proctor_details( int $candidate_id, int $application_id ): array {
         $kandidat_id = $this->resolve_kandidat_id( $candidate_id );
         $upload_dir = defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR . '/uploads/daw-applicant-private' : '';
 
@@ -9522,7 +9938,7 @@ class Recruitment_Database {
         $snapshots = [];
         $activity_logs = [];
 
-        if ( $kandidat_id <= 0 ) {
+        if ( $kandidat_id <= 0 || $application_id <= 0 ) {
             return [
                 'identity_photo_src' => '',
                 'proctoring_snaps' => [],
@@ -9536,10 +9952,11 @@ class Recruitment_Database {
                 SELECT e.FILE_KEY, e.EVENT_AT 
                 FROM HRS_PSY_PROCTOR_EVENTS e
                 JOIN HRS_PSY_PROCTOR_SESSIONS s ON e.SESSION_ID = s.SESSION_ID
-                WHERE s.KANDIDAT_ID = :cid AND e.EVENT_TYPE = \'IDENTITY_CAPTURE\' AND e.FILE_KEY IS NOT NULL
+                WHERE s.KANDIDAT_ID = :cid AND s.APPLICATION_ID = :application_id
+                  AND e.EVENT_TYPE = \'IDENTITY_CAPTURE\' AND e.FILE_KEY IS NOT NULL
                 ORDER BY e.EVENT_ID DESC
             ';
-            $id_rows = $this->fetch_all( $sql_id, [ 'cid' => $kandidat_id ] );
+            $id_rows = $this->fetch_all( $sql_id, [ 'cid' => $kandidat_id, 'application_id' => $application_id ] );
             foreach ( $id_rows as $id_row ) {
                 $fk = (string) ( $id_row['FILE_KEY'] ?? $id_row['file_key'] ?? '' );
                 if ( '' !== $fk && file_exists( $upload_dir . '/' . $fk ) ) {
@@ -9553,10 +9970,11 @@ class Recruitment_Database {
                 SELECT e.FILE_KEY, e.EVENT_AT, e.EVENT_TYPE 
                 FROM HRS_PSY_PROCTOR_EVENTS e
                 JOIN HRS_PSY_PROCTOR_SESSIONS s ON e.SESSION_ID = s.SESSION_ID
-                WHERE s.KANDIDAT_ID = :cid AND e.EVENT_TYPE != \'IDENTITY_CAPTURE\' AND e.FILE_KEY IS NOT NULL
+                WHERE s.KANDIDAT_ID = :cid AND s.APPLICATION_ID = :application_id
+                  AND e.EVENT_TYPE != \'IDENTITY_CAPTURE\' AND e.FILE_KEY IS NOT NULL
                 ORDER BY e.EVENT_ID DESC
             ';
-            $snap_rows = $this->fetch_all( $sql_snaps, [ 'cid' => $kandidat_id ] );
+            $snap_rows = $this->fetch_all( $sql_snaps, [ 'cid' => $kandidat_id, 'application_id' => $application_id ] );
             foreach ( $snap_rows as $s_row ) {
                 $fk = (string) ( $s_row['FILE_KEY'] ?? $s_row['file_key'] ?? '' );
                 if ( '' !== $fk && file_exists( $upload_dir . '/' . $fk ) ) {
@@ -9586,11 +10004,11 @@ class Recruitment_Database {
                     e.ASSESSMENT_STAGE
                 FROM HRS_PSY_PROCTOR_EVENTS e
                 JOIN HRS_PSY_PROCTOR_SESSIONS s ON e.SESSION_ID = s.SESSION_ID
-                WHERE s.KANDIDAT_ID = :cid 
+                WHERE s.KANDIDAT_ID = :cid AND s.APPLICATION_ID = :application_id
                   AND e.EVENT_TYPE NOT IN (\'IMAGE_ACCESS\', \'REPORT_DOWNLOAD\')
                 ORDER BY e.EVENT_ID ASC
             ';
-            $log_rows = $this->fetch_all( $sql_logs, [ 'cid' => $kandidat_id ] );
+            $log_rows = $this->fetch_all( $sql_logs, [ 'cid' => $kandidat_id, 'application_id' => $application_id ] );
             $event_descriptions = [
                 'IDENTITY_CAPTURE' => 'Pengambilan foto identitas & wajah (Selfie KTP) pada tahap pra-tes.',
                 'TAB_HIDDEN' => 'Peringatan pengawasan: Tab lembar ujian kehilangan fokus atau diminimalkan.',

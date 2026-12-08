@@ -207,7 +207,34 @@ $editing_has_approved_request = $edit_id && recruitment_has_approved_vacancy_req
                 </form>
             <?php else : ?>
                 <div class="daw-vacancies__list-heading"><div><h1>Semua Lowongan</h1><p>Kelola lowongan pekerjaan yang dipublikasikan di portal karier DAW.</p></div><a class="daw-vacancies__create" href="<?= esc_url( $create_url ) ?>"><span aria-hidden="true">+</span> Tambah Lowongan</a></div>
-                <?php if ( isset( $notice_messages[ $notice ] ) ) : ?><p class="daw-vacancies__feedback" role="status"><?= esc_html( $notice_messages[ $notice ] ) ?></p><?php endif; ?>
+                <?php
+                $vacancy_popups = [];
+                if ( isset( $notice_messages[ $notice ] ) ) {
+                    $is_err_notice = ! in_array( $notice, [ 'saved', 'status_updated' ], true );
+                    $vacancy_popups[] = [
+                        'type'    => $is_err_notice ? 'error' : 'success',
+                        'title'   => $is_err_notice ? 'Perhatian Lowongan' : 'Lowongan Diperbarui',
+                        'message' => $notice_messages[ $notice ],
+                    ];
+                }
+                $published_count = count( array_filter( $vacancies, static fn( $item ) => 'published' === $item['status'] ) );
+                $closed_count    = count( array_filter( $vacancies, static fn( $item ) => 'closed' === $item['status'] ) );
+                $archived_count  = count( array_filter( $vacancies, static fn( $item ) => 'archived' === $item['status'] ) );
+                if ( 0 === $published_count && ( $closed_count > 0 || $archived_count > 0 ) ) {
+                    $vacancy_popups[] = [
+                        'type'    => 'warning',
+                        'title'   => 'Tidak Ada Lowongan Publik Aktif',
+                        'message' => sprintf(
+                            'Tidak ada lowongan berstatus Published yang tampil di beranda publik (%d Closed karena melewati deadline, %d Archived karena belum tertaut/sesuai FPTK). Klik Edit pada tab Closed untuk memperpanjang deadline.',
+                            $closed_count,
+                            $archived_count
+                        ),
+                    ];
+                }
+                if ( ! empty( $vacancy_popups ) ) {
+                    echo recruitment_render_notice_popup( $vacancy_popups );
+                }
+                ?>
                 <nav class="daw-vacancies__tabs" aria-label="Filter status lowongan" data-vacancy-tabs>
                     <?php foreach ( [ 'all' => 'Semua Aktif', 'draft' => 'Draft', 'published' => 'Published', 'filled' => 'Terpenuhi', 'closed' => 'Closed', 'archived' => 'Archived' ] as $key => $label ) : ?>
                         <button type="button" class="<?= 'all' === $key ? 'is-active' : '' ?>" data-vacancy-tab="<?= esc_attr( $key ) ?>" aria-pressed="<?= 'all' === $key ? 'true' : 'false' ?>"><?= esc_html( $label ) ?><span><?= esc_html( (string) ( 'all' === $key ? count( $active_vacancies ) : count( array_filter( $vacancies, static fn( $item ) => $item['status'] === $key ) ) ) ) ?></span></button>

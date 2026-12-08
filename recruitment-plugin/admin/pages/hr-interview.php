@@ -51,19 +51,31 @@ foreach ( $departments as $department ) {
 		break;
 	}
 }
+$selected_target_department_id = trim( (string) ( $latest_note['assigned_department_id'] ?? '' ) );
+if ( '' === $selected_target_department_id && '' !== trim( (string) ( $latest_note['department'] ?? '' ) ) ) {
+	foreach ( $departments as $department ) {
+		if ( 0 === strcasecmp( trim( (string) ( $department['name'] ?? '' ) ), trim( (string) $latest_note['department'] ) ) ) {
+			$selected_target_department_id = (string) ( $department['id'] ?? '' );
+			break;
+		}
+	}
+}
+if ( '' === $selected_target_department_id ) {
+	$selected_target_department_id = $selected_department_id;
+}
 $selected_account_id = (string) ( $latest_note['assigned_account_id'] ?? '' );
-if ( $selected_candidate && '' !== $selected_department ) {
-	$department_accounts = array_values(
+if ( ! in_array( $selected_account_id, array_map( static fn ( array $account ): string => (string) $account['id'], $department_accounts ), true ) ) {
+	$selected_account_id = '';
+}
+if ( '' === $selected_account_id && '' !== $selected_target_department_id ) {
+	$target_accounts = array_values(
 		array_filter(
 			$department_accounts,
-			static function ( array $account ) use ( $selected_department_id ): bool {
-				return '' !== $selected_department_id && $selected_department_id === (string) ( $account['department_id'] ?? '' );
-			}
+			static fn ( array $account ): bool => $selected_target_department_id === (string) ( $account['department_id'] ?? '' )
 		)
 	);
-	$matching_account_ids = array_map( static fn ( array $account ): string => (string) $account['id'], $department_accounts );
-	if ( ! in_array( $selected_account_id, $matching_account_ids, true ) ) {
-		$selected_account_id = 1 === count( $department_accounts ) ? (string) $department_accounts[0]['id'] : '';
+	if ( 1 === count( $target_accounts ) ) {
+		$selected_account_id = (string) $target_accounts[0]['id'];
 	}
 }
 $interview_date = (string) ( $latest_note['interview_date'] ?? $selected_candidate['scheduled_interview_date'] ?? current_time( 'Y-m-d' ) );
@@ -92,7 +104,7 @@ $scheduled_interview_date = $scheduled_date_timestamp ? date_i18n( 'j F Y', $sch
 	</header>
 
 	<main class="daw-user-interview__main">
-		<?php if ( 'note_saved' === $notice ) : ?><div class="notice notice-success inline"><p>Catatan wawancara HR berhasil disimpan.</p></div><?php elseif ( 'saved' === $notice ) : ?><div class="notice notice-success inline"><p>Hasil tersimpan. Kandidat telah diteruskan ke Wawancara User dan tidak lagi muncul di daftar Wawancara HR.</p></div><?php elseif ( 'failed' === $notice ) : ?><div class="notice notice-success inline"><p>Hasil tersimpan. Kandidat tidak dilanjutkan dan tidak lagi muncul di daftar Wawancara HR.</p></div><?php elseif ( 'save_error' === $notice ) : ?><div class="notice notice-error inline" role="alert"><p>Keputusan belum tersimpan. Kandidat masih berada di Wawancara HR. Pastikan departemen tujuan dan akun User Department yang dipilih cocok. Jika Oracle melaporkan skema belum tersedia, pastikan migrasi 016 lalu 017 sudah diterapkan pada schema yang sama.</p></div><?php endif; ?>
+		<?php if ( 'note_saved' === $notice ) : ?><div class="notice notice-success inline"><p>Catatan wawancara HR berhasil disimpan.</p></div><?php elseif ( 'saved' === $notice ) : ?><div class="notice notice-success inline"><p>Hasil tersimpan. Kandidat telah diteruskan ke Wawancara User dan tidak lagi muncul di daftar Wawancara HR.</p></div><?php elseif ( 'failed' === $notice ) : ?><div class="notice notice-success inline"><p>Hasil tersimpan. Kandidat tidak dilanjutkan dan tidak lagi muncul di daftar Wawancara HR.</p></div><?php elseif ( 'save_error' === $notice ) : ?><div class="notice notice-error inline" role="alert"><p>Keputusan belum tersimpan. Kandidat masih berada di Wawancara HR. Pastikan departemen penempatan dan akun aktif cocok, serta migrasi Oracle 016, 017, dan 024 sudah diterapkan pada schema yang sama.</p></div><?php endif; ?>
 		<?php if ( $load_error ) : ?><div class="notice notice-error inline" role="alert"><p>Data wawancara HR, akun tujuan, atau riwayat catatan tidak dapat dimuat dari Oracle. Periksa penerapan migrasi database yang diperlukan.</p></div><?php endif; ?>
 
 		<?php if ( $selected_candidate ) : ?>
@@ -122,7 +134,7 @@ $scheduled_interview_date = $scheduled_date_timestamp ? date_i18n( 'j F Y', $sch
 				<div class="daw-hr-interview__detail-content">
 					<section class="daw-hr-interview__card" aria-labelledby="hr-notes-title">
 						<h2 id="hr-notes-title">Catatan Wawancara HR</h2>
-						<form class="daw-hr-interview__form" method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" data-hr-interview-form data-hr-department-id="<?= esc_attr( $selected_department_id ) ?>">
+						<form class="daw-hr-interview__form" method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" data-hr-interview-form data-hr-vacancy-department-id="<?= esc_attr( $selected_department_id ) ?>">
 							<input type="hidden" name="action" value="daw_save_hr_interview">
 							<input type="hidden" name="application_id" value="<?= esc_attr( (string) $application_id ) ?>">
 							<?php wp_nonce_field( 'daw_save_hr_interview_' . $application_id ); ?>
@@ -185,11 +197,18 @@ $scheduled_interview_date = $scheduled_date_timestamp ? date_i18n( 'j F Y', $sch
 
 							<fieldset class="daw-hr-interview__department">
 								<legend>REKOMENDASI DEPARTEMEN</legend>
-								<p>Departemen tujuan mengikuti departemen pada lowongan. Pilih akun User Department aktif dalam departemen tersebut.</p>
+								<p>Departemen lowongan adalah tujuan utama. Jika perlu mengalihkan kandidat ke departemen lain, pilih departemen tujuan dan isi alasannya. Hanya akun User Department aktif yang dapat dipilih.</p>
 								<div class="daw-hr-interview__form-grid">
 									<label>Departemen Lowongan
 										<input type="text" value="<?= esc_attr( '' !== $selected_department ? $selected_department : 'Belum diatur pada lowongan' ) ?>" readonly>
-										<input type="hidden" name="department_name" value="<?= esc_attr( $selected_department ) ?>">
+									</label>
+									<label>Departemen Penempatan
+										<select name="target_department_id" data-hr-department>
+											<option value="0">Pilih departemen...</option>
+											<?php foreach ( $departments as $department ) : ?>
+												<option value="<?= esc_attr( (string) $department['id'] ) ?>" <?= selected( $selected_target_department_id, (string) $department['id'], false ) ?>><?= esc_html( (string) $department['name'] ) ?></option>
+											<?php endforeach; ?>
+										</select>
 									</label>
 									<label>User Department
 										<select name="department_account_id" data-hr-account>
@@ -201,9 +220,9 @@ $scheduled_interview_date = $scheduled_date_timestamp ? date_i18n( 'j F Y', $sch
 										</select>
 									</label>
 								</div>
-								<p class="daw-hr-interview__routing-status" data-hr-routing-status role="status">Tujuan harus cocok dengan departemen lowongan dan akun penerima yang dipilih.</p>
-								<label>Catatan Rekomendasi
-									<textarea name="department_notes" rows="2" maxlength="1000" placeholder="Alasan rekomendasi ke departemen ini..."><?= esc_textarea( (string) ( $latest_note['department_notes'] ?? '' ) ) ?></textarea>
+								<p class="daw-hr-interview__routing-status" data-hr-routing-status role="status">Pilih departemen penempatan dan akun aktif di departemen tersebut.</p>
+								<label>Alasan Rekomendasi / Pengalihan
+									<textarea name="department_notes" data-hr-department-reason rows="2" maxlength="1000" placeholder="Wajib diisi jika departemen penempatan berbeda dari departemen lowongan..."><?= esc_textarea( (string) ( $latest_note['department_notes'] ?? '' ) ) ?></textarea>
 								</label>
 							</fieldset>
 							<button type="submit" class="daw-hr-interview__forward" data-hr-forward disabled>Simpan Keputusan &amp; Arahkan ke Departemen</button>
@@ -256,42 +275,61 @@ $scheduled_interview_date = $scheduled_date_timestamp ? date_i18n( 'j F Y', $sch
 <script>
 document.querySelectorAll('[data-hr-interview-form]').forEach((form) => {
 	const accountSelect = form.querySelector('[data-hr-account]');
+	const departmentSelect = form.querySelector('[data-hr-department]');
+	const reasonInput = form.querySelector('[data-hr-department-reason]');
 	const decisionInputs = form.querySelectorAll('input[name="decision"]');
 	const forwardButton = form.querySelector('[data-hr-forward]');
 	const routingStatus = form.querySelector('[data-hr-routing-status]');
 	const intentInput = form.querySelector('[data-hr-intent]');
 	const saveNoteButton = form.querySelector('[data-hr-save-note]');
-	if (!accountSelect || !forwardButton || !intentInput || !saveNoteButton) return;
+	if (!accountSelect || !departmentSelect || !forwardButton || !intentInput || !saveNoteButton) return;
 
 	const updateDecision = () => {
 		const decision = form.querySelector('input[name="decision"]:checked')?.value || '';
+		const selectedDepartmentId = departmentSelect.value;
+		const vacancyDepartmentId = form.dataset.hrVacancyDepartmentId || '';
+		let targetAccountCount = 0;
+		Array.from(accountSelect.options).forEach((option) => {
+			if (option.value === '0' || !option.dataset.departmentId) return;
+			const isInSelectedDepartment = option.dataset.departmentId === selectedDepartmentId;
+			if (isInSelectedDepartment) targetAccountCount += 1;
+			option.hidden = !isInSelectedDepartment;
+			option.disabled = !isInSelectedDepartment;
+		});
+		if (accountSelect.value !== '0' && accountSelect.selectedOptions[0]?.dataset.departmentId !== selectedDepartmentId) {
+			accountSelect.value = '0';
+		}
 		const selectedAccount = accountSelect.selectedOptions[0];
-		const selectedDepartmentId = form.dataset.hrDepartmentId || '';
 		const recipientSelected = Boolean(
 			selectedDepartmentId
+			&& selectedDepartmentId !== '0'
 			&& accountSelect.value !== '0'
 			&& selectedAccount?.dataset.departmentId === selectedDepartmentId
 		);
-		forwardButton.disabled = 'fail' === decision ? false : !recipientSelected;
+		const hasOverrideReason = selectedDepartmentId === vacancyDepartmentId || Boolean(reasonInput?.value.trim());
+		if (reasonInput) reasonInput.required = 'pass' === decision && selectedDepartmentId !== vacancyDepartmentId;
+		forwardButton.disabled = 'fail' === decision ? false : !recipientSelected || !hasOverrideReason;
 		forwardButton.textContent = 'fail' === decision
 			? 'Simpan Keputusan Wawancara HR'
 			: 'Simpan Keputusan & Arahkan ke Departemen';
 		if (routingStatus) {
 			routingStatus.textContent = 'fail' === decision
 				? 'Keputusan tidak lolos tidak memerlukan tujuan User Department.'
-				: recipientSelected
+				: recipientSelected && hasOverrideReason
 					? 'Siap diteruskan ke Wawancara User setelah tombol ditekan.'
-					: !selectedDepartmentId
-						? 'Lowongan belum memiliki departemen yang cocok dengan data Oracle; kandidat tidak dapat diteruskan.'
-						: selectedAccount && accountSelect.value !== '0' && selectedAccount.dataset.departmentId !== selectedDepartmentId
-							? 'Akun yang dipilih bukan bagian dari departemen lowongan.'
-							: accountSelect.options.length <= 1
-								? 'Belum ada akun User Department aktif untuk departemen lowongan ini.'
-								: 'Pilih akun User Department pada departemen lowongan untuk mengaktifkan tombol pengarah.';
+					: !selectedDepartmentId || selectedDepartmentId === '0'
+						? 'Pilih departemen penempatan.'
+						: !hasOverrideReason
+							? 'Isi alasan wajib untuk penempatan yang berbeda dari departemen lowongan.'
+							: targetAccountCount === 0
+								? 'Belum ada akun User Department aktif di departemen penempatan ini.'
+								: 'Pilih akun aktif pada departemen penempatan.';
 		}
 	};
 
+	departmentSelect.addEventListener('change', updateDecision);
 	accountSelect.addEventListener('change', updateDecision);
+	reasonInput?.addEventListener('input', updateDecision);
 	decisionInputs.forEach((input) => input.addEventListener('change', updateDecision));
 	form.addEventListener('submit', (event) => {
 		const submitter = event.submitter;
@@ -301,9 +339,10 @@ document.querySelectorAll('[data-hr-interview-form]').forEach((form) => {
 		}
 
 		const decision = form.querySelector('input[name="decision"]:checked')?.value || 'pass';
-		const selectedDepartmentId = form.dataset.hrDepartmentId || '';
+		const selectedDepartmentId = departmentSelect.value;
 		const selectedAccountDepartmentId = accountSelect.selectedOptions[0]?.dataset.departmentId || '';
-		if (!decision || ('pass' === decision && (accountSelect.value === '0' || selectedAccountDepartmentId !== selectedDepartmentId))) {
+		const hasOverrideReason = selectedDepartmentId === (form.dataset.hrVacancyDepartmentId || '') || Boolean(reasonInput?.value.trim());
+		if (!decision || ('pass' === decision && (accountSelect.value === '0' || selectedAccountDepartmentId !== selectedDepartmentId || !hasOverrideReason))) {
 			event.preventDefault();
 			updateDecision();
 			return;

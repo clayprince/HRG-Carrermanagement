@@ -866,14 +866,19 @@ class Recruitment_Admin {
 
 		$application_id = absint( $_POST['application_id'] ?? 0 );
 		check_admin_referer( 'daw_assign_user_department_' . $application_id );
+		$department_id = absint( $_POST['department_id'] ?? 0 );
 		$department_account_id = absint( $_POST['department_account_id'] ?? 0 );
+		$reason = isset( $_POST['reason'] ) && is_scalar( $_POST['reason'] )
+			? sanitize_textarea_field( wp_unslash( (string) $_POST['reason'] ) )
+			: '';
 		$user = wp_get_current_user();
 		$interviewer = sanitize_text_field( (string) ( $user->display_name ?: $user->user_login ) );
 		$assignment = ( new Recruitment_Database() )->assign_application_to_user_department(
 			(string) $application_id,
+			$department_id,
 			$department_account_id,
 			$interviewer,
-			''
+			$reason
 		);
 		if ( empty( $assignment['success'] ) ) {
 			wp_die( esc_html( $assignment['error'] ?? 'Penugasan Wawancara User gagal disimpan.' ) );
@@ -926,9 +931,9 @@ class Recruitment_Admin {
 		$recommendation = isset( $_POST['recommendation'] ) && is_scalar( $_POST['recommendation'] )
 			? sanitize_text_field( wp_unslash( (string) $_POST['recommendation'] ) )
 			: '';
-		$department_name = isset( $_POST['department_name'] ) && is_scalar( $_POST['department_name'] )
-			? sanitize_text_field( wp_unslash( (string) $_POST['department_name'] ) )
-			: '';
+		$department_id = isset( $_POST['target_department_id'] ) && is_scalar( $_POST['target_department_id'] )
+			? absint( wp_unslash( (string) $_POST['target_department_id'] ) )
+			: 0;
 		$notes = isset( $_POST['notes'] ) && is_scalar( $_POST['notes'] )
 			? sanitize_textarea_field( wp_unslash( (string) $_POST['notes'] ) )
 			: '';
@@ -947,22 +952,25 @@ class Recruitment_Admin {
 				$recommendation,
 				$interviewer,
 				$notes,
-				$department_name,
+				$department_id,
 				$department_account_id,
 				$department_notes
 			);
 		} elseif ( in_array( $intent, [ 'pass', 'fail' ], true ) ) {
+			$current_user = wp_get_current_user();
+			$changed_by = sanitize_text_field( (string) ( $current_user->display_name ?: $current_user->user_login ) );
 			$save_result = $database->save_hr_interview_result(
 				(string) $application_id,
 				$result,
+				$department_id,
 				$department_account_id,
 				$interviewer,
 				$notes,
 				$interview_date,
 				$rating,
 				$recommendation,
-				$department_name,
-				$department_notes
+				$department_notes,
+				$changed_by
 			);
 		} else {
 			wp_die( esc_html__( 'Aksi wawancara HR tidak valid.', 'recruitment-plugin' ) );
@@ -1077,15 +1085,60 @@ class Recruitment_Admin {
 		];
 
 		$database = new Recruitment_Database();
-		$result = $database->save_offline_psychotest_score(
-			$candidate_id,
-			$total_score,
-			$subtests,
-			$recommendation,
-			$notes,
-			$test_date,
-			$evaluator
-		);
+		$application_profile = $database->get_admin_application_profile( (string) $application_id );
+		$application = is_array( $application_profile['application'] ?? null ) ? $application_profile['application'] : [];
+		if ( ! $application_profile || absint( $application['applicant_id'] ?? 0 ) !== $candidate_id ) {
+			$result = [ 'success' => false, 'error' => 'Lamaran tidak dapat diverifikasi untuk kandidat ini.' ];
+		} else {
+			$profile_details = is_array( $application_profile['profile']['profile_details'] ?? null )
+				? $application_profile['profile']['profile_details']
+				: [];
+			$candidate_profile_id = absint( $application['candidate_id'] ?? 0 );
+			$offline_data = $profile_details['offline_psychotest_by_application'][ (string) $application_id ] ?? null;
+			if ( empty( $offline_data ) && $candidate_profile_id > 0 ) {
+				$offline_data = $database->get_offline_psychotest_score( $candidate_profile_id, $application_id );
+			}
+			$attendance = $database->get_psychotest_attendance( (string) $candidate_id, (string) $application_id );
+			$breakdown = $candidate_profile_id > 0
+				? $database->get_candidate_psychotest_score_breakdown( $candidate_profile_id, $application_id )
+				: [];
+			$online_summary = $profile_details['online_psychotest_by_application'][ (string) $application_id ] ?? null;
+			$has_online_evidence = ! empty( recruitment_get_psychotest_result_ids_for_application( $candidate_profile_id, $application_id ) )
+				|| ( is_array( $online_summary ) && ! empty( $online_summary ) )
+				|| ( ! empty( $breakdown['has_data'] ) && empty( $breakdown['is_offline'] ) );
+			$has_offline_evidence = is_array( $offline_data ) && ! empty( $offline_data );
+			$has_offline_attendance = ! empty( $attendance['confirmed'] );
+			$psychotest_settings = (array) get_option( 'recruitment_psychotest_settings', [] );
+			$saved_mode = strtolower( trim( (string) ( $profile_details['psychotest_mode_by_application'][ (string) $application_id ] ?? '' ) ) );
+			$mode_fallback = in_array( $saved_mode, [ 'online', 'offline' ], true )
+				? $saved_mode
+				: (string) ( $psychotest_settings['mode'] ?? 'offline' );
+			$psychotest_mode = recruitment_resolve_psychotest_mode(
+				$mode_fallback,
+				$has_online_evidence,
+				$has_offline_evidence || $has_offline_attendance
+			);
+
+			if ( 'offline' !== $psychotest_mode ) {
+				$error = 'online' === $psychotest_mode
+					? 'Lamaran ini terdeteksi mengikuti psikotes online. Input nilai manual ditolak.'
+					: ( 'conflict' === $psychotest_mode
+						? 'Data psikotes online dan offline bertentangan. Periksa data lamaran sebelum menyimpan nilai.'
+						: 'Metode psikotes belum dapat dipastikan. Periksa pengaturan dan kehadiran terlebih dahulu.' );
+				$result = [ 'success' => false, 'error' => $error ];
+			} else {
+				$result = $database->save_offline_psychotest_score(
+					$candidate_id,
+					$application_id,
+					$total_score,
+					$subtests,
+					$recommendation,
+					$notes,
+					$test_date,
+					$evaluator
+				);
+			}
+		}
 
 		$redirect_args = [
 			'page' => 'recruitment-applicants',
@@ -1331,9 +1384,15 @@ class Recruitment_Admin {
 		}
 		check_admin_referer( 'daw_save_email_settings' );
 
+		$smtp_host = sanitize_text_field( wp_unslash( $_POST['smtp_host'] ?? 'smtp.gmail.com' ) );
+		if ( is_email( $smtp_host ) ) {
+			wp_safe_redirect( add_query_arg( [ 'page' => 'recruitment-settings', 'section' => 'email', 'save_result' => 'invalid_host' ], admin_url( 'admin.php' ) ) );
+			exit;
+		}
+
 		$settings = [
 			'is_enabled'      => ! empty( $_POST['is_enabled'] ) ? '1' : '0',
-			'smtp_host'       => sanitize_text_field( wp_unslash( $_POST['smtp_host'] ?? 'smtp.gmail.com' ) ),
+			'smtp_host'       => $smtp_host,
 			'smtp_port'       => absint( $_POST['smtp_port'] ?? 587 ),
 			'smtp_encryption' => sanitize_key( wp_unslash( $_POST['smtp_encryption'] ?? 'tls' ) ),
 			'smtp_auth'       => ! empty( $_POST['smtp_auth'] ) ? '1' : '0',
@@ -1349,8 +1408,17 @@ class Recruitment_Admin {
 		}
 
 		update_option( 'recruitment_email_settings', $settings, false );
+		$saved_settings = (array) get_option( 'recruitment_email_settings', [] );
+		$settings_saved = true;
+		foreach ( $settings as $key => $value ) {
+			if ( ! array_key_exists( $key, $saved_settings ) || (string) $saved_settings[ $key ] !== (string) $value ) {
+				$settings_saved = false;
+				break;
+			}
+		}
 
-		wp_safe_redirect( add_query_arg( [ 'page' => 'recruitment-settings', 'section' => 'email', 'updated' => '1' ], admin_url( 'admin.php' ) ) );
+		$result = $settings_saved ? [ 'updated' => '1' ] : [ 'save_result' => 'failed' ];
+		wp_safe_redirect( add_query_arg( array_merge( [ 'page' => 'recruitment-settings', 'section' => 'email' ], $result ), admin_url( 'admin.php' ) ) );
 		exit;
 	}
 
@@ -1481,28 +1549,30 @@ class Recruitment_Admin {
 
 		$database = new Recruitment_Database();
 		if ( $application_id < 1 ) {
-			$candidate_apps = $database->get_applicant_applications( (string) $candidate_id );
-			if ( ! empty( $candidate_apps ) ) {
-				$chosen_app = $candidate_apps[0];
-				foreach ( $candidate_apps as $c_app ) {
-					if ( 'PSIKOTES' === strtoupper( (string) ( $c_app['status'] ?? '' ) ) ) {
-						$chosen_app = $c_app;
-						break;
-					}
-				}
-				$application_id = absint( $chosen_app['id'] ?? 0 );
-			}
+			wp_die( esc_html__( 'Pilih lamaran tertentu sebelum mengunduh laporan psikotes offline.', 'recruitment-plugin' ), '', [ 'response' => 409 ] );
 		}
-		$report = $application_id > 0 ? $database->get_admin_application_profile( (string) $application_id ) : null;
+		$report = $database->get_admin_application_profile( (string) $application_id );
+		if ( $database->has_error() ) {
+			wp_die( esc_html__( 'Data lamaran tidak dapat dibaca dari Oracle.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
+		}
 		$profile = $database->get_admin_applicant( (string) $candidate_id );
+		$resolved_candidate_id = absint( $profile['profile_id'] ?? 0 );
+		if (
+			! is_array( $report )
+			|| ! is_array( $profile )
+			|| $resolved_candidate_id < 1
+			|| $resolved_candidate_id !== absint( $report['application']['candidate_id'] ?? 0 )
+		) {
+			wp_die( esc_html__( 'Kandidat tidak cocok dengan lamaran laporan.', 'recruitment-plugin' ), '', [ 'response' => 404 ] );
+		}
 
 		if ( ! is_array( $profile ) || empty( $profile['name'] ) ) {
 			wp_die( esc_html__( 'Data kandidat tidak ditemukan.', 'recruitment-plugin' ), '', [ 'response' => 404 ] );
 		}
 
-		$offline_score = $profile['profile_details']['offline_psychotest'] ?? null;
-		if ( empty( $offline_score ) ) {
-			$offline_score = $database->get_offline_psychotest_score( $candidate_id );
+		$offline_score = $database->get_offline_psychotest_score( $resolved_candidate_id, $application_id );
+		if ( $database->has_error() ) {
+			wp_die( esc_html__( 'Nilai psikotes offline tidak dapat dibaca dari Oracle.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
 		}
 
 		if ( empty( $offline_score ) || empty( $offline_score['score_total'] ) ) {
@@ -1680,8 +1750,8 @@ class Recruitment_Admin {
 	}
 
 	public function handle_download_assessment_report(): void {
-		if ( ! current_user_can( 'manage_recruitment' ) && ! current_user_can( 'manage_options' ) && ! current_user_can( 'manage_user_department' ) ) {
-			wp_die( esc_html__( 'Anda tidak memiliki izin untuk mengunduh laporan asesmen.', 'recruitment-plugin' ), '', [ 'response' => 403 ] );
+		if ( ! current_user_can( 'manage_recruitment' ) && ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'Anda tidak memiliki izin untuk mengunduh laporan asesmen. Fitur ini hanya dapat diakses oleh HR.', 'recruitment-plugin' ), '', [ 'response' => 403 ] );
 		}
 
 		$candidate_id = absint( $_POST['candidate_id'] ?? $_GET['candidate_id'] ?? 0 );
@@ -1691,19 +1761,32 @@ class Recruitment_Admin {
 		$database = new Recruitment_Database();
 		if ( $application_id < 1 ) {
 			$candidate_apps = $database->get_applicant_applications( (string) $candidate_id );
-			if ( ! empty( $candidate_apps ) ) {
-				$chosen_app = $candidate_apps[0];
-				foreach ( $candidate_apps as $c_app ) {
-					if ( 'PSIKOTES' === strtoupper( (string) ( $c_app['status'] ?? '' ) ) ) {
-						$chosen_app = $c_app;
-						break;
-					}
-				}
-				$application_id = absint( $chosen_app['id'] ?? 0 );
+			if ( $database->has_error() ) {
+				wp_die( esc_html__( 'Daftar lamaran kandidat tidak dapat dibaca dari Oracle.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
+			}
+			$psychotest_apps = array_values(
+				array_filter(
+					$candidate_apps,
+					static fn ( array $application ): bool => 'PSIKOTES' === strtoupper( (string) ( $application['status'] ?? '' ) )
+				)
+			);
+			$candidate_apps = 1 === count( $psychotest_apps ) ? $psychotest_apps : $candidate_apps;
+			if ( 1 !== count( $candidate_apps ) ) {
+				wp_die( esc_html__( 'Pilih lamaran tertentu sebelum mengunduh laporan asesmen.', 'recruitment-plugin' ), '', [ 'response' => 409 ] );
+			}
+			$application_id = absint( $candidate_apps[0]['id'] ?? 0 );
+			if ( $application_id < 1 ) {
+				wp_die( esc_html__( 'Lamaran untuk laporan asesmen tidak valid.', 'recruitment-plugin' ), '', [ 'response' => 404 ] );
 			}
 		}
 		$report = $application_id > 0 ? $database->get_admin_application_profile( (string) $application_id ) : null;
+		if ( $database->has_error() ) {
+			wp_die( esc_html__( 'Data lamaran tidak dapat dibaca dari Oracle.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
+		}
 		$resolved_kandidat_id = absint( $report['application']['candidate_id'] ?? 0 );
+		if ( ! is_array( $report ) || $resolved_kandidat_id < 1 || $resolved_kandidat_id !== $candidate_id ) {
+			wp_die( esc_html__( 'Kandidat tidak cocok dengan lamaran laporan.', 'recruitment-plugin' ), '', [ 'response' => 404 ] );
+		}
 		$profile = $database->get_admin_applicant( (string) ( $resolved_kandidat_id > 0 ? $resolved_kandidat_id : $candidate_id ) );
 
 		if ( ( ! is_array( $profile ) || empty( $profile['name'] ) ) && ! empty( $report['profile']['name'] ) ) {
@@ -1716,7 +1799,14 @@ class Recruitment_Admin {
 		}
 
 		$score_target_id = absint( $profile['profile_id'] ?? $resolved_kandidat_id ?: $candidate_id );
-		$breakdown = $database->get_candidate_psychotest_score_breakdown( $score_target_id );
+		$breakdown = $database->get_candidate_psychotest_score_breakdown( $score_target_id, $application_id );
+		if ( empty( $breakdown['has_data'] ) ) {
+			wp_die(
+				esc_html__( 'Belum ada hasil psikotes yang terhubung ke lamaran ini. Data lama tanpa ID lamaran tidak dapat dimasukkan karena pemiliknya tidak bisa dipastikan.', 'recruitment-plugin' ),
+				'',
+				[ 'response' => 409 ]
+			);
+		}
 
 		require_once __DIR__ . '/../services/class-assessment-report-generator.php';
 		$generator = new Recruitment_Assessment_Report_Generator();
@@ -1920,7 +2010,10 @@ class Recruitment_Admin {
 			'Rekomendasi User' => $application['user_recommendation'] ?? '',
 			'Catatan User' => $application['user_interview_notes'] ?? '',
 		];
-		$offline_psiko = is_array( $details['offline_psychotest'] ?? null ) ? $details['offline_psychotest'] : [];
+		$application_id = absint( $application['application_id'] ?? $application['id'] ?? 0 );
+		$offline_psiko = $application_id > 0 && is_array( $details['offline_psychotest_by_application'][ (string) $application_id ] ?? null )
+			? $details['offline_psychotest_by_application'][ (string) $application_id ]
+			: [];
 		if ( ! empty( $offline_psiko ) ) {
 			if ( ! empty( $offline_psiko['score_iq'] ) ) {
 				$stage_results['Nilai IQ (Offline)'] = $offline_psiko['score_iq'];

@@ -1448,6 +1448,69 @@
   object-fit: cover;
   width: 96px;
 }
+.daw-profile__photo-review {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+  min-height: 72px;
+}
+.daw-profile__photo-upload .daw-profile__photo-preview {
+  border: 1px solid var(--daw-border);
+  height: 72px;
+  width: 72px;
+}
+.daw-profile__photo-preview[hidden] {
+  display: none;
+}
+.daw-profile__photo-status {
+  color: var(--daw-gray);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.daw-profile__photo-status[data-state="checking"] {
+  color: #8a5a00;
+}
+.daw-profile__photo-status[data-state="accepted"] {
+  color: #087443;
+}
+.daw-profile__photo-status[data-state="rejected"] {
+  background: #fef2f2;
+  border-radius: 5px;
+  color: #b42318;
+  padding: 5px 8px;
+}
+.daw-profile__document-status,
+.daw-profile__upload-summary {
+  color: var(--daw-gray);
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.daw-profile__document-status[data-state="checking"],
+.daw-profile__upload-summary[data-state="checking"],
+.daw-profile__document-status[data-state="missing"],
+.daw-profile__upload-summary[data-state="missing"] {
+  color: #8a5a00;
+}
+.daw-profile__document-status[data-state="accepted"],
+.daw-profile__upload-summary[data-state="accepted"] {
+  color: #087443;
+}
+.daw-profile__document-status[data-state="rejected"],
+.daw-profile__upload-summary[data-state="rejected"] {
+  background: #fef2f2;
+  border-radius: 5px;
+  color: #b42318;
+  padding: 5px 8px;
+}
+.daw-profile__upload-summary {
+  margin: 12px 0 0;
+}
 .daw-profile__identity-photo {
   border-radius: 50%;
   flex: 0 0 54px;
@@ -8481,3 +8544,38 @@ body:has(.daw-recruitment) main.daw-account__main--profile {
   border-radius: 8px;
   text-decoration: none;
 }
+
+/* Unified Dismissible Pop-up Card Notices */
+.daw-notice-popup { font-family: inherit; z-index: 100100; }
+.daw-notice-popup--modal { align-items: center; display: flex; inset: 0; justify-content: center; padding: 20px; position: fixed; }
+.daw-notice-popup--toast { max-width: 420px; position: fixed; right: 20px; top: 24px; width: calc(100% - 32px); }
+.daw-notice-popup__backdrop { background: rgba(15, 23, 42, 0.45); inset: 0; position: fixed; }
+.daw-notice-popup__card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: 0 20px 40px -12px rgba(15, 23, 42, 0.25); max-width: 480px; overflow: hidden; position: relative; transition: opacity 0.18s ease, transform 0.18s ease; width: 100%; z-index: 1; }
+.daw-notice-popup.is-closing .daw-notice-popup__card { opacity: 0; transform: translateY(-6px); }
+.daw-notice-popup__header { align-items: flex-start; border-bottom: 1px solid #f1f5f9; display: flex; gap: 12px; justify-content: space-between; padding: 14px 18px; }
+.daw-notice-popup__title-wrap { align-items: center; display: flex; gap: 12px; }
+.daw-notice-popup__icon { align-items: center; border-radius: 50%; display: inline-flex; flex: 0 0 34px; font-size: 16px; font-weight: 800; height: 34px; justify-content: center; width: 34px; }
+.daw-notice-popup--error .daw-notice-popup__icon { background: #fee2e2; color: #b91c1c; }
+.daw-notice-popup--warning .daw-notice-popup__icon { background: #fef3c7; color: #b45309; }
+.daw-notice-popup--success .daw-notice-popup__icon { background: #dcfce7; color: #15803d; }
+.daw-notice-popup--info .daw-notice-popup__icon { background: #dbeafe; color: #1d4ed8; }
+.daw-notice-popup__badge { display: block; font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.daw-notice-popup--error .daw-notice-popup__badge { color: #b91c1c; }
+.daw-notice-popup--warning .daw-notice-popup__badge { color: #b45309; }
+.daw-notice-popup--success .daw-notice-popup__badge { color: #15803d; }
+.daw-notice-popup--info .daw-notice-popup__badge { color: #1d4ed8; }
+.daw-notice-popup__title { color: #0f172a; font-size: 15px; font-weight: 700; margin: 2px 0 0; }
+.daw-notice-popup__close-x { background: transparent; border: 0; border-radius: 6px; color: #64748b; cursor: pointer; font-size: 22px; line-height: 1; padding: 2px 6px; }
+.daw-notice-popup__close-x:hover { background: #f1f5f9; color: #0f172a; }
+.daw-notice-popup__body { color: #334155; font-size: 13.5px; line-height: 1.55; padding: 14px 18px; }
+.daw-notice-popup__single { margin: 0; }
+.daw-notice-popup__list { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.daw-notice-popup__item { align-items: flex-start; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; display: flex; gap: 8px; padding: 8px 10px; }
+.daw-notice-popup__item-tag { border-radius: 4px; font-size: 10.5px; font-weight: 700; padding: 2px 6px; text-transform: uppercase; white-space: nowrap; }
+.daw-notice-popup__item--error .daw-notice-popup__item-tag { background: #fee2e2; color: #b91c1c; }
+.daw-notice-popup__item--warning .daw-notice-popup__item-tag { background: #fef3c7; color: #b45309; }
+.daw-notice-popup__item--success .daw-notice-popup__item-tag { background: #dcfce7; color: #15803d; }
+.daw-notice-popup__item--info .daw-notice-popup__item-tag { background: #dbeafe; color: #1d4ed8; }
+.daw-notice-popup__footer { background: #f8fafc; border-top: 1px solid #f1f5f9; display: flex; justify-content: flex-end; padding: 10px 18px; }
+.daw-notice-popup__close-btn { background: #0f172a; border: 0; border-radius: 6px; color: #fff; cursor: pointer; font-size: 12.5px; font-weight: 600; padding: 7px 16px; }
+.daw-notice-popup__close-btn:hover { background: #334155; }

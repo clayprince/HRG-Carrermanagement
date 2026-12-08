@@ -24,7 +24,16 @@ $messages = [
     'invalid_work_experiences' => 'Lengkapi semua kolom pengalaman kerja yang sudah mulai diisi, atau hapus baris pengalaman yang kosong.',
     'invalid_family_members' => 'Lengkapi semua kolom anggota keluarga yang sudah mulai diisi, atau hapus baris yang kosong.',
     'invalid_application_answers' => 'Periksa kembali jawaban administrasi lamaran. Pastikan setiap isian berupa teks yang valid dan tidak lebih dari 10.000 karakter.',
-    'invalid_upload' => 'Foto dan CV wajib tersedia. Periksa jenis file, batas 5 MB per file, dan batas total unggahan 6 MB.',
+    'missing_profile_photo' => 'Foto profil wajib tersedia.',
+    'missing_resume' => 'CV wajib tersedia.',
+    'upload_failed_profile_photo' => 'Unggahan foto profil tidak diterima server. Pilih ulang file JPG atau PNG maksimal 5 MB.',
+    'upload_failed_resume' => 'Unggahan CV tidak diterima server. Pilih ulang file PDF, DOC, atau DOCX maksimal 10 MB.',
+    'upload_failed_portfolio' => 'Unggahan portofolio tidak diterima server. Pilih ulang file dengan format yang didukung maksimal 10 MB.',
+    'invalid_profile_photo' => 'Foto profil ditolak. Pastikan isi file benar-benar JPG atau PNG dan ukurannya maksimal 5 MB.',
+    'invalid_resume' => 'CV ditolak. Pastikan formatnya PDF, DOC, atau DOCX dan ukurannya maksimal 10 MB.',
+    'invalid_portfolio' => 'Portofolio ditolak. Pastikan formatnya PDF, DOC, DOCX, JPG, atau PNG dan ukurannya maksimal 10 MB.',
+    'upload_total_too_large' => 'Total ukuran foto profil, CV, dan portofolio melebihi 25 MB. Kurangi ukuran file lalu pilih ulang dokumennya.',
+    'invalid_upload' => 'Periksa unggahan dokumen. Foto profil maksimal 5 MB; CV dan portofolio maksimal 10 MB per file; total unggahan maksimal 25 MB.',
     'upload_storage_failed' => 'Dokumen belum dapat disimpan dengan aman. Silakan coba kembali.',
     'email_exists' => 'Email tersebut sudah digunakan akun lain.',
     'password_updated' => 'Password berhasil diperbarui.',
@@ -84,9 +93,21 @@ if ( ! $preview && ! $editing ) {
         </header>
 
         <?php if ( $preview ) : ?><div class="daw-account__preview-note">Mode preview: data tidak diambil atau disimpan ke Oracle.</div><?php endif; ?>
-        <?php if ( $profile_saved ) : ?><div class="daw-account__success" role="status">Profil berhasil disimpan.</div><?php endif; ?>
-        <?php if ( isset( $messages[ $notice ] ) ) : ?><div class="daw-account__alert" role="alert"><?= esc_html( $messages[ $notice ] ) ?></div><?php endif; ?>
-        <?php if ( $profile_details_error ) : ?><div class="daw-account__alert" role="alert">Data profil lengkap belum tersedia. Hubungi pengelola agar migrasi database profil pelamar diterapkan sebelum mengubah profil.</div><?php endif; ?>
+        <?php
+        $prof_popups = [];
+        if ( $profile_saved ) {
+            $prof_popups[] = [ 'type' => 'success', 'title' => 'Profil Disimpan', 'message' => 'Profil berhasil disimpan.' ];
+        }
+        if ( isset( $messages[ $notice ] ) ) {
+            $prof_popups[] = [ 'type' => 'error', 'title' => 'Kendala Profil', 'message' => $messages[ $notice ] ];
+        }
+        if ( $profile_details_error ) {
+            $prof_popups[] = [ 'type' => 'warning', 'title' => 'Data Profil Belum Tersedia', 'message' => 'Data profil lengkap belum tersedia. Hubungi pengelola agar migrasi database profil pelamar diterapkan sebelum mengubah profil.' ];
+        }
+        if ( ! empty( $prof_popups ) ) {
+            echo recruitment_render_notice_popup( $prof_popups );
+        }
+        ?>
 
         <?php if ( $editing ) : ?>
             <div class="daw-profile__notice" role="note"><span aria-hidden="true">ⓘ</span><p>Perubahan profil berlaku untuk penggunaan berikutnya dan tidak mengubah snapshot data pada lamaran yang sudah dikirim.</p></div>

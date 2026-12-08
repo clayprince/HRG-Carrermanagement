@@ -841,6 +841,81 @@ function recruitment_get_psychotest_result_ids_for_application( int $candidate_i
     return array_values( array_unique( $result_ids ) );
 }
 
+function recruitment_resolve_psychotest_mode( string $configured_mode, bool $has_online_evidence, bool $has_offline_evidence ): string {
+    if ( $has_online_evidence && $has_offline_evidence ) {
+        return 'conflict';
+    }
+    if ( $has_online_evidence ) {
+        return 'online';
+    }
+    if ( $has_offline_evidence ) {
+        return 'offline';
+    }
+
+    $configured_mode = strtolower( trim( $configured_mode ) );
+    return in_array( $configured_mode, [ 'online', 'offline' ], true ) ? $configured_mode : 'unknown';
+}
+
+/**
+ * Check whether this application has an active or completed online assessment session.
+ *
+ * @param array<int, int> $storage_user_ids
+ */
+function recruitment_has_online_psychotest_activity_for_application( int $candidate_id, int $application_id, array $storage_user_ids = [] ): bool {
+    if ( $candidate_id < 1 || $application_id < 1 ) {
+        return false;
+    }
+    if (
+        function_exists( 'current_user_can' )
+        && ! current_user_can( 'manage_recruitment' )
+        && ! current_user_can( 'manage_options' )
+    ) {
+        return false;
+    }
+
+    $assessment_keys = [
+        'recruitment_iq_assessment',
+        'recruitment_pauli_assessment',
+        'recruitment_personality_assessment',
+    ];
+    $storage_user_ids = array_values(
+        array_unique(
+            array_filter(
+                array_map( 'absint', array_merge( [ $candidate_id ], $storage_user_ids ) )
+            )
+        )
+    );
+
+    foreach ( $storage_user_ids as $storage_user_id ) {
+        foreach ( $assessment_keys as $assessment_key ) {
+            $states = [
+                get_option( recruitment_assessment_option_name( $storage_user_id, $assessment_key, $application_id ), null ),
+            ];
+            if ( function_exists( 'get_user_meta' ) ) {
+                $states[] = get_user_meta( $storage_user_id, $assessment_key . '_' . $application_id, true );
+            }
+
+            foreach ( $states as $state ) {
+                if ( ! recruitment_assessment_state_matches_candidate( $state, $candidate_id, $application_id ) ) {
+                    continue;
+                }
+
+                if ( 'recruitment_personality_assessment' === $assessment_key ) {
+                    foreach ( (array) ( $state['tests'] ?? [] ) as $test ) {
+                        if ( is_array( $test ) && in_array( (string) ( $test['status'] ?? '' ), [ 'active', 'complete' ], true ) ) {
+                            return true;
+                        }
+                    }
+                } elseif ( in_array( (string) ( $state['status'] ?? '' ), [ 'active', 'complete' ], true ) ) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
 function recruitment_get_psychotest_application_id(): int {
     static $is_resolving = false;
     if ( $is_resolving ) {
@@ -1410,10 +1485,6 @@ function recruitment_map_vacancy( $vacancy ): array {
 function recruitment_get_admin_url( string $slug = 'dashboard' ): string {
     $slug = sanitize_key( $slug );
 
-    if ( in_array( $slug, [ 'user-interview', 'vacancies' ], true ) && defined( 'RECRUITMENT_SANDBOX' ) && RECRUITMENT_SANDBOX ) {
-        return add_query_arg( [ 'page' => $slug, 'daw_ui_preview' => '1' ], home_url( '/' ) );
-    }
-
     if ( 'vacancies' === $slug ) {
         return add_query_arg( 'page', 'recruitment-vacancies', admin_url( 'admin.php' ) );
     }
@@ -1820,4 +1891,112 @@ function recruitment_build_status_email_html( string $subject, string $body, str
     </table>
 </body>
 </html>';
+}
+
+/**
+ * Render a unified, dismissible pop-up notice card for admin and public pages.
+ *
+ * @param array<int, array{type?: string, title?: string, message?: string, html?: bool}> $notices
+ * @return string
+ */
+function recruitment_render_notice_popup( array $notices ): string {
+    $items = [];
+    foreach ( $notices as $notice ) {
+        if ( ! is_array( $notice ) ) {
+            continue;
+        }
+        $message = trim( (string) ( $notice['message'] ?? '' ) );
+        if ( '' === $message ) {
+            continue;
+        }
+        $type = strtolower( trim( (string) ( $notice['type'] ?? 'info' ) ) );
+        if ( ! in_array( $type, [ 'error', 'warning', 'success', 'info' ], true ) ) {
+            $type = 'info';
+        }
+        $items[] = [
+            'type'    => $type,
+            'title'   => trim( (string) ( $notice['title'] ?? '' ) ),
+            'message' => $message,
+            'html'    => ! empty( $notice['html'] ),
+        ];
+    }
+
+    if ( empty( $items ) ) {
+        return '';
+    }
+
+    $priority = [ 'error' => 4, 'warning' => 3, 'info' => 2, 'success' => 1 ];
+    $primary_type = 'info';
+    $max_prio = 0;
+    foreach ( $items as $item ) {
+        $p = $priority[ $item['type'] ] ?? 1;
+        if ( $p > $max_prio ) {
+            $max_prio = $p;
+            $primary_type = $item['type'];
+        }
+    }
+
+    $is_modal = in_array( $primary_type, [ 'error', 'warning' ], true );
+    $type_meta = [
+        'error'   => [ 'badge' => 'Terjadi Kesalahan', 'icon' => '!', 'heading' => 'Perhatian — Ada Kesalahan' ],
+        'warning' => [ 'badge' => 'Peringatan', 'icon' => '!', 'heading' => 'Peringatan Sistem' ],
+        'success' => [ 'badge' => 'Berhasil', 'icon' => '✓', 'heading' => 'Berhasil Diproses' ],
+        'info'    => [ 'badge' => 'Informasi', 'icon' => 'i', 'heading' => 'Informasi' ],
+    ];
+    $meta = $type_meta[ $primary_type ];
+    $card_title = '' !== $items[0]['title'] ? $items[0]['title'] : $meta['heading'];
+
+    $list_html = '';
+    foreach ( $items as $item ) {
+        $item_msg = ! empty( $item['html'] )
+            ? wp_kses_post( $item['message'] )
+            : esc_html( $item['message'] );
+        $item_tag = [
+            'error'   => 'Error',
+            'warning' => 'Peringatan',
+            'success' => 'Sukses',
+            'info'    => 'Info',
+        ][ $item['type'] ];
+
+        if ( count( $items ) > 1 ) {
+            $list_html .= '<li class="daw-notice-popup__item daw-notice-popup__item--' . esc_attr( $item['type'] ) . '">'
+                . '<span class="daw-notice-popup__item-tag">' . esc_html( $item_tag ) . '</span>'
+                . '<span>' . $item_msg . '</span>'
+                . '</li>';
+        } else {
+            $list_html .= '<p class="daw-notice-popup__single">' . $item_msg . '</p>';
+        }
+    }
+    if ( count( $items ) > 1 ) {
+        $list_html = '<ul class="daw-notice-popup__list">' . $list_html . '</ul>';
+    }
+
+    $mode_class = $is_modal ? 'daw-notice-popup--modal' : 'daw-notice-popup--toast';
+    $auto_close = $is_modal ? '0' : '6000';
+
+    $html = '<div class="daw-notice-popup ' . esc_attr( $mode_class ) . ' daw-notice-popup--' . esc_attr( $primary_type ) . '" data-daw-notice-popup data-auto-close="' . esc_attr( $auto_close ) . '" role="' . ( $is_modal ? 'alertdialog' : 'status' ) . '" aria-modal="' . ( $is_modal ? 'true' : 'false' ) . '" aria-live="polite">';
+    if ( $is_modal ) {
+        $html .= '<div class="daw-notice-popup__backdrop" data-daw-notice-close></div>';
+    }
+    $html .= '<div class="daw-notice-popup__card">'
+        . '<div class="daw-notice-popup__header">'
+        . '<div class="daw-notice-popup__title-wrap">'
+        . '<span class="daw-notice-popup__icon" aria-hidden="true">' . esc_html( $meta['icon'] ) . '</span>'
+        . '<div>'
+        . '<span class="daw-notice-popup__badge">' . esc_html( $meta['badge'] ) . '</span>'
+        . '<h3 class="daw-notice-popup__title">' . esc_html( $card_title ) . '</h3>'
+        . '</div>'
+        . '</div>'
+        . '<button type="button" class="daw-notice-popup__close-x" data-daw-notice-close aria-label="Tutup notifikasi">&times;</button>'
+        . '</div>'
+        . '<div class="daw-notice-popup__body">' . $list_html . '</div>'
+        . '<div class="daw-notice-popup__footer">'
+        . '<button type="button" class="daw-notice-popup__close-btn" data-daw-notice-close>Tutup</button>'
+        . '</div>'
+        . '</div>'
+        . '</div>';
+
+    $html .= '<script>(function(){if(window.__dawNoticePopupInit)return;window.__dawNoticePopupInit=true;function closePopup(el){if(!el)return;el.classList.add("is-closing");setTimeout(function(){if(el.parentNode)el.parentNode.removeChild(el);},180);}document.addEventListener("click",function(e){var t=e.target&&e.target.closest?e.target.closest("[data-daw-notice-close]"):null;if(t){closePopup(t.closest("[data-daw-notice-popup]"));}});document.addEventListener("keydown",function(e){if("Escape"===e.key){document.querySelectorAll("[data-daw-notice-popup]").forEach(closePopup);}});document.querySelectorAll("[data-daw-notice-popup]").forEach(function(pop){var ms=parseInt(pop.getAttribute("data-auto-close")||"0",10);if(ms>0){var timer=setTimeout(function(){closePopup(pop);},ms);pop.addEventListener("mouseenter",function(){clearTimeout(timer);});}});})();</script>';
+
+    return $html;
 }

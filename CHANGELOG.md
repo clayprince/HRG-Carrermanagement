@@ -4,6 +4,36 @@ This file records material, verified project changes and guides future human
 and AI contributors. It is not a substitute for source review or a database
 migration log.
 
+## Unreleased
+
+### User Department interview routing
+
+- Keep the vacancy's opening department visible while allowing HR to route or
+  reassign a passed candidate to an active interviewer in another department.
+- Require a reason for cross-department routing and record all initial and
+  changed assignments in Oracle migration 024's audit history table.
+- Apply migration 024 manually before using HR routing; Oracle execution was
+  not performed as part of this code change.
+
+### Application-scoped psychotest reports
+
+- Scope psychotest scores, subtests, personality responses, offline assessments,
+  and proctoring evidence to the exact candidate and application when generating
+  reports and displaying application results.
+- Reject report downloads when no psychotest result is linked to the selected
+  application; unlinked historical results and proctoring sessions remain
+  unassigned rather than being guessed.
+- Require Oracle migrations 019 and 021 to be reviewed and manually applied
+  before using application-scoped assessment reports.
+
+### SMTP settings persistence
+
+- Verify saved SMTP settings and show an explicit error instead of reporting
+  success when persistence fails.
+- Clarify that leaving the password field empty preserves the saved password.
+- Reject email addresses entered as the SMTP host and explain the correct
+  placement of the SMTP server and account email.
+
 ## 2026-11-11
 
 ### Psychotest question metadata

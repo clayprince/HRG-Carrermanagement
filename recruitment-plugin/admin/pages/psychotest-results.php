@@ -12,10 +12,14 @@ if ( $can_view_proctoring && $results ) {
     $proctoring_report = $database->get_proctoring_reports( $candidate_ids );
     $proctoring_error = $database->has_error();
 }
-$sessions_by_candidate = [];
+$sessions_by_application = [];
 $events_by_session = [];
 foreach ( $proctoring_report['sessions'] as $session ) {
-    $sessions_by_candidate[ (int) $session['candidate_id'] ][] = $session;
+    $candidate_id = absint( $session['candidate_id'] ?? 0 );
+    $application_id = absint( $session['application_id'] ?? 0 );
+    if ( $candidate_id > 0 && $application_id > 0 ) {
+        $sessions_by_application[ $candidate_id . ':' . $application_id ][] = $session;
+    }
 }
 foreach ( $proctoring_report['events'] as $event ) {
     $events_by_session[ (string) $event['session_id'] ][] = $event;
@@ -97,14 +101,20 @@ $hr_logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
         </div>
 
     <?php if ( $results_error ) : ?>
-        <div class="notice notice-error"><p>Data hasil tidak dapat dibaca dari Oracle. Periksa koneksi database dan log WordPress.</p></div>
+        <?= recruitment_render_notice_popup( [ [ 'type' => 'error', 'title' => 'Gagal Memuat Hasil Psikotes', 'message' => 'Data hasil tidak dapat dibaca dari Oracle. Periksa koneksi database dan log WordPress.' ] ] ) ?>
     <?php else : ?>
-        <?php if ( isset( $_GET['proctoring_review'] ) && 'saved' === sanitize_key( wp_unslash( $_GET['proctoring_review'] ) ) ) : ?>
-            <div class="notice notice-success is-dismissible"><p>Tinjauan event pengawasan berhasil disimpan.</p></div>
-        <?php endif; ?>
-        <?php if ( $proctoring_error ) : ?>
-            <div class="notice notice-error"><p>Metadata bukti keamanan belum dapat dibaca. Pastikan migrasi proctoring telah ditinjau dan diterapkan oleh pemilik Oracle.</p></div>
-        <?php endif; ?>
+        <?php
+        $pr_popups = [];
+        if ( isset( $_GET['proctoring_review'] ) && 'saved' === sanitize_key( wp_unslash( $_GET['proctoring_review'] ) ) ) {
+            $pr_popups[] = [ 'type' => 'success', 'title' => 'Tinjauan Pengawasan', 'message' => 'Tinjauan event pengawasan berhasil disimpan.' ];
+        }
+        if ( $proctoring_error ) {
+            $pr_popups[] = [ 'type' => 'warning', 'title' => 'Bukti Keamanan Tidak Tersedia', 'message' => 'Metadata bukti keamanan belum dapat dibaca. Pastikan migrasi proctoring telah ditinjau dan diterapkan oleh pemilik Oracle.' ];
+        }
+        if ( ! empty( $pr_popups ) ) {
+            echo recruitment_render_notice_popup( $pr_popups );
+        }
+        ?>
         <section class="daw-psychotest-results__stats daw-psychotest-results__stats--4" aria-label="Ringkasan hasil psikotes">
             <article><span>Total Hasil</span><strong><?= esc_html( number_format_i18n( count( $results ) ) ) ?></strong></article>
             <article><span>Tes Selesai</span><strong><?= esc_html( number_format_i18n( $completed_count ) ) ?></strong></article>
@@ -158,13 +168,15 @@ $hr_logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
                         ? 'Selesai (Offline)'
                         : ( 'complete' === ( $result['status'] ?? '' ) ? 'Selesai' : 'Jawaban tersimpan — belum diselesaikan' );
                     $candidate_id = absint( $result['candidate_id'] ?? 0 );
-                    $candidate_breakdown = $candidate_id > 0 ? $database->get_candidate_psychotest_score_breakdown( $candidate_id ) : null;
+                    $app_id = absint( $result['application_id'] ?? 0 );
+                    $candidate_breakdown = $candidate_id > 0 && $app_id > 0
+                        ? $database->get_candidate_psychotest_score_breakdown( $candidate_id, $app_id )
+                        : null;
                     ?>
                     <tr>
                         <td>
                             <?php
                             $candidate_name_display = ucwords( trim( (string) ( $result['candidate_name'] ?? 'Kandidat' ) ) );
-                            $app_id = absint( $result['application_id'] ?? 0 );
                             $applicant_detail_url = admin_url( 'admin.php?page=recruitment-applicants&candidate_id=' . $candidate_id . ( $app_id > 0 ? '&application_id=' . $app_id : '' ) );
                             ?>
                             <a href="<?= esc_url( $applicant_detail_url ) ?>" style="font-weight:700;color:#0f172a;text-decoration:none;" title="Buka Detail Kandidat Pelamar">
@@ -181,7 +193,7 @@ $hr_logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
                                     No: <?= esc_html( $result['application_code'] ) ?>
                                 </div>
                             <?php endif; ?>
-                            <?php if ( $candidate_id > 0 ) :
+                            <?php if ( $candidate_id > 0 && $app_id > 0 ) :
                                 $cand_assessment_url = wp_nonce_url(
                                     admin_url( 'admin-post.php?action=daw_download_assessment_report&candidate_id=' . $candidate_id . ( $app_id > 0 ? '&application_id=' . $app_id : '' ) ),
                                     'daw_download_assessment_report_' . $candidate_id
@@ -239,8 +251,7 @@ $hr_logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
                             <?php elseif ( $proctoring_error ) : ?>
                                 Data tidak tersedia.
                             <?php else :
-                                $candidate_id = absint( $result['candidate_id'] ?? 0 );
-                                $candidate_sessions = $sessions_by_candidate[ $candidate_id ] ?? [];
+                                $candidate_sessions = $app_id > 0 ? ( $sessions_by_application[ $candidate_id . ':' . $app_id ] ?? [] ) : [];
                                 if ( ! $candidate_sessions ) : ?>
                                     Belum ada sesi pengawasan.
                                 <?php else :

@@ -45,6 +45,11 @@ $all_statuses = [
     'belum_melamar' => 'Belum Melamar',
     'data_lamaran_tidak_tersedia' => 'Status Lamaran Tidak Terverifikasi',
 ];
+$psychotest_settings = (array) get_option( 'recruitment_psychotest_settings', [] );
+$configured_psychotest_mode = strtolower( trim( (string) ( $psychotest_settings['mode'] ?? 'offline' ) ) );
+if ( ! in_array( $configured_psychotest_mode, [ 'online', 'offline' ], true ) ) {
+    $configured_psychotest_mode = 'offline';
+}
 
 $normalize_stage = static function ( $raw_status ): string {
     $status_key = strtolower( (string) $raw_status );
@@ -127,6 +132,7 @@ foreach ( $vacancies as $vacancy ) {
 
 $latest_candidates = [];
 $applicants_with_applications = [];
+$psychotest_profile_details_cache = [];
 foreach ( $applications as $application ) {
     $application = array_change_key_case( (array) $application, CASE_LOWER );
     $applicant_id = (int) ( $application['applicant_id'] ?? 0 );
@@ -191,9 +197,49 @@ foreach ( $applications as $application ) {
         'user_interview' => 'Wawancara User',
         'final' => 'Keputusan Akhir',
     ][ $stage_key ] ?? 'Seleksi Administrasi';
+    if ( 'tidak_diterima' === $status_bucket ) {
+        $stage_label = 'Tidak Lolos';
+    }
     $status_label = 'dalam_proses' === $status_bucket
         ? $stage_label
         : ( $all_statuses[ $status_bucket ] ?? 'Dalam Proses' );
+    $application_id = absint( $application['id'] ?? 0 );
+    $candidate_profile_id = absint( $application['candidate_id'] ?? 0 );
+    $psychotest_score = trim( (string) ( $application['psychotest_score'] ?? '' ) );
+    $has_psychotest_score = '' !== $psychotest_score && is_numeric( $psychotest_score ) && (float) $psychotest_score > 0;
+    $psychotest_mode = 'unknown';
+    $has_active_psychotest = 'dalam_proses' === $status_bucket && 'psychological_test' === $stage_key;
+    if ( $application_id > 0 && $candidate_profile_id > 0 && ( $has_active_psychotest || $has_psychotest_score ) ) {
+        if ( ! array_key_exists( $candidate_profile_id, $psychotest_profile_details_cache ) ) {
+            $psychotest_profile = $database->get_admin_applicant( (string) $applicant_id );
+            $psychotest_profile_details_cache[ $candidate_profile_id ] = is_array( $psychotest_profile['profile_details'] ?? null )
+                ? $psychotest_profile['profile_details']
+                : [];
+        }
+        $profile_details = $psychotest_profile_details_cache[ $candidate_profile_id ];
+        $application_key = (string) $application_id;
+        $saved_mode = strtolower( trim( (string) ( $profile_details['psychotest_mode_by_application'][ $application_key ] ?? '' ) ) );
+        $mode_fallback = in_array( $saved_mode, [ 'online', 'offline' ], true )
+            ? $saved_mode
+            : $configured_psychotest_mode;
+        $offline_data = $profile_details['offline_psychotest_by_application'][ $application_key ] ?? null;
+        $online_summary = $profile_details['online_psychotest_by_application'][ $application_key ] ?? null;
+        $attendance = $database->get_psychotest_attendance( (string) $applicant_id, (string) $application_id );
+        $has_offline_evidence = ( is_array( $offline_data ) && ! empty( $offline_data ) )
+            || ! empty( $attendance['confirmed'] );
+        $has_online_evidence = ( is_array( $online_summary ) && ! empty( $online_summary ) )
+            || recruitment_has_online_psychotest_activity_for_application(
+                $candidate_profile_id,
+                $application_id,
+                [ $applicant_id ]
+            )
+            || ( $has_psychotest_score && 'online' === $mode_fallback && ! $has_offline_evidence );
+        $psychotest_mode = recruitment_resolve_psychotest_mode(
+            $mode_fallback,
+            $has_online_evidence,
+            $has_offline_evidence
+        );
+    }
 
     $code = 'DAW-' . $year . '-' . str_pad( (string) $applicant_id, 3, '0', STR_PAD_LEFT );
     $applicant_name = (string) ( $candidate['name'] ?? $application['applicant_name'] ?? 'Pelamar #' . $applicant_id );
@@ -216,16 +262,21 @@ foreach ( $applications as $application ) {
         'department_account_role' => strtoupper( trim( (string) ( $application['department_account_role'] ?? '' ) ) ),
         'department_account_status' => strtoupper( trim( (string) ( $application['department_account_status'] ?? '' ) ) ),
         'assigned_department_id' => trim( (string) ( $application['assigned_department_id'] ?? '' ) ),
+        'assigned_department' => trim( (string) ( $application['assigned_department'] ?? '' ) ),
         'dealer' => '' !== $dealer ? $dealer : 'Cabang belum ditentukan',
         'branch' => $dealer,
         'category' => '' !== $category ? $category : 'Kategori belum tersedia',
         'region' => $region,
         'year' => $year,
         'stage' => $stage_label,
+        'stage_key' => $stage_key,
         'raw_status' => strtoupper( $effective_status ),
         'status_key' => $status_bucket,
         'status_label' => $status_label,
-        'psychotest_score' => (string) ( $application['psychotest_score'] ?? '' ),
+        'psychotest_score' => $psychotest_score,
+        'has_psychotest_score' => $has_psychotest_score,
+        'psychotest_mode' => $psychotest_mode,
+        'has_active_psychotest' => $has_active_psychotest,
         'created_at' => $created_at,
         'search' => $search_text,
         'notes' => '',
@@ -264,6 +315,7 @@ foreach ( $applicants_without_applications as $applicant_id => $candidate ) {
         'department_account_role' => '',
         'department_account_status' => '',
         'assigned_department_id' => '',
+        'assigned_department' => '',
         'dealer' => '-',
         'region' => '',
         'year' => $year,
@@ -307,22 +359,23 @@ $offline_count_scored = 0;
 $offline_count_unscored = 0;
 
 foreach ( $all_filtered_before_offline as $cand ) {
-    $has_score = '' !== trim( (string) ( $cand['psychotest_score'] ?? '' ) ) && (float) $cand['psychotest_score'] > 0;
-    if ( $has_score ) {
+    if ( 'offline' !== ( $cand['psychotest_mode'] ?? '' ) ) {
+        continue;
+    }
+    if ( ! empty( $cand['has_psychotest_score'] ) ) {
         $offline_count_scored++;
-    } elseif ( in_array( strtoupper( (string) ( $cand['raw_status'] ?? '' ) ), [ 'PSIKOTES' ], true ) || false !== stripos( (string) ( $cand['stage'] ?? '' ), 'psikotes' ) ) {
+    } elseif ( ! empty( $cand['has_active_psychotest'] ) ) {
         $offline_count_unscored++;
     }
 }
 
 if ( 'scored' === $offline_filter ) {
     $filtered_candidates = array_values( array_filter( $all_filtered_before_offline, static function( array $cand ): bool {
-        return '' !== trim( (string) ( $cand['psychotest_score'] ?? '' ) ) && (float) $cand['psychotest_score'] > 0;
+        return 'offline' === ( $cand['psychotest_mode'] ?? '' ) && ! empty( $cand['has_psychotest_score'] );
     } ) );
 } elseif ( 'unscored' === $offline_filter ) {
     $filtered_candidates = array_values( array_filter( $all_filtered_before_offline, static function( array $cand ): bool {
-        $has_score = '' !== trim( (string) ( $cand['psychotest_score'] ?? '' ) ) && (float) $cand['psychotest_score'] > 0;
-        return ! $has_score && ( in_array( strtoupper( (string) ( $cand['raw_status'] ?? '' ) ), [ 'PSIKOTES' ], true ) || false !== stripos( (string) ( $cand['stage'] ?? '' ), 'psikotes' ) || ! empty( $cand['application_id'] ) );
+        return 'offline' === ( $cand['psychotest_mode'] ?? '' ) && empty( $cand['has_psychotest_score'] ) && ! empty( $cand['has_active_psychotest'] );
     } ) );
 }
 
@@ -380,7 +433,7 @@ if ( $selected_candidate_id > 0 ) {
 }
 $detail_source = isset( $_GET['from'] ) && is_scalar( $_GET['from'] ) ? sanitize_key( (string) $_GET['from'] ) : '';
 $is_active_candidate_detail = $selected_candidate && 'active' === $detail_source;
-$selected_department_accounts = $selected_candidate
+$selected_vacancy_department_accounts = $selected_candidate
     ? array_values(
         array_filter(
             $active_department_accounts,
@@ -389,12 +442,37 @@ $selected_department_accounts = $selected_candidate
         )
     )
     : [];
+$selected_department_accounts = $active_department_accounts;
+$assignment_departments = [];
+foreach ( $active_department_accounts as $account ) {
+    $account_department_id = trim( (string) ( $account['department_id'] ?? '' ) );
+    $account_department_name = trim( (string) ( $account['department'] ?? '' ) );
+    if ( '' !== $account_department_id && '' !== $account_department_name ) {
+        $assignment_departments[ $account_department_id ] = $account_department_name;
+    }
+}
+asort( $assignment_departments, SORT_NATURAL | SORT_FLAG_CASE );
 $selected_assignment_is_valid = $selected_candidate
     && 'LOLOS' === ( $selected_candidate['hr_interview_result'] ?? '' )
     && '' !== (string) ( $selected_candidate['department_account_id'] ?? '' )
     && 'KEPALA_DEPARTEMEN' === ( $selected_candidate['department_account_role'] ?? '' )
     && 'ACTIVE' === ( $selected_candidate['department_account_status'] ?? '' )
-    && (string) ( $selected_candidate['department_id'] ?? '' ) === (string) ( $selected_candidate['assigned_department_id'] ?? '' );
+    && '' !== (string) ( $selected_candidate['assigned_department_id'] ?? '' )
+    && '' !== (string) ( $selected_candidate['assigned_department'] ?? '' );
+$selected_assignment_department_id = trim( (string) ( $selected_candidate['assigned_department_id'] ?? '' ) );
+if ( '' === $selected_assignment_department_id ) {
+    $selected_assignment_department_id = trim( (string) ( $selected_candidate['department_id'] ?? '' ) );
+}
+$assignment_history = [];
+$assignment_history_error = false;
+if (
+    $selected_candidate
+    && ! empty( $selected_candidate['application_id'] )
+    && 'user_interview' === ( $selected_candidate['stage_key'] ?? '' )
+) {
+    $assignment_history = $database->get_user_department_assignment_history( (string) $selected_candidate['application_id'] );
+    $assignment_history_error = $database->has_error();
+}
 
 $selected_profile = $selected_candidate ? $database->get_admin_applicant( (string) $selected_candidate['id'] ) : null;
 $selected_profile_id = absint( $selected_profile['profile_id'] ?? 0 );
@@ -431,21 +509,51 @@ if ( is_array( $selected_profile ) ) {
 }
 $selected_offline_psychotest = null;
 $selected_psychotest_breakdown = null;
+$has_offline_psychotest = false;
+$has_online_psychotest = false;
+$has_online_psychotest_data = false;
+$psychotest_mode = 'unknown';
 if ( $selected_candidate ) {
     $cand_kandidat_id = (int) ( $selected_profile['profile_id'] ?? $selected_candidate['id'] );
-    $selected_offline_psychotest = $selected_profile['profile_details']['offline_psychotest'] ?? null;
-    if ( empty( $selected_offline_psychotest ) && $cand_kandidat_id > 0 ) {
-        $selected_offline_psychotest = $database->get_offline_psychotest_score( $cand_kandidat_id );
+    $application_id = absint( $selected_candidate['application_id'] ?? 0 );
+    $selected_offline_psychotest = $selected_profile['profile_details']['offline_psychotest_by_application'][ (string) $application_id ] ?? null;
+    if ( empty( $selected_offline_psychotest ) && $cand_kandidat_id > 0 && $application_id > 0 ) {
+        $selected_offline_psychotest = $database->get_offline_psychotest_score( $cand_kandidat_id, $application_id );
     }
     if ( ! empty( $selected_offline_psychotest['score_total'] ) ) {
         $selected_candidate['psychotest_score'] = (string) $selected_offline_psychotest['score_total'];
     }
     if ( $cand_kandidat_id > 0 ) {
-        $selected_psychotest_breakdown = $database->get_candidate_psychotest_score_breakdown( $cand_kandidat_id );
+        $selected_psychotest_breakdown = $database->get_candidate_psychotest_score_breakdown( $cand_kandidat_id, $application_id );
         if ( ! empty( $selected_psychotest_breakdown['has_data'] ) && empty( $selected_candidate['psychotest_score'] ) ) {
             $selected_candidate['psychotest_score'] = (string) $selected_psychotest_breakdown['total_score'];
         }
     }
+
+    $has_offline_psychotest = ! empty( $selected_offline_psychotest['is_offline'] )
+        || ! empty( $selected_offline_psychotest['score_total'] )
+        || ! empty( $selected_offline_psychotest['score_iq'] )
+        || ! empty( $selected_offline_psychotest['score_pauli'] )
+        || ! empty( $selected_offline_psychotest['score_disc'] )
+        || ! empty( $selected_offline_psychotest['score_papi'] )
+        || ! empty( $selected_offline_psychotest['notes'] );
+    $has_offline_attendance = ! empty( $selected_attendance['confirmed'] );
+    $has_online_psychotest_data = ! empty( $selected_psychotest_breakdown['has_data'] )
+        && empty( $selected_psychotest_breakdown['is_offline'] );
+    $online_summary = $selected_profile['profile_details']['online_psychotest_by_application'][ (string) $application_id ] ?? null;
+    $has_online_psychotest = $selected_report_available
+        || ( is_array( $online_summary ) && ! empty( $online_summary ) )
+        || $has_online_psychotest_data;
+    $psychotest_settings = (array) get_option( 'recruitment_psychotest_settings', [] );
+    $saved_mode = strtolower( trim( (string) ( $selected_profile['profile_details']['psychotest_mode_by_application'][ (string) $application_id ] ?? '' ) ) );
+    $mode_fallback = in_array( $saved_mode, [ 'online', 'offline' ], true )
+        ? $saved_mode
+        : (string) ( $psychotest_settings['mode'] ?? 'offline' );
+    $psychotest_mode = recruitment_resolve_psychotest_mode(
+        $mode_fallback,
+        $has_online_psychotest,
+        $has_offline_psychotest || $has_offline_attendance
+    );
 }
 $selected_documents = is_array( $selected_profile['profile_details']['documents'] ?? null ) ? $selected_profile['profile_details']['documents'] : [];
 $profile_photo_url = ! empty( $selected_documents['profile_photo'] )
@@ -605,6 +713,7 @@ $profile_meta = $is_active_candidate_detail
     ? array_filter(
         [
             (string) ( $selected_candidate['position'] ?? '' ),
+            '' !== trim( (string) ( $selected_candidate['department'] ?? '' ) ) ? 'Departemen lowongan: ' . (string) $selected_candidate['department'] : '',
             '' !== (string) ( $selected_candidate['branch'] ?? '' ) ? (string) $selected_candidate['branch'] : '',
             (string) ( $selected_candidate['region'] ?? '' ),
         ],
@@ -667,15 +776,76 @@ if ( 'diterima' === ( $selected_candidate['status_key'] ?? '' ) ) {
 }
 
 $view_mode = $selected_candidate ? 'detail' : 'list';
+$current_admin = 'detail' === $view_mode ? wp_get_current_user() : null;
+$current_admin_name = $current_admin && $current_admin->exists()
+    ? (string) $current_admin->display_name
+    : 'Admin HR';
+$current_admin_email = $current_admin && $current_admin->exists()
+    ? (string) $current_admin->user_email
+    : '';
+$current_admin_initial = function_exists( 'mb_substr' )
+    ? mb_substr( $current_admin_name, 0, 1, 'UTF-8' )
+    : substr( $current_admin_name, 0, 1 );
 ?>
-<div class="wrap recruitment-admin daw-applicants-page <?= $is_active_candidate_detail ? 'daw-applicants-page--active-detail' : '' ?>" data-applicants-screen>
-    <?php if ( $applications_error ) : ?><div class="notice notice-error inline" role="alert"><p>Data lamaran belum dapat dimuat dari Oracle. Profil kandidat tetap ditampilkan, tetapi status lamaran dan riwayat seleksi belum dapat diverifikasi. Aksi HR per lamaran dinonaktifkan sampai data lamaran tersedia.</p></div><?php endif; ?>
-    <?php if ( $department_accounts_error ) : ?><div class="notice notice-error inline" role="alert"><p>Akun User Department tidak dapat dimuat dari Oracle. Penugasan kandidat tidak tersedia saat ini.</p></div><?php endif; ?>
-    <?php if ( $application_interview_link_missing ) : ?><div class="notice notice-warning inline" role="status"><p>Data lamaran dan profil tetap dimuat. Hasil wawancara User Department per lamaran belum tersedia karena kolom Oracle LAMARAN_ID belum ada; hasil lama tidak dikaitkan otomatis.</p></div><?php endif; ?>
+<div class="wrap recruitment-admin daw-applicants-page <?= 'detail' === $view_mode ? 'daw-applicants-page--detail' : '' ?> <?= $is_active_candidate_detail ? 'daw-applicants-page--active-detail' : '' ?>" data-applicants-screen>
+    <?php
+    $app_popups = [];
+    if ( $applications_error ) {
+        $app_popups[] = [ 'type' => 'error', 'title' => 'Kendala Koneksi Oracle', 'message' => 'Data lamaran belum dapat dimuat dari Oracle. Profil kandidat tetap ditampilkan, tetapi status lamaran dan riwayat seleksi belum dapat diverifikasi. Aksi HR per lamaran dinonaktifkan sampai data lamaran tersedia.' ];
+    }
+    if ( $department_accounts_error ) {
+        $app_popups[] = [ 'type' => 'error', 'title' => 'Kendala Akun Departemen', 'message' => 'Akun User Department tidak dapat dimuat dari Oracle. Penugasan kandidat tidak tersedia saat ini.' ];
+    }
+    if ( $application_interview_link_missing ) {
+        $app_popups[] = [ 'type' => 'warning', 'title' => 'Catatan Data Lama', 'message' => 'Data lamaran dan profil tetap dimuat. Hasil wawancara User Department per lamaran belum tersedia karena kolom Oracle LAMARAN_ID belum ada; hasil lama tidak dikaitkan otomatis.' ];
+    }
+    if ( ! empty( $selected_candidate['application_id'] ) ) {
+        if ( '1' === (string) ( $_GET['offline_psychotest_saved'] ?? '' ) ) {
+            $app_popups[] = [ 'type' => 'success', 'title' => 'Psikotes Offline Tersimpan', 'message' => 'Nilai psikotes offline berhasil disimpan dan otomatis diperbarui di profil, laporan hasil psikotes, serta akun User Department.' ];
+        }
+        if ( ! empty( $_GET['offline_psychotest_error'] ) ) {
+            $app_popups[] = [ 'type' => 'error', 'title' => 'Gagal Simpan Psikotes Offline', 'message' => 'Nilai psikotes offline gagal disimpan: ' . urldecode( (string) $_GET['offline_psychotest_error'] ) ];
+        }
+        if ( '1' === (string) ( $_GET['status_updated'] ?? '' ) ) {
+            $app_popups[] = [ 'type' => 'success', 'title' => 'Status Lamaran Diperbarui', 'message' => 'Status lamaran berhasil diperbarui. Tracker kandidat akan membaca status terbaru dari Oracle.' ];
+        }
+        if ( '1' === (string) ( $_GET['assignment_updated'] ?? '' ) ) {
+            $app_popups[] = [ 'type' => 'success', 'title' => 'Penugasan Departemen', 'message' => 'Kandidat berhasil ditugaskan ke akun User Department. Kandidat kini tersedia pada daftar Wawancara User departemen tersebut.' ];
+        }
+        $attendance_time_result_pop = isset( $_GET['attendance_time_result'] ) && is_scalar( $_GET['attendance_time_result'] )
+            ? sanitize_key( wp_unslash( (string) $_GET['attendance_time_result'] ) )
+            : '';
+        if ( 'updated' === $attendance_time_result_pop ) {
+            $app_popups[] = [ 'type' => 'success', 'title' => 'Konfirmasi Psikotes', 'message' => 'Waktu konfirmasi psikotes berhasil diperbarui.' ];
+        } elseif ( in_array( $attendance_time_result_pop, [ 'invalid', 'error' ], true ) ) {
+            $app_popups[] = [ 'type' => 'error', 'title' => 'Gagal Perbarui Waktu', 'message' => 'Waktu konfirmasi psikotes tidak berhasil diperbarui. Periksa tanggal dan jam, lalu coba lagi.' ];
+        }
+        if ( '1' === (string) ( $_GET['status_email_sent'] ?? '' ) ) {
+            $app_popups[] = [ 'type' => 'success', 'title' => 'Email Terkirim', 'message' => 'Email pembaruan status berhasil dikirim ke ' . ( ! empty( $_GET['sent_to'] ) ? urldecode( (string) $_GET['sent_to'] ) : ( ( $email_recipient ?? '' ) ?: 'pelamar' ) ) . '.' ];
+        }
+        if ( '1' === (string) ( $_GET['status_email_error'] ?? '' ) ) {
+            $app_popups[] = [ 'type' => 'error', 'title' => 'Email Gagal Dikirim', 'message' => 'Email belum berhasil dikirim. ' . ( ! empty( $_GET['mail_error_msg'] ) ? urldecode( (string) $_GET['mail_error_msg'] ) : 'Periksa konfigurasi email lalu coba ACC kembali.' ) ];
+        }
+    }
+    if ( ! empty( $app_popups ) ) {
+        echo recruitment_render_notice_popup( $app_popups );
+    }
+    ?>
     <?php if ( 'detail' === $view_mode && $selected_candidate ) : ?>
+        <header class="daw-applicants__topbar">
+            <p class="daw-applicants__topbar-breadcrumb">DAW Admin <span>/</span> Recruitment</p>
+            <div class="daw-applicants__admin-account">
+                <span class="daw-applicants__admin-avatar" aria-hidden="true"><?= esc_html( strtoupper( $current_admin_initial ) ) ?></span>
+                <span class="daw-applicants__admin-identity">
+                    <strong><?= esc_html( $current_admin_name ) ?></strong>
+                    <?php if ( '' !== $current_admin_email ) : ?><small><?= esc_html( $current_admin_email ) ?></small><?php endif; ?>
+                </span>
+                <?= recruitment_logout_form( 'Keluar', home_url( '/' ), 'daw-applicants__logout' ) ?>
+            </div>
+        </header>
         <div class="daw-applicants__header">
             <div>
-                <p class="daw-applicants__breadcrumb">DAW Admin / Detail Kandidat</p>
+                <p class="daw-applicants__breadcrumb">Profil Kandidat</p>
                 <h1>Detail Kandidat</h1>
                 <p class="daw-applicants__subtitle">Profil lengkap dan riwayat seleksi <?= esc_html( $selected_candidate['name'] ) ?></p>
             </div>
@@ -734,27 +904,20 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                             <input type="hidden" name="candidate_id" value="<?= esc_attr( (int) $selected_candidate['id'] ) ?>">
                             <input type="hidden" name="application_id" value="<?= esc_attr( (int) $selected_candidate['application_id'] ) ?>">
                             <?php wp_nonce_field( 'daw_download_applicant_profile_' . (int) $selected_candidate['id'] ); ?>
-                            <button type="submit" class="button daw-document-btn daw-document-btn--light">Download Profil Pelamar</button>
+                            <button type="submit" class="button daw-document-btn daw-document-btn--light" title="Unduh profil pelamar">Profil Pelamar</button>
                         </form>
                     <?php endif; ?>
-                    <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true">Download Laporan Psikotes · Belum tersedia</span>
+                    <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true" title="Laporan tersedia setelah tes pertama selesai">Psikotes PDF · Belum tersedia</span>
                 </div>
             </section>
         </div><?php endif; ?>
 
         <?php if ( ! empty( $selected_candidate['application_id'] ) ) : ?>
-            <?php if ( '1' === (string) ( $_GET['offline_psychotest_saved'] ?? '' ) ) : ?><div class="notice notice-success inline" style="padding:10px 14px;border-left:4px solid #10b981;background:#ecfdf5;margin:12px 0;border-radius:6px;"><p style="margin:0;font-size:13px;color:#065f46;font-weight:600;">✓ Nilai psikotes offline berhasil disimpan dan otomatis diperbarui di profil, laporan hasil psikotes, serta akun User Department.</p></div><?php endif; ?>
-            <?php if ( ! empty( $_GET['offline_psychotest_error'] ) ) : ?><div class="notice notice-error inline" style="padding:10px 14px;border-left:4px solid #ef4444;background:#fef2f2;margin:12px 0;border-radius:6px;"><p style="margin:0;font-size:13px;color:#991b1b;font-weight:600;">⚠ Nilai psikotes offline gagal disimpan: <?= esc_html( urldecode( (string) $_GET['offline_psychotest_error'] ) ) ?></p></div><?php endif; ?>
-            <?php if ( '1' === (string) ( $_GET['status_updated'] ?? '' ) ) : ?><div class="notice notice-success inline"><p>Status lamaran berhasil diperbarui. Tracker kandidat akan membaca status terbaru dari Oracle.</p></div><?php endif; ?>
-            <?php if ( '1' === (string) ( $_GET['assignment_updated'] ?? '' ) ) : ?><div class="notice notice-success inline"><p>Kandidat berhasil ditugaskan ke akun User Department. Kandidat kini tersedia pada daftar Wawancara User departemen tersebut.</p></div><?php endif; ?>
             <?php
             $attendance_time_result = isset( $_GET['attendance_time_result'] ) && is_scalar( $_GET['attendance_time_result'] )
                 ? sanitize_key( wp_unslash( (string) $_GET['attendance_time_result'] ) )
                 : '';
             ?>
-            <?php if ( 'updated' === $attendance_time_result ) : ?><div class="notice notice-success inline"><p>Waktu konfirmasi psikotes berhasil diperbarui.</p></div><?php elseif ( in_array( $attendance_time_result, [ 'invalid', 'error' ], true ) ) : ?><div class="notice notice-error inline"><p>Waktu konfirmasi psikotes tidak berhasil diperbarui. Periksa tanggal dan jam, lalu coba lagi.</p></div><?php endif; ?>
-            <?php if ( '1' === (string) ( $_GET['status_email_sent'] ?? '' ) ) : ?><div class="notice notice-success inline" style="padding:10px 14px;border-left:4px solid #10b981;background:#ecfdf5;margin:12px 0;border-radius:6px;"><p style="margin:0;font-size:13px;color:#065f46;font-weight:600;">✓ Email pembaruan status berhasil dikirim ke <strong><?= esc_html( ! empty( $_GET['sent_to'] ) ? urldecode( (string) $_GET['sent_to'] ) : ( $email_recipient ?: 'pelamar' ) ) ?></strong>. Silakan periksa kotak masuk (Inbox) atau folder Spam.</p></div><?php endif; ?>
-            <?php if ( '1' === (string) ( $_GET['status_email_error'] ?? '' ) ) : ?><div class="notice notice-error inline" style="padding:10px 14px;border-left:4px solid #ef4444;background:#fef2f2;margin:12px 0;border-radius:6px;"><p style="margin:0;font-size:13px;color:#991b1b;font-weight:600;">⚠ Email belum berhasil dikirim. <?= ! empty( $_GET['mail_error_msg'] ) ? esc_html( urldecode( (string) $_GET['mail_error_msg'] ) ) : 'Periksa konfigurasi email lalu coba ACC kembali.' ?></p></div><?php endif; ?>
             <?php if ( $email_confirmation_pending && ! $show_email_preview ) : ?><div class="notice notice-info inline"><p>Status sudah tersimpan tetapi email belum dikirim. <a href="<?= esc_url( add_query_arg( 'email_preview', '1' ) ) ?>">Buka kembali pratinjau email</a>.</p></div><?php endif; ?>
             <?php if ( is_array( $selected_attendance ) && ! empty( $selected_attendance['confirmed'] ) ) :
                 $attendance_datetime_raw = (string) ( $selected_attendance['confirmed_at'] ?? '' );
@@ -848,12 +1011,6 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
             ];
 
             $cfg = $stage_configs[ $current_stage_key ] ?? $stage_configs['ADMINISTRASI'];
-            $has_offline_psychotest = ! empty( $selected_offline_psychotest['score_total'] )
-                || ! empty( $selected_offline_psychotest['score_iq'] )
-                || ! empty( $selected_offline_psychotest['score_pauli'] )
-                || ! empty( $selected_offline_psychotest['score_disc'] )
-                || ! empty( $selected_offline_psychotest['score_papi'] )
-                || ! empty( $selected_offline_psychotest['notes'] );
             $offline_scores_complete = $has_offline_psychotest
                 && ! empty( $selected_offline_psychotest['score_total'] )
                 && '' !== (string) ( $selected_offline_psychotest['score_iq'] ?? '' )
@@ -861,6 +1018,7 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                 && '' !== (string) ( $selected_offline_psychotest['score_disc'] ?? '' )
                 && '' !== (string) ( $selected_offline_psychotest['recommendation'] ?? '' );
             ?>
+            <?php if ( 'offline' === $psychotest_mode && ( 'PSIKOTES' === $current_stage_key || $has_offline_psychotest ) ) : ?>
             <section class="daw-documents-panel daw-offline-psychotest-section" style="margin-bottom:20px;border-top:3px solid #c8102e;">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:10px;">
                     <div style="display:flex;align-items:center;gap:10px;">
@@ -951,7 +1109,7 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                                 <label style="display:block;font-size:12px;font-weight:700;color:#374151;margin-bottom:4px;">
                                     Skor Total / Nilai Akhir Psikotes <span style="color:#dc2626;">*</span>
                                 </label>
-                                <input type="number" step="any" name="total_score" value="<?= esc_attr( (string) ( $selected_offline_psychotest['score_total'] ?? $selected_candidate['psychotest_score'] ?? '' ) ) ?>" placeholder="Contoh: 85 atau 115" required style="width:100%;height:38px;padding:6px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;font-weight:600;">
+                                <input type="number" step="any" name="total_score" value="<?= esc_attr( (string) ( $selected_offline_psychotest['score_total'] ?? '' ) ) ?>" placeholder="Contoh: 85 atau 115" required style="width:100%;height:38px;padding:6px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;font-weight:600;">
                                 <small style="color:#6b7280;font-size:11px;">Skor utama yang dibaca oleh sistem dan User Department.</small>
                             </div>
                             <div>
@@ -1007,8 +1165,23 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                     </form>
                 </div>
             </section>
+            <?php elseif ( 'conflict' === $psychotest_mode ) : ?>
+                <div class="notice notice-error inline" role="alert"><p>Data psikotes online dan offline terdeteksi bersamaan untuk lamaran ini. Input nilai manual dinonaktifkan sampai data diperiksa.</p></div>
+            <?php elseif ( 'online' === $psychotest_mode && ( 'PSIKOTES' === $current_stage_key || $has_online_psychotest ) ) : ?>
+                <section class="daw-documents-panel daw-offline-psychotest-section" style="margin-bottom:20px;border-top:3px solid #0284c7;">
+                    <h2 style="margin:0 0 8px;font-size:16px;color:#075985;">Psikotes Online</h2>
+                    <p style="margin:0;font-size:13px;color:#334155;">
+                        <?= $has_online_psychotest ? 'Pelamar terdeteksi mengikuti psikotes online. Nilai dihitung otomatis dan formulir input manual tidak diperlukan.' : 'Pengaturan psikotes saat ini menggunakan metode online. Nilai akan dihitung otomatis setelah pelamar menyelesaikan ujian.' ?>
+                    </p>
+                    <?php if ( ! $has_online_psychotest ) : ?>
+                        <p style="margin:8px 0 0;font-size:12px;color:#64748b;">Hasil online belum tersedia untuk lamaran ini.</p>
+                    <?php endif; ?>
+                </section>
+            <?php elseif ( 'unknown' === $psychotest_mode && 'PSIKOTES' === $current_stage_key ) : ?>
+                <div class="notice notice-warning inline" role="status"><p>Metode psikotes belum dapat dipastikan. Periksa pengaturan psikotes dan data kehadiran sebelum memasukkan nilai manual.</p></div>
+            <?php endif; ?>
             <?php
-            if ( empty( $selected_department_accounts ) ) {
+            if ( empty( $selected_vacancy_department_accounts ) ) {
                 unset( $cfg['next_stages']['INTERVIEW_USER'] );
                 if ( ! isset( $cfg['next_stages'][ $cfg['default_nxt'] ] ) ) {
                     $cfg['default_nxt'] = (string) array_key_first( $cfg['next_stages'] );
@@ -1016,36 +1189,78 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
             }
             ?>
             <?php if ( 'INTERVIEW_USER' === $current_stage_key ) : ?>
-                <?php if ( '' === (string) ( $selected_candidate['department_id'] ?? '' ) ) : ?>
-                    <div class="notice notice-error inline" role="alert"><p>Kandidat belum dapat ditugaskan: lowongan belum memiliki pemetaan departemen Oracle.</p></div>
-                <?php elseif ( 'LOLOS' !== strtoupper( trim( (string) ( $selected_candidate['hr_interview_result'] ?? '' ) ) ) ) : ?>
+                <?php if ( 'LOLOS' !== strtoupper( trim( (string) ( $selected_candidate['hr_interview_result'] ?? '' ) ) ) ) : ?>
                     <div class="notice notice-error inline" role="alert"><p>Data hasil Wawancara HR tidak sesuai dengan tahap kandidat. Periksa hasil HR sebelum membuat penugasan.</p></div>
                 <?php elseif ( empty( $selected_department_accounts ) ) : ?>
-                    <div class="notice notice-error inline" role="alert"><p>Belum ada akun User Department aktif untuk departemen lowongan ini. Aktifkan atau buat akun tersebut sebelum menugaskan kandidat.</p></div>
+                    <div class="notice notice-error inline" role="alert"><p>Belum ada akun User Department aktif di departemen mana pun. Aktifkan atau buat akun sebelum menugaskan kandidat.</p></div>
                 <?php else : ?>
                     <section class="daw-documents-panel daw-application-decision">
                         <h2>Penugasan Wawancara User</h2>
                         <?php if ( $selected_assignment_is_valid ) : ?>
-                            <div class="notice notice-success inline"><p>Kandidat saat ini ditugaskan ke User Department <?= esc_html( $selected_candidate['department_account_name'] ?: $selected_candidate['department'] ) ?>.</p></div>
-                            <p>Pilih akun lain hanya jika penanggung jawab wawancara perlu diubah.</p>
+                            <div class="notice notice-success inline"><p>Departemen lowongan: <strong><?= esc_html( $selected_candidate['department'] ) ?></strong>. Penempatan saat ini: <strong><?= esc_html( $selected_candidate['assigned_department'] ) ?></strong> — <?= esc_html( $selected_candidate['department_account_name'] ) ?>.</p></div>
+                            <p>Anda dapat mengganti departemen penempatan atau pewawancara jika diperlukan. Perubahan harus disertai alasan.</p>
                         <?php else : ?>
-                            <p>Kandidat ini sudah berada di tahap Wawancara User, tetapi penugasannya belum lengkap. Pilih akun User Department untuk meneruskan datanya.</p>
+                            <p>Kandidat ini sudah berada di tahap Wawancara User, tetapi penugasannya belum lengkap. Pilih departemen penempatan dan akun aktif.</p>
                         <?php endif; ?>
-                        <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>">
+                        <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" data-assignment-form>
                             <input type="hidden" name="action" value="daw_assign_user_department">
                             <input type="hidden" name="application_id" value="<?= esc_attr( (int) $selected_candidate['application_id'] ) ?>">
                             <input type="hidden" name="candidate_id" value="<?= esc_attr( (int) $selected_candidate['id'] ) ?>">
                             <?php wp_nonce_field( 'daw_assign_user_department_' . (int) $selected_candidate['application_id'] ); ?>
-                            <p><label>Penanggung jawab User Department<br>
-                                <select name="department_account_id" required style="width:100%;max-width:520px;height:38px;padding:6px 12px;border:1px solid #d1d5db;border-radius:6px;">
-                                    <option value="">Pilih akun aktif departemen <?= esc_html( $selected_candidate['department'] ) ?></option>
-                                    <?php foreach ( $selected_department_accounts as $account ) : ?>
-                                        <option value="<?= esc_attr( (string) $account['id'] ) ?>" <?= (string) $account['id'] === (string) ( $selected_candidate['department_account_id'] ?? '' ) ? 'selected' : '' ?>><?= esc_html( (string) $account['full_name'] . ' — ' . (string) $account['username'] ) ?></option>
+                            <p><label>Departemen Lowongan<br>
+                                <input type="text" value="<?= esc_attr( $selected_candidate['department'] ) ?>" readonly style="width:100%;max-width:520px;height:38px;padding:6px 12px;border:1px solid #d1d5db;border-radius:6px;background:#f8fafc;">
+                            </label></p>
+                            <p><label>Departemen Penempatan<br>
+                                <select name="department_id" data-assignment-department required style="width:100%;max-width:520px;height:38px;padding:6px 12px;border:1px solid #d1d5db;border-radius:6px;">
+                                    <option value="">Pilih departemen...</option>
+                                    <?php foreach ( $assignment_departments as $department_id => $department_name ) : ?>
+                                        <option value="<?= esc_attr( $department_id ) ?>" <?= selected( $selected_assignment_department_id, (string) $department_id, false ) ?>><?= esc_html( $department_name ) ?></option>
                                     <?php endforeach; ?>
                                 </select>
                             </label></p>
+                            <p><label>Penanggung jawab User Department<br>
+                                <select name="department_account_id" data-assignment-account required style="width:100%;max-width:520px;height:38px;padding:6px 12px;border:1px solid #d1d5db;border-radius:6px;">
+                                    <option value="">Pilih akun aktif...</option>
+                                    <?php foreach ( $selected_department_accounts as $account ) : ?>
+                                        <option value="<?= esc_attr( (string) $account['id'] ) ?>" data-department-id="<?= esc_attr( (string) ( $account['department_id'] ?? '' ) ) ?>" <?= (string) $account['id'] === (string) ( $selected_candidate['department_account_id'] ?? '' ) ? 'selected' : '' ?>><?= esc_html( (string) $account['full_name'] . ' — ' . (string) $account['department'] . ' (' . (string) $account['username'] . ')' ) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </label></p>
+                            <p><label>Alasan penugasan / perubahan<br>
+                                <textarea name="reason" rows="2" maxlength="1000" required style="width:100%;max-width:520px;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;" placeholder="Contoh: pewawancara sebelumnya berhalangan..."></textarea>
+                            </label></p>
                             <button type="submit" class="button button-primary">Tugaskan ke User Department</button>
                         </form>
+                        <script>
+                        document.querySelectorAll('[data-assignment-form]').forEach((form) => {
+                            const departmentSelect = form.querySelector('[data-assignment-department]');
+                            const accountSelect = form.querySelector('[data-assignment-account]');
+                            if (!departmentSelect || !accountSelect) return;
+                            const filterAccounts = () => {
+                                Array.from(accountSelect.options).forEach((option) => {
+                                    if (!option.dataset.departmentId) return;
+                                    const matches = option.dataset.departmentId === departmentSelect.value;
+                                    option.hidden = !matches;
+                                    option.disabled = !matches;
+                                });
+                                if (accountSelect.selectedOptions[0]?.dataset.departmentId !== departmentSelect.value) {
+                                    accountSelect.value = '';
+                                }
+                            };
+                            departmentSelect.addEventListener('change', filterAccounts);
+                            filterAccounts();
+                        });
+                        </script>
+                        <?php if ( $assignment_history_error ) : ?>
+                            <div class="notice notice-warning inline" role="status"><p>Riwayat perubahan belum dapat dimuat. Terapkan migrasi Oracle 024 sebelum menggunakan pencatatan pengalihan.</p></div>
+                        <?php elseif ( ! empty( $assignment_history ) ) : ?>
+                            <h3>Riwayat Perubahan Penugasan</h3>
+                            <ul>
+                                <?php foreach ( $assignment_history as $entry ) : ?>
+                                    <li><strong><?= esc_html( (string) ( $entry['changed_at'] ?? '' ) ) ?></strong> · <?= esc_html( (string) ( $entry['changed_by'] ?? 'HR' ) ) ?>: <?= esc_html( (string) ( $entry['old_department'] ?: 'Belum ditugaskan' ) ) ?> / <?= esc_html( (string) ( $entry['old_account'] ?: '—' ) ) ?> → <?= esc_html( (string) ( $entry['new_department'] ?? '' ) ) ?> / <?= esc_html( (string) ( $entry['new_account'] ?? '' ) ) ?>. Alasan: <?= esc_html( (string) ( $entry['reason'] ?? '' ) ) ?></li>
+                                <?php endforeach; ?>
+                            </ul>
+                        <?php endif; ?>
                     </section>
                 <?php endif; ?>
             <?php endif;             ?>
@@ -1102,16 +1317,16 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                         </select>
                     </label></p>
 
-                    <?php if ( isset( $cfg['next_stages']['INTERVIEW_USER'] ) && ! empty( $selected_department_accounts ) ) : ?>
+                    <?php if ( isset( $cfg['next_stages']['INTERVIEW_USER'] ) && ! empty( $selected_vacancy_department_accounts ) ) : ?>
                         <p class="daw-application-decision__field" data-user-department-assignment hidden><label>Akun User Department tujuan<br>
                             <select name="department_account_id" disabled style="width:100%;height:38px;padding:6px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;">
                                 <option value="">Pilih akun User Department</option>
-                                <?php foreach ( $selected_department_accounts as $account ) : ?>
+                                <?php foreach ( $selected_vacancy_department_accounts as $account ) : ?>
                                     <option value="<?= esc_attr( (string) $account['id'] ) ?>" <?= (string) $account['id'] === (string) ( $selected_candidate['department_account_id'] ?? '' ) ? 'selected' : '' ?>><?= esc_html( (string) $account['full_name'] . ' — ' . (string) $account['username'] ) ?></option>
                                 <?php endforeach; ?>
                             </select>
                         </label></p>
-                    <?php elseif ( in_array( $current_stage_key, [ 'ADMINISTRASI', 'PSIKOTES', 'INTERVIEW_HR' ], true ) && empty( $selected_department_accounts ) ) : ?>
+                    <?php elseif ( in_array( $current_stage_key, [ 'ADMINISTRASI', 'PSIKOTES', 'INTERVIEW_HR' ], true ) && empty( $selected_vacancy_department_accounts ) ) : ?>
                         <div class="notice notice-error inline" role="alert"><p>Penugasan Wawancara User tidak tersedia karena belum ada akun aktif untuk departemen lowongan ini.</p></div>
                     <?php endif; ?>
 
@@ -1251,7 +1466,7 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
 
         <?php if ( ! $is_active_candidate_detail ) : ?>
         <section class="daw-documents-panel daw-applicant-downloads">
-            <h2>Dokumen Pelamar</h2>
+            <h2>Dokumen</h2>
             <div class="daw-documents-panel__actions">
                 <?php if ( $selected_profile ) : ?>
                     <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>">
@@ -1259,22 +1474,22 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                         <input type="hidden" name="candidate_id" value="<?= esc_attr( (int) $selected_candidate['id'] ) ?>">
                         <input type="hidden" name="application_id" value="<?= esc_attr( (int) $selected_candidate['application_id'] ) ?>">
                         <?php wp_nonce_field( 'daw_download_applicant_profile_' . (int) $selected_candidate['id'] ); ?>
-                        <button type="submit" class="button button-primary daw-document-btn">Download Profil Pelamar</button>
+                        <button type="submit" class="button button-primary daw-document-btn" title="Unduh profil pelamar">Profil Pelamar</button>
                     </form>
                 <?php endif; ?>
-                <?php if ( $selected_profile && ! empty( $cand_kandidat_id ) ) :
+                <?php if ( $selected_profile && ! empty( $cand_kandidat_id ) && absint( $selected_candidate['application_id'] ?? 0 ) > 0 ) :
                     $assessment_download_url = wp_nonce_url(
                         admin_url( 'admin-post.php?action=daw_download_assessment_report&candidate_id=' . $cand_kandidat_id . '&application_id=' . absint( $selected_candidate['application_id'] ?? 0 ) ),
                         'daw_download_assessment_report_' . $cand_kandidat_id
                     );
                     ?>
-                    <a class="button button-primary daw-document-btn" href="<?= esc_url( $assessment_download_url ) ?>" style="background:#059669;border-color:#047857;">📄 Unduh Laporan Asesmen Lengkap (19 Halaman PDF)</a>
+                    <a class="button button-primary daw-document-btn daw-document-btn--assessment" href="<?= esc_url( $assessment_download_url ) ?>" title="Unduh laporan asesmen lengkap (PDF)">Laporan Asesmen</a>
                 <?php endif; ?>
-                <?php foreach ( [ 'resume' => 'Download CV Pelamar', 'portfolio' => 'Download Portofolio Pelamar' ] as $document_key => $document_label ) : ?>
+                <?php foreach ( [ 'resume' => 'CV', 'portfolio' => 'Portofolio' ] as $document_key => $document_label ) : ?>
                     <?php if ( ! empty( $selected_documents[ $document_key ] ) ) : ?>
-                        <a class="button daw-document-btn daw-document-btn--light" href="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'candidate_id' => $selected_candidate['id'], 'document' => $document_key ] ) ) ?>"><?= esc_html( $document_label ) ?></a>
+                        <a class="button daw-document-btn daw-document-btn--light" href="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'candidate_id' => $selected_candidate['id'], 'document' => $document_key ] ) ) ?>" title="Unduh <?= esc_attr( strtolower( $document_label ) ) ?>"><?= esc_html( $document_label ) ?></a>
                     <?php else : ?>
-                        <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true"><?= esc_html( $document_label ) ?> · Belum tersedia</span>
+                        <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true" title="<?= esc_attr( $document_label . ' belum tersedia' ) ?>"><?= esc_html( $document_label ) ?> · Belum tersedia</span>
                     <?php endif; ?>
                 <?php endforeach; ?>
                 <?php if ( $selected_report_available && $selected_profile_id > 0 ) :
@@ -1288,14 +1503,14 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                         'daw_proctoring_report_' . absint( $selected_candidate['application_id'] ) . '_' . $selected_profile_id
                     );
                     ?>
-                    <a class="button daw-document-btn daw-document-btn--light" href="<?= esc_url( $report_url ) ?>">Download Laporan Psikotes (PDF)</a>
+                    <a class="button daw-document-btn daw-document-btn--light" href="<?= esc_url( $report_url ) ?>" title="Unduh laporan psikotes">Psikotes PDF</a>
                 <?php elseif ( ! $selected_report_available ) : ?>
-                    <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true">Download Laporan Psikotes · Tersedia setelah tes pertama selesai</span>
+                    <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true" title="Tersedia setelah tes pertama selesai">Psikotes PDF · Belum tersedia</span>
                 <?php else : ?>
-                    <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true">Download Laporan Psikotes · Profil kandidat tidak tersedia</span>
+                    <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true" title="Profil kandidat tidak tersedia">Psikotes PDF · Tidak tersedia</span>
                 <?php endif; ?>
             </div>
-            <p class="daw-documents-panel__hint">Profil diunduh sebagai laporan HTML. PDF tersedia setelah minimal satu tes pada lamaran ini selesai dan akan diperbarui dengan nilai tes berikutnya. Bukti pengawasan hanya disertakan jika sesi tertaut ke lamaran.</p>
+            <p class="daw-documents-panel__hint">Profil diunduh dalam HTML. Laporan PDF tersedia setelah tes selesai dan memuat bukti pengawasan jika tertaut ke lamaran.</p>
         </section>
         <?php endif; ?>
 
@@ -1328,14 +1543,17 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
 
                 <div class="daw-applicant-detail-panel" data-applicant-panel="psikotes" role="tabpanel" hidden>
                     <?php
-                    $has_online_data = ! empty( $selected_psychotest_breakdown['has_data'] );
-                    $assessment_pdf_url = ! empty( $cand_kandidat_id )
+                    $has_online_data = $has_online_psychotest_data;
+                    $assessment_pdf_url = ! empty( $cand_kandidat_id ) && absint( $selected_candidate['application_id'] ?? 0 ) > 0
                         ? wp_nonce_url(
                             admin_url( 'admin-post.php?action=daw_download_assessment_report&candidate_id=' . $cand_kandidat_id . '&application_id=' . absint( $selected_candidate['application_id'] ?? 0 ) ),
                             'daw_download_assessment_report_' . $cand_kandidat_id
                         )
                         : '';
                     ?>
+                    <?php if ( 'conflict' === $psychotest_mode ) : ?>
+                        <div class="notice notice-error inline" role="alert"><p>Data online dan offline tercatat pada lamaran yang sama. Nilai tidak ditampilkan sebagai satu metode; periksa sumber data sebelum mengambil keputusan.</p></div>
+                    <?php endif; ?>
                     <?php if ( $has_online_data || $has_offline_psychotest || ! empty( $selected_candidate['psychotest_score'] ) ) : ?>
                         <?php if ( $has_online_data ) : ?>
                             <div class="daw-profile__table-wrap" style="margin-bottom:24px;border:1px solid #10b981;border-radius:8px;padding:16px;background:#f0fdf4;">
@@ -1461,7 +1679,15 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                     <?php else : ?>
                         <div class="daw-empty-state">
                             <p style="margin:0 0 10px;">Data nilai psikotes belum tersedia untuk kandidat ini.</p>
-                            <p style="margin:0;font-size:13px;color:#6b7280;">Jika kandidat mengikuti psikotes secara offline, silakan input nilainya pada formulir <strong>Input &amp; Nilai Psikotes (Offline)</strong> di atas.</p>
+                            <?php if ( 'online' === $psychotest_mode ) : ?>
+                                <p style="margin:0;font-size:13px;color:#6b7280;">Pelamar mengikuti metode online. Nilai akan dihitung otomatis setelah ujian selesai; input manual tidak diperlukan.</p>
+                            <?php elseif ( 'offline' === $psychotest_mode ) : ?>
+                                <p style="margin:0;font-size:13px;color:#6b7280;">Pelamar mengikuti metode offline. Silakan input nilainya pada formulir <strong>Input &amp; Nilai Psikotes (Offline)</strong> di atas.</p>
+                            <?php elseif ( 'conflict' === $psychotest_mode ) : ?>
+                                <p style="margin:0;font-size:13px;color:#6b7280;">Metode psikotes belum dapat dipastikan karena terdapat data yang bertentangan.</p>
+                            <?php else : ?>
+                                <p style="margin:0;font-size:13px;color:#6b7280;">Metode pelaksanaan belum dapat dipastikan. Periksa pengaturan atau konfirmasi kehadiran terlebih dahulu.</p>
+                            <?php endif; ?>
                         </div>
                     <?php endif; ?>
                 </div>
@@ -1844,7 +2070,7 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                 </div>
                 <div class="daw-offline-filter-pills" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                     <span style="font-size:12px;font-weight:600;color:#64748b;margin-right:2px;">Psikotes Offline:</span>
-                    <a href="<?= esc_url( add_query_arg( array_merge( $filter_query, [ 'offline_filter' => '' ] ), admin_url( 'admin.php' ) ) ) ?>" class="button <?= '' === $offline_filter ? 'button-primary' : '' ?>" style="border-radius:16px;font-size:12px;padding:1px 12px;min-height:28px;line-height:26px;">Semua (<?= esc_html( count( $all_filtered_before_offline ) ) ?>)</a>
+                    <a href="<?= esc_url( add_query_arg( array_merge( $filter_query, [ 'offline_filter' => '' ] ), admin_url( 'admin.php' ) ) ) ?>" class="button <?= '' === $offline_filter ? 'button-primary' : '' ?>" style="border-radius:16px;font-size:12px;padding:1px 12px;min-height:28px;line-height:26px;">Semua (<?= esc_html( $offline_count_scored + $offline_count_unscored ) ?>)</a>
                     <a href="<?= esc_url( add_query_arg( array_merge( $filter_query, [ 'offline_filter' => 'scored' ] ), admin_url( 'admin.php' ) ) ) ?>" class="button <?= 'scored' === $offline_filter ? 'button-primary' : '' ?>" style="border-radius:16px;font-size:12px;padding:1px 12px;min-height:28px;line-height:26px;background:<?= 'scored' === $offline_filter ? '#059669' : '#ecfdf5' ?>;border-color:<?= 'scored' === $offline_filter ? '#047857' : '#a7f3d0' ?>;color:<?= 'scored' === $offline_filter ? '#fff' : '#065f46' ?>;font-weight:600;">✓ Sudah Diinput (<?= esc_html( $offline_count_scored ) ?>)</a>
                     <a href="<?= esc_url( add_query_arg( array_merge( $filter_query, [ 'offline_filter' => 'unscored' ] ), admin_url( 'admin.php' ) ) ) ?>" class="button <?= 'unscored' === $offline_filter ? 'button-primary' : '' ?>" style="border-radius:16px;font-size:12px;padding:1px 12px;min-height:28px;line-height:26px;background:<?= 'unscored' === $offline_filter ? '#d97706' : '#fffbeb' ?>;border-color:<?= 'unscored' === $offline_filter ? '#b45309' : '#fde68a' ?>;color:<?= 'unscored' === $offline_filter ? '#fff' : '#92400e' ?>;font-weight:600;">⏳ Belum Diinput (<?= esc_html( $offline_count_unscored ) ?>)</a>
                 </div>
@@ -1858,7 +2084,7 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                         <thead>
                             <tr>
                                 <th>Nama / Kode</th>
-                                <th>Posisi / Dealer</th>
+                                <th>Posisi / Dealer / Departemen</th>
                                 <th>Tahun</th>
                                 <th>Tahap Terakhir</th>
                                 <th>Status</th>
@@ -1883,15 +2109,22 @@ $view_mode = $selected_candidate ? 'detail' : 'list';
                                         <div class="daw-applicant-position-cell">
                                             <strong><?= esc_html( $candidate['position'] ) ?></strong>
                                             <small><?= esc_html( $candidate['dealer'] ) ?></small>
+                                            <small>Lowongan: <?= esc_html( $candidate['department'] ) ?></small>
                                         </div>
                                     </td>
                                     <td><span class="daw-year-badge"><?= esc_html( $candidate['year'] ) ?></span></td>
                                     <td>
                                         <span class="daw-stage-badge daw-stage-badge--<?= esc_attr( strtolower( str_replace( ' ', '-', $candidate['stage'] ) ) ) ?>"><?= esc_html( $candidate['stage'] ) ?></span>
-                                        <?php if ( '' !== trim( (string) ( $candidate['psychotest_score'] ?? '' ) ) && (float) $candidate['psychotest_score'] > 0 ) : ?>
-                                            <div style="margin-top:4px;"><span style="background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;font-size:10px;font-weight:700;padding:2px 8px;border-radius:10px;display:inline-block;">✓ Nilai: <?= esc_html( $candidate['psychotest_score'] ) ?> (Offline)</span></div>
-                                        <?php elseif ( in_array( strtoupper( (string) ( $candidate['raw_status'] ?? '' ) ), [ 'PSIKOTES' ], true ) || false !== stripos( (string) ( $candidate['stage'] ?? '' ), 'psikotes' ) ) : ?>
+                                        <?php if ( ! empty( $candidate['has_psychotest_score'] ) ) : ?>
+                                            <div style="margin-top:4px;"><span style="background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;font-size:10px;font-weight:700;padding:2px 8px;border-radius:10px;display:inline-block;">✓ Nilai: <?= esc_html( $candidate['psychotest_score'] ) ?><?= 'offline' === $candidate['psychotest_mode'] ? ' (Offline)' : ( 'online' === $candidate['psychotest_mode'] ? ' (Online)' : '' ) ?></span></div>
+                                        <?php elseif ( ! empty( $candidate['has_active_psychotest'] ) && 'offline' === $candidate['psychotest_mode'] ) : ?>
                                             <div style="margin-top:4px;"><span style="background:#fef3c7;color:#92400e;border:1px solid #fde68a;font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;display:inline-block;">⏳ Belum Input Nilai</span></div>
+                                        <?php elseif ( ! empty( $candidate['has_active_psychotest'] ) && 'online' === $candidate['psychotest_mode'] ) : ?>
+                                            <div style="margin-top:4px;"><span style="background:#e0f2fe;color:#075985;border:1px solid #bae6fd;font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;display:inline-block;">Psikotes Online</span></div>
+                                        <?php elseif ( ! empty( $candidate['has_active_psychotest'] ) && 'conflict' === $candidate['psychotest_mode'] ) : ?>
+                                            <div style="margin-top:4px;"><span style="background:#fee2e2;color:#991b1b;border:1px solid #fecaca;font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;display:inline-block;">Periksa Metode Psikotes</span></div>
+                                        <?php elseif ( ! empty( $candidate['has_active_psychotest'] ) && 'unknown' === $candidate['psychotest_mode'] ) : ?>
+                                            <div style="margin-top:4px;"><span style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;display:inline-block;">Metode Belum Terverifikasi</span></div>
                                         <?php endif; ?>
                                     </td>
                                     <td><span class="daw-status-badge daw-status-badge--<?= esc_attr( $candidate['status_key'] ) ?>"><?= esc_html( $candidate['status_label'] ) ?></span></td>

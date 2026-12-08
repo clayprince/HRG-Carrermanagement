@@ -7,7 +7,16 @@ $errors = [
     'invalid_education_data' => 'Periksa kembali data pendidikan, IPK (0-4), tahun lulus, status pernikahan, dan minat/bakat.',
     'invalid_work_experiences' => 'Lengkapi semua kolom pengalaman kerja yang sudah mulai diisi, atau hapus baris pengalaman yang kosong.',
     'invalid_family_members' => 'Isi minimal satu anggota keluarga dan lengkapi semua kolom pada setiap anggota keluarga.',
-    'invalid_upload' => 'Foto profil dan CV wajib diunggah. Periksa jenis file, batas 5 MB per file, dan batas total unggahan 6 MB.',
+    'missing_profile_photo' => 'Foto profil wajib diunggah.',
+    'missing_resume' => 'CV wajib diunggah.',
+    'upload_failed_profile_photo' => 'Unggahan foto profil tidak diterima server. Pilih ulang file JPG atau PNG maksimal 5 MB. Jika tetap gagal, minta administrator memeriksa batas unggahan server.',
+    'upload_failed_resume' => 'Unggahan CV tidak diterima server. Pilih ulang file PDF, DOC, atau DOCX maksimal 10 MB. Jika tetap gagal, minta administrator memeriksa batas unggahan server.',
+    'upload_failed_portfolio' => 'Unggahan portofolio tidak diterima server. Pilih ulang file dengan format yang didukung maksimal 10 MB.',
+    'invalid_profile_photo' => 'Foto profil ditolak. Pastikan isi file benar-benar JPG atau PNG dan ukurannya maksimal 5 MB.',
+    'invalid_resume' => 'CV ditolak. Pastikan formatnya PDF, DOC, atau DOCX dan ukurannya maksimal 10 MB.',
+    'invalid_portfolio' => 'Portofolio ditolak. Pastikan formatnya PDF, DOC, DOCX, JPG, atau PNG dan ukurannya maksimal 10 MB.',
+    'upload_total_too_large' => 'Total ukuran foto profil, CV, dan portofolio melebihi 25 MB. Kurangi ukuran file lalu pilih ulang dokumennya.',
+    'invalid_upload' => 'Periksa unggahan dokumen. Foto profil maksimal 5 MB; CV dan portofolio maksimal 10 MB per file; total unggahan maksimal 25 MB.',
     'upload_storage_failed' => 'Dokumen belum dapat disimpan dengan aman. Silakan coba kembali.',
     'email_exists' => 'Email ini sudah terdaftar. Silakan masuk ke akun Anda.',
     'password_mismatch' => 'Kata sandi harus minimal 10 karakter dan kedua isian harus sama.',
@@ -40,8 +49,18 @@ $applicant_profile_registration = true;
         <section class="daw-account-auth__card daw-account-auth__card--registration">
             <span class="daw-recruitment__eyebrow">MEMULAI</span><h2>Buat akun pelamar</h2><p>Lengkapi profil agar data siap digunakan saat melamar pekerjaan.</p>
             <?php if ( $preview ) : ?><div class="daw-account__preview-note">Mode preview: pengiriman formulir dinonaktifkan.</div><?php endif; ?>
-            <?php if ( $error ) : ?><div class="daw-account__alert" role="alert"><?= esc_html( $error ) ?></div><?php endif; ?>
-            <?php if ( $registration_state ) : ?><div class="daw-account__alert" role="note">Data yang sudah diisi tetap ditampilkan. Kata sandi tidak disimpan; silakan masukkan kembali. File yang dipilih juga perlu dipilih ulang.</div><?php endif; ?>
+            <?php
+            $reg_popups = [];
+            if ( $error ) {
+                $reg_popups[] = [ 'type' => 'error', 'title' => 'Pendaftaran Belum Berhasil', 'message' => $error ];
+            }
+            if ( $registration_state ) {
+                $reg_popups[] = [ 'type' => 'warning', 'title' => 'Periksa Kembali Data Anda', 'message' => 'Data yang sudah diisi tetap ditampilkan. Kata sandi tidak disimpan; silakan masukkan kembali. File yang dipilih juga perlu dipilih ulang.' ];
+            }
+            if ( ! empty( $reg_popups ) ) {
+                echo recruitment_render_notice_popup( $reg_popups );
+            }
+            ?>
             <form method="post" enctype="multipart/form-data" action="<?= esc_url( recruitment_get_public_url( 'applicant-register', $redirect_args ) ) ?>">
                 <?php wp_nonce_field( 'applicant_account_applicant-register', 'applicant_account_nonce' ); ?>
                 <?php if ( $redirect_args ) : ?><input type="hidden" name="redirect_to" value="<?= esc_attr( $redirect_to ) ?>"><?php if ( $redirect_job_id ) : ?><input type="hidden" name="job_id" value="<?= esc_attr( $redirect_job_id ) ?>"><?php endif; ?><?php endif; ?>

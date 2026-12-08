@@ -26,6 +26,7 @@ if ( '' === $application_id && '' === $application_token && ! $selected_applicat
 }
 $invalid_application_selection = ( '' !== $application_id || '' !== $application_token ) && ! $selected_application;
 $selected_application_id = (string) ( $selected_application['id'] ?? '' );
+$selected_application_numeric_id = absint( $selected_application_id );
 $interview_booking_type = [
     'INTERVIEW_HR' => 'HR',
     'INTERVIEW_USER' => 'USER',
@@ -167,21 +168,21 @@ foreach ( $psychotest_online_test_groups as $group_key => $group_tests ) {
 }
 $psychotest_assessment_user_id = $preview ? 0 : recruitment_get_assessment_user_id();
 $psychotest_iq_state = $psychotest_assessment_user_id > 0
-    ? recruitment_get_assessment_state( $psychotest_assessment_user_id, 'recruitment_iq_assessment', $selected_application_id )
+    ? recruitment_get_assessment_state( $psychotest_assessment_user_id, 'recruitment_iq_assessment', $selected_application_numeric_id )
     : [];
 $psychotest_pauli_state = $psychotest_assessment_user_id > 0
-    ? recruitment_get_assessment_state( $psychotest_assessment_user_id, 'recruitment_pauli_assessment', $selected_application_id )
+    ? recruitment_get_assessment_state( $psychotest_assessment_user_id, 'recruitment_pauli_assessment', $selected_application_numeric_id )
     : [];
 $psychotest_personality_state = $psychotest_assessment_user_id > 0
-    ? recruitment_get_assessment_state( $psychotest_assessment_user_id, 'recruitment_personality_assessment', $selected_application_id )
+    ? recruitment_get_assessment_state( $psychotest_assessment_user_id, 'recruitment_personality_assessment', $selected_application_numeric_id )
     : [];
-$psychotest_iq_state = recruitment_assessment_state_matches_candidate( $psychotest_iq_state, $psychotest_assessment_user_id, (int) $selected_application_id )
+$psychotest_iq_state = recruitment_assessment_state_matches_candidate( $psychotest_iq_state, $psychotest_assessment_user_id, $selected_application_numeric_id )
     ? $psychotest_iq_state
     : [];
-$psychotest_pauli_state = recruitment_assessment_state_matches_candidate( $psychotest_pauli_state, $psychotest_assessment_user_id, (int) $selected_application_id )
+$psychotest_pauli_state = recruitment_assessment_state_matches_candidate( $psychotest_pauli_state, $psychotest_assessment_user_id, $selected_application_numeric_id )
     ? $psychotest_pauli_state
     : [];
-$psychotest_personality_state = recruitment_assessment_state_matches_candidate( $psychotest_personality_state, $psychotest_assessment_user_id, (int) $selected_application_id )
+$psychotest_personality_state = recruitment_assessment_state_matches_candidate( $psychotest_personality_state, $psychotest_assessment_user_id, $selected_application_numeric_id )
     ? $psychotest_personality_state
     : [];
 $psychotest_personality_tests_state = is_array( $psychotest_personality_state['tests'] ?? null )
