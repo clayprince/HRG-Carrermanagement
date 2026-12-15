@@ -5,6 +5,26 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+$preview = recruitment_is_ui_preview();
+$applicant = $preview ? null : recruitment_get_current_applicant();
+$applied_vacancies = [];
+$application_lookup_error = false;
+if ( is_array( $applicant ) && ! empty( $applicant['id'] ) ) {
+    nocache_headers();
+    $application_database = new Recruitment_Database();
+    $applications = $application_database->get_applicant_applications( (string) $applicant['id'] );
+    $application_lookup_error = $application_database->has_error();
+    if ( ! $application_lookup_error ) {
+        foreach ( $applications as $application ) {
+            $vacancy_id = (string) ( $application['vacancy_id'] ?? '' );
+            $application_id = (string) ( $application['id'] ?? '' );
+            if ( ctype_digit( $vacancy_id ) && ctype_digit( $application_id ) && ! isset( $applied_vacancies[ $vacancy_id ] ) ) {
+                $applied_vacancies[ $vacancy_id ] = $application_id;
+            }
+        }
+    }
+}
+
 $vacancies_result = recruitment_get_public_jobs_result();
 $jobs = $vacancies_result['jobs'];
 $dealers = array_values( array_unique( array_filter( array_column( $jobs, 'dealer' ) ) ) );
@@ -27,7 +47,7 @@ $jobs = array_values( array_filter( $jobs, static function ( array $job ) use ( 
         <div class="daw-recruitment__hero-inner">
             <h1>Bangun Kariermu<br><span>Bersama DAW</span></h1>
             <p>Temukan peluang karier dan berkembang bersama PT. Daya Adicipta Wisesa, dealer resmi Honda di Indonesia Timur.</p>
-            <div class="daw-recruitment__hero-actions"><a class="daw-recruitment__button" href="#daw-vacancies">Lihat Lowongan</a><a class="daw-recruitment__button daw-recruitment__button--outline" href="<?= esc_url( recruitment_get_public_url( recruitment_is_applicant_user() ? 'applicant-dashboard' : 'applicant-login' ) ) ?>">Akun Pelamar</a></div>
+            <div class="daw-recruitment__hero-actions"><a class="daw-recruitment__button" href="#daw-vacancies">Lihat Lowongan</a><a class="daw-recruitment__button daw-recruitment__button--outline" href="<?= esc_url( recruitment_get_public_url( recruitment_is_applicant_user() ? 'account-profile' : 'applicant-login' ) ) ?>">Akun Pelamar</a></div>
             <div class="daw-recruitment__stats"><div class="daw-recruitment__stat"><strong><?= esc_html( $vacancies_result['success'] ? count( $jobs ) : '—' ) ?></strong><span>Lowongan pada hasil saat ini</span></div><div class="daw-recruitment__stat"><strong><?= esc_html( $location_count ) ?></strong><span>Lokasi</span></div><div class="daw-recruitment__stat"><strong><?= esc_html( $department_count ) ?></strong><span>Departemen</span></div><div class="daw-recruitment__stat"><strong><?= esc_html( $dealer_count ) ?></strong><span>Dealer</span></div></div>
         </div>
     </section>
@@ -40,6 +60,7 @@ $jobs = array_values( array_filter( $jobs, static function ( array $job ) use ( 
         <form class="daw-recruitment__search" method="get"><input name="job_search" value="<?= esc_attr( $search ) ?>" placeholder="Cari posisi atau kata kunci..."><button class="daw-recruitment__button" type="submit">Cari</button></form>
         <form class="daw-recruitment__filters" method="get"><div><label for="job-dealer">Kategori DAW Dealer</label><select id="job-dealer" name="job_dealer"><option value="">Semua Dealer</option><?php foreach ( $dealers as $item ) : ?><option value="<?= esc_attr( $item ) ?>" <?= selected( $dealer, $item, false ) ?>><?= esc_html( $item ) ?></option><?php endforeach; ?></select></div><div><label for="job-type">Jenis Pekerjaan</label><select id="job-type" name="job_type"><option value="">Semua Posisi</option><?php foreach ( $types as $item ) : ?><option value="<?= esc_attr( $item ) ?>" <?= selected( $type, $item, false ) ?>><?= esc_html( $item ) ?></option><?php endforeach; ?></select></div><div class="daw-recruitment__filter-actions"><button class="daw-recruitment__button" type="submit">Cari Lowongan</button><a href="<?= esc_url( recruitment_get_public_url( 'careers' ) ) ?>">Reset Filter</a></div></form>
         <p class="daw-recruitment__result-count<?= ! $jobs ? ' daw-recruitment__result-count--empty' : '' ?>"><strong><?= esc_html( count( $jobs ) ) ?></strong> Lowongan tersedia</p>
+        <?php if ( $application_lookup_error ) : ?><div class="daw-recruitment__alert" role="alert">Status lamaran belum dapat dimuat. Demi mencegah pengiriman lamaran ganda, periksa lamaran melalui Akun Pelamar sebelum mengirim lamaran baru.</div><?php endif; ?>
         <div class="daw-recruitment__job-grid<?= $vacancies_result['success'] && ! $jobs ? ' daw-recruitment__job-grid--empty' : '' ?>"><?php if ( $vacancies_result['success'] && ! $jobs ) : ?><div class="daw-recruitment__panel"><strong>Tidak ada lowongan yang sesuai.</strong><p>Belum ada posisi yang sesuai dengan filter yang dipilih.</p></div><?php endif; ?><?php foreach ( $jobs as $i => $job ) : require recruitment_get_plugin_path( 'public/components/job-card.php' ); endforeach; ?></div>
     </div></section>
     <?php require recruitment_get_plugin_path( 'public/components/footer.php' ); ?>

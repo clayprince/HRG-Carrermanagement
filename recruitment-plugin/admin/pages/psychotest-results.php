@@ -73,33 +73,11 @@ $filtered_results = array_values(
         }
     )
 );
-$hr_logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
 ?>
 <div class="wrap daw-psikotes-page daw-personality-results">
-    <header class="daw-psikotes-topbar">
-        <nav class="daw-psikotes-topbar__breadcrumb" aria-label="Breadcrumb">
-            <a href="<?= esc_url( recruitment_get_admin_url( 'psychotest-settings' ) ) ?>">Setting Psikotes</a>
-            <span aria-hidden="true">/</span>
-            <strong>Hasil Psikotes</strong>
-        </nav>
-        <div class="daw-psikotes-topbar__account">
-            <span class="daw-psikotes-topbar__avatar" aria-hidden="true"><?= esc_html( $hr_identity['avatar'] ) ?></span>
-            <span class="daw-psikotes-topbar__user">
-                <strong><?= esc_html( $hr_identity['name'] ) ?></strong>
-                <small><?= esc_html( $hr_identity['email'] ) ?></small>
-            </span>
-            <?= $hr_logout_form ?>
-        </div>
-    </header>
+    <?php require recruitment_get_plugin_path( 'admin/components/header.php' ); ?>
 
     <main class="daw-psikotes-main">
-        <div class="daw-psikotes-page-heading">
-            <div>
-                <h1>Hasil Psikotes</h1>
-                <p>Ringkasan hasil TIKI (IQ), Pauli, DISC (WPA), dan PAPI Kostick (WBA) beserta bukti pengawasan kamera dan unduhan laporan asesmen 19 halaman.</p>
-            </div>
-        </div>
-
     <?php if ( $results_error ) : ?>
         <?= recruitment_render_notice_popup( [ [ 'type' => 'error', 'title' => 'Gagal Memuat Hasil Psikotes', 'message' => 'Data hasil tidak dapat dibaca dari Oracle. Periksa koneksi database dan log WordPress.' ] ] ) ?>
     <?php else : ?>
@@ -200,8 +178,8 @@ $hr_logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
                                 );
                             ?>
                                 <div style="margin-top:6px;">
-                                    <a class="button button-small" href="<?= esc_url( $cand_assessment_url ) ?>" style="background:#059669;color:#fff;border-color:#047857;font-size:11px;padding:2px 8px;" title="Unduh 19 Halaman PDF Assessment Report">
-                                        📄 Laporan Asesmen (PDF)
+                                    <a class="button button-small" href="<?= esc_url( $cand_assessment_url ) ?>" style="background:#059669;color:#fff;border-color:#047857;font-size:11px;padding:2px 8px;" title="Unduh Laporan Assesment">
+                                        Unduh Laporan Assesment
                                     </a>
                                 </div>
                             <?php endif; ?>

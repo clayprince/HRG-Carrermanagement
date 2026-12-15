@@ -33,7 +33,7 @@
   background: #fff;
   border-bottom: 1px solid var(--daw-border);
   display: flex;
-  height: 64px;
+  height: 72px;
   justify-content: space-between;
   padding: 0 24px;
   position: sticky;
@@ -45,6 +45,14 @@
   display: flex;
   gap: 10px;
   font-weight: 700;
+}
+.daw-recruitment__brand-logo {
+  display: block;
+  flex: 0 0 auto;
+  height: 66px;
+  object-fit: cover;
+  object-position: center;
+  width: 160px;
 }
 .daw-recruitment__logo {
   align-items: center;
@@ -131,6 +139,18 @@
   height: 36px;
   justify-content: center;
   width: 36px;
+}
+.daw-account-menu__avatar-photo {
+  border-radius: inherit;
+  height: 100%;
+  object-fit: cover;
+  width: 100%;
+}
+.daw-account-menu__avatar-fallback {
+  align-items: center;
+  height: 100%;
+  justify-content: center;
+  width: 100%;
 }
 .daw-account-menu__label,
 .daw-account-menu__identity > span:last-child {
@@ -982,6 +1002,168 @@
 .daw-account-auth__main--center {
   display: flex;
   justify-content: center;
+}
+.daw-account-auth--login {
+  background:
+    radial-gradient(ellipse at 50% 35%, rgba(200, 16, 46, 0.045), transparent 52%),
+    #f5f6f8;
+}
+.daw-account-auth--login .daw-account-auth__main {
+  max-width: 1000px;
+  min-height: 620px;
+  padding: 64px 24px;
+}
+.daw-account-auth--login .daw-account-auth__card {
+  border-color: #e6e8ed;
+  border-radius: 20px;
+  box-shadow: 0 20px 60px rgba(24, 32, 45, 0.09);
+  max-width: 510px;
+  padding: 42px;
+}
+.daw-applicant-login__heading {
+  margin-bottom: 24px;
+  text-align: center;
+}
+.daw-applicant-login__heading .daw-recruitment__eyebrow {
+  display: block;
+  margin: 0 0 10px;
+  text-align: center;
+}
+.daw-account-auth--login .daw-account-auth__card h2 {
+  color: #171b24;
+  font-size: clamp(24px, 3vw, 29px);
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+  margin: 0;
+  text-align: center;
+}
+.daw-applicant-login__heading p {
+  color: var(--daw-gray);
+  font-size: 14px;
+  line-height: 1.55;
+  margin: 10px 0 0;
+}
+.daw-account-auth--login .daw-account-auth__card > p {
+  font-size: 14px;
+  line-height: 1.55;
+  margin-top: 10px;
+}
+.daw-account-auth--login .daw-applicant-login__form {
+  gap: 18px;
+  max-width: none;
+}
+.daw-account-auth--login .daw-applicant-login__form > label {
+  gap: 8px;
+}
+.daw-applicant-login__password-field {
+  display: grid;
+  gap: 8px;
+}
+.daw-account-auth--login .daw-applicant-login__form input[type="email"],
+.daw-account-auth--login .daw-applicant-login__password-wrap input {
+  border-color: #dfe3e9;
+  border-radius: 10px;
+  box-sizing: border-box;
+  font-size: 14px;
+  min-height: 48px;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.daw-account-auth--login .daw-applicant-login__form input[type="email"]:focus,
+.daw-account-auth--login .daw-applicant-login__password-wrap input:focus {
+  border-color: var(--daw-red);
+  box-shadow: 0 0 0 4px rgba(200, 16, 46, 0.1);
+  outline: 0;
+}
+.daw-applicant-login__password-wrap {
+  display: block;
+  position: relative;
+}
+.daw-account-auth--login .daw-applicant-login__password-wrap input {
+  padding-right: 50px;
+}
+.daw-applicant-login__toggle {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  color: #697386;
+  cursor: pointer;
+  display: flex;
+  height: 36px;
+  justify-content: center;
+  padding: 7px;
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 36px;
+}
+.daw-applicant-login__toggle:hover {
+  background: #f3f4f6;
+  color: #252b36;
+}
+.daw-applicant-login__toggle:focus-visible {
+  outline: 2px solid var(--daw-red);
+  outline-offset: 2px;
+}
+.daw-applicant-login__toggle svg {
+  height: 19px;
+  width: 19px;
+}
+.daw-applicant-login__toggle svg[hidden] {
+  display: none !important;
+}
+.daw-applicant-login__options {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  margin: -4px 0 0;
+}
+.daw-account-auth--login .daw-account-auth__remember {
+  color: #596273;
+  flex-direction: row;
+  font-size: 13px;
+  gap: 8px;
+}
+.daw-account-auth--login .daw-account-auth__remember input {
+  accent-color: var(--daw-red);
+  height: 16px;
+  margin: 0;
+  width: 16px;
+}
+.daw-account-auth--login .daw-account-auth__lost-password {
+  color: var(--daw-red);
+  font-size: 13px;
+  font-weight: 650;
+  margin: 0;
+  text-decoration: none;
+}
+.daw-account-auth--login .daw-account-auth__lost-password:hover {
+  text-decoration: underline;
+}
+.daw-account-auth--login .daw-applicant-login__form > .daw-recruitment__button {
+  border-radius: 10px;
+  box-shadow: 0 8px 18px rgba(200, 16, 46, 0.18);
+  font-size: 15px;
+  font-weight: 700;
+  min-height: 50px;
+  transition: transform 150ms ease, box-shadow 150ms ease;
+}
+.daw-account-auth--login .daw-applicant-login__form > .daw-recruitment__button:hover {
+  box-shadow: 0 10px 22px rgba(200, 16, 46, 0.24);
+  transform: translateY(-1px);
+}
+.daw-account-auth--login .daw-account-auth__switch {
+  margin-top: 22px;
+}
+.daw-account-auth--login .daw-account-auth__back {
+  color: #687182;
+  font-weight: 550;
+  margin-top: 16px;
+  text-decoration: none;
+}
+.daw-account-auth--login .daw-account-auth__back:hover {
+  color: var(--daw-red);
 }
 .daw-account-auth__card--success {
   max-width: 600px;
@@ -4426,10 +4608,58 @@ body:has(.daw-account-auth) .daw-account-auth__main {
 .daw-interview-state-icon, .daw-interview-success-icon { align-items: center; background: #f3f3f5; border-radius: 50%; color: var(--daw-gray); display: flex; font-size: 20px; height: 44px; justify-content: center; margin: 0 auto 14px; width: 44px; }
 .daw-interview-state h2 { margin-bottom: 8px; }
 .daw-interview-state p { color: var(--daw-gray); font-size: 12px; line-height: 1.6; margin: 0 auto; max-width: 380px; }
-.daw-interview-confirmed { text-align: center; }
+.daw-interview-confirmed { padding: 24px; text-align: center; }
 .daw-interview-success-icon { background: #dcfce8; color: #16a34a; }
-.daw-interview-confirmed h2 { margin-bottom: 8px; }
-.daw-interview-confirmed > p { color: var(--daw-gray); font-size: 11px; }
+.daw-interview-confirmed h2 { font-size: 19px; line-height: 1.35; margin: 0 0 7px; }
+.daw-interview-confirmed > p { color: var(--daw-gray); font-size: 12px; line-height: 1.5; margin: 0; }
+.daw-interview-reschedule-confirmation { border-top: 1px solid #e5e5e7; margin-top: 16px; padding-top: 14px; text-align: left; }
+.daw-interview-reschedule-confirmation > p { color: var(--daw-gray); font-size: 11px; line-height: 1.55; margin: 0 0 10px; }
+.daw-interview-reschedule-confirmation .daw-interview-reschedule-confirmation__selection { color: var(--daw-charcoal); }
+.daw-interview-reschedule-confirmation__selection strong { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+.daw-interview-reschedule-confirmation .daw-interview-submit { margin: 4px 0 0; }
+.daw-recruitment--interview-booking .daw-interview-reschedule-confirmation .daw-recruitment__button { font-size: 12px; margin: 4px 0 0; min-height: 34px; min-width: 0; padding: 7px 12px; }
+.daw-interview-reschedule-closed { background: #f7f7f8; border-radius: 6px; color: var(--daw-gray); font-size: 11px; line-height: 1.55; margin: 0; padding: 11px 12px; text-align: left; }
+.daw-recruitment--interview-booking button[hidden] { display: none !important; }
+.daw-recruitment--interview-booking .daw-interview-detail {
+  border-bottom: 1px solid #e5e5e7;
+  grid-template-columns: minmax(0, .7fr) minmax(0, 1.3fr);
+  margin: 16px 0 20px;
+  padding: 9px 0 12px;
+  text-align: left;
+}
+.daw-recruitment--interview-booking .daw-interview-detail dt,
+.daw-recruitment--interview-booking .daw-interview-detail dd {
+  border-top: 1px solid #eef0f2;
+  font-size: 13px;
+  line-height: 1.45;
+  min-width: 0;
+  padding: 10px 0;
+}
+.daw-recruitment--interview-booking .daw-interview-detail dt {
+  color: var(--daw-gray);
+  font-weight: 500;
+}
+.daw-recruitment--interview-booking .daw-interview-detail dd {
+  color: var(--daw-charcoal);
+  font-weight: 600;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.daw-recruitment--interview-booking .daw-interview-detail__meeting-link {
+  overflow-wrap: anywhere;
+}
+.daw-recruitment--interview-booking .daw-interview-detail__meeting-link a {
+  color: var(--daw-red);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.daw-recruitment--interview-booking .daw-interview-detail__meeting-link a:hover {
+  color: var(--daw-red-dark);
+}
 .daw-interview-error { background: #fff0f2; color: var(--daw-red); font-size: 11px; margin-bottom: 12px; padding: 9px; }
 @media (max-width: 600px) {
   .daw-recruitment__interview-main { padding: 24px 12px 40px; }
@@ -4438,6 +4668,15 @@ body:has(.daw-account-auth) .daw-account-auth__main {
   .daw-interview-date { min-height: 88px; }
   .daw-interview-applicant { align-items: flex-start; flex-direction: column; gap: 12px; }
   .daw-interview-applicant div + div { border-top: 1px solid #e5e5e7; padding-top: 10px; width: 100%; }
+  .daw-interview-confirmed { padding: 20px 16px; }
+  .daw-interview-confirmed h2 { font-size: 17px; }
+  .daw-recruitment--interview-booking .daw-interview-detail {
+    gap: 0 10px;
+    grid-template-columns: minmax(82px, .7fr) minmax(0, 1.3fr);
+  }
+  .daw-recruitment--interview-booking .daw-interview-detail dt,
+  .daw-recruitment--interview-booking .daw-interview-detail dd { font-size: 12px; }
+  .daw-recruitment--interview-booking .daw-interview-detail__meeting-link a { font-size: 11px; }
 }
 .daw-interview-month-nav { align-items: center; display: flex; justify-content: space-between; margin-bottom: 18px; }
 .daw-interview-month-nav h2 { margin: 0; }
@@ -4864,6 +5103,7 @@ body:has(.daw-account-auth) .daw-account-auth__main {
   color: var(--daw-charcoal);
 }
 .daw-personality-assessment__reminder,
+.daw-personality-assessment__validation,
 .daw-personality-assessment__save-status {
   font-size: 12px;
   line-height: 1.5;
@@ -4873,6 +5113,12 @@ body:has(.daw-account-auth) .daw-account-auth__main {
   background: #fff4ce;
   border-radius: 6px;
   color: #825400;
+  padding: 10px 12px;
+}
+.daw-personality-assessment__validation {
+  background: #fff0ef;
+  border-radius: 6px;
+  color: #9b2c2c;
   padding: 10px 12px;
 }
 .daw-personality-assessment__save-status {
@@ -5825,6 +6071,7 @@ body:has(.daw-account-auth) .daw-account-auth__main {
 .daw-recruitment__psychotest-row {
   align-items: center;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 4px;
 }
@@ -5834,25 +6081,51 @@ body:has(.daw-account-auth) .daw-account-auth__main {
   margin: 0;
 }
 .daw-recruitment__tag {
+  align-items: center;
+  border: 1px solid transparent;
   border-radius: 999px;
   display: inline-flex;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 1;
-  padding: 5px 8px;
+  padding: 6px 10px;
+  white-space: nowrap;
 }
-.daw-recruitment__tag--available {
-  background: #ecfdf5;
-  color: #15803d;
+.daw-recruitment__psychotest-tag--complete {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
 }
-.daw-recruitment__tag--locked {
+.daw-recruitment__psychotest-tag--available {
+  background: #dbeafe;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+.daw-recruitment__psychotest-tag--active {
+  background: #ffedd5;
+  border-color: #fdba74;
+  color: #9a3412;
+}
+.daw-recruitment__psychotest-tag--preparation {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+.daw-recruitment__psychotest-tag--locked {
   background: #f3f4f6;
+  border-color: #d1d5db;
   color: #6b7280;
 }
 .daw-recruitment__psychotest-description {
   color: var(--daw-gray);
   font-size: 13px;
   margin: 0 0 2px;
+}
+.daw-recruitment__psychotest-status-detail {
+  color: #374151;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 4px 0;
 }
 .daw-recruitment__psychotest-item small {
   color: #7b7b81;
@@ -7404,6 +7677,7 @@ body:has(.daw-account-auth) .daw-account-auth__main {
   border: 1px solid #e7e8ec;
   border-radius: 10px;
   flex: 0 0 auto;
+  margin: 0 0 16px auto;
   min-width: 120px;
   padding: 12px 16px;
   text-align: center;
@@ -7434,6 +7708,15 @@ body:has(.daw-account-auth) .daw-account-auth__main {
 .daw-iq-assessment__save-status[data-save-error="true"] {
   background: #fff3f1;
   color: #a52c20;
+}
+.daw-iq-assessment__validation {
+  background: #fff0ef;
+  border-radius: 6px;
+  color: #9b2c2c;
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 8px 0 14px;
+  padding: 10px 12px;
 }
 .daw-iq-assessment__progress {
   align-items: center;
@@ -7589,6 +7872,7 @@ body:has(.daw-account-auth) .daw-account-auth__main {
     display: flex;
     gap: 12px;
     justify-content: space-between;
+    margin-left: 0;
     text-align: left;
     width: 100%;
   }
@@ -7814,6 +8098,26 @@ body:has(.daw-account-auth) .daw-account-auth__main {
   background: var(--daw-green);
   border-color: #13833d;
   box-shadow: 0 4px 0 #176b37;
+}
+.daw-pauli-live__back {
+  background: #fff;
+  border: 1px solid var(--daw-border);
+  border-radius: 8px;
+  color: var(--daw-charcoal);
+  cursor: pointer;
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  margin: 14px auto 0;
+  min-height: 40px;
+  padding: 8px 16px;
+}
+.daw-pauli-live__back:hover:not(:disabled) {
+  background: #f3f4f6;
+}
+.daw-pauli-live__back:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 .daw-pauli-live__footer {
   align-items: center;
@@ -8100,54 +8404,6 @@ body:has(.daw-recruitment) main.daw-account__main--profile {
   display: inline-block;
 }
 
-/* HUD Indikator Deteksi Real-Time */
-.daw-identity-hud {
-  position: absolute;
-  top: 14px;
-  left: 14px;
-  right: 14px;
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  z-index: 10;
-  pointer-events: none;
-}
-
-.daw-identity-hud-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  background: rgba(15, 23, 42, 0.78);
-  backdrop-filter: blur(4px);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 20px;
-  color: #cbd5e1;
-  font-size: 12px;
-  font-weight: 600;
-  transition: all 0.25s ease;
-}
-
-.daw-identity-hud-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #f59e0b;
-  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.3);
-  transition: all 0.25s ease;
-}
-
-.daw-identity-hud-badge.is-detected {
-  background: rgba(20, 83, 45, 0.9);
-  border-color: #22c55e;
-  color: #f0fdf4;
-}
-
-.daw-identity-hud-badge.is-detected .daw-identity-hud-dot {
-  background: #22c55e;
-  box-shadow: 0 0 8px #22c55e;
-}
-
 /* Bingkai Overlay Panduan */
 .daw-identity-frame-overlay {
   position: absolute;
@@ -8169,17 +8425,6 @@ body:has(.daw-recruitment) main.daw-account__main--profile {
   justify-content: center;
   padding-bottom: 12px;
   transition: all 0.3s ease;
-}
-
-.daw-identity-frame-face.is-detected {
-  border: 3px solid #22c55e;
-  background: rgba(34, 197, 94, 0.08);
-  box-shadow: 0 0 16px rgba(34, 197, 94, 0.3);
-}
-
-.daw-identity-frame-face.is-detected span {
-  background: #16a34a !important;
-  color: #ffffff;
 }
 
 .daw-identity-frame-face span,
@@ -8205,17 +8450,6 @@ body:has(.daw-recruitment) main.daw-account__main--profile {
   justify-content: center;
   padding-bottom: 10px;
   transition: all 0.3s ease;
-}
-
-.daw-identity-frame-card.is-detected {
-  border: 3px solid #22c55e;
-  background: rgba(34, 197, 94, 0.1);
-  box-shadow: 0 0 16px rgba(34, 197, 94, 0.3);
-}
-
-.daw-identity-frame-card.is-detected span {
-  background: #16a34a !important;
-  color: #ffffff;
 }
 
 .daw-identity-preview-badge {
@@ -8247,40 +8481,6 @@ body:has(.daw-recruitment) main.daw-account__main--profile {
   justify-content: center;
   line-height: 1.4;
   border: 1px solid #e2e8f0;
-}
-
-/* Hitung Mundur Pengambilan Otomatis */
-.daw-identity-countdown {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 25;
-  background: rgba(15, 23, 42, 0.88);
-  border: 2px solid #22c55e;
-  border-radius: 16px;
-  padding: 18px 32px;
-  text-align: center;
-  backdrop-filter: blur(6px);
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 0 25px rgba(34, 197, 94, 0.45);
-  animation: daw-pulse 0.6s infinite alternate;
-}
-
-.daw-identity-countdown-number {
-  font-size: 48px;
-  font-weight: 800;
-  color: #22c55e;
-  line-height: 1;
-  margin-bottom: 6px;
-  text-shadow: 0 0 12px rgba(34, 197, 94, 0.6);
-}
-
-.daw-identity-countdown-text {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: #ffffff;
-  letter-spacing: 0.5px;
-  white-space: nowrap;
 }
 
 @keyframes daw-camera-flash {
@@ -8547,11 +8747,14 @@ body:has(.daw-recruitment) main.daw-account__main--profile {
 
 /* Unified Dismissible Pop-up Card Notices */
 .daw-notice-popup { font-family: inherit; z-index: 100100; }
+.daw-notice-popup-stack { bottom: 24px; display: flex; flex-direction: column; gap: 12px; max-width: calc(100vw - 32px); pointer-events: none; position: fixed; right: 24px; width: 420px; z-index: 100100; }
 .daw-notice-popup--modal { align-items: center; display: flex; inset: 0; justify-content: center; padding: 20px; position: fixed; }
-.daw-notice-popup--toast { max-width: 420px; position: fixed; right: 20px; top: 24px; width: calc(100% - 32px); }
+.daw-notice-popup--toast { max-width: 420px; pointer-events: auto; position: relative; right: auto; top: auto; transition: transform 0.24s ease; width: 100%; }
+.daw-notice-popup--toast.is-entering { animation: daw-notice-popup-enter 0.26s ease both; }
+@keyframes daw-notice-popup-enter { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
 .daw-notice-popup__backdrop { background: rgba(15, 23, 42, 0.45); inset: 0; position: fixed; }
 .daw-notice-popup__card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: 0 20px 40px -12px rgba(15, 23, 42, 0.25); max-width: 480px; overflow: hidden; position: relative; transition: opacity 0.18s ease, transform 0.18s ease; width: 100%; z-index: 1; }
-.daw-notice-popup.is-closing .daw-notice-popup__card { opacity: 0; transform: translateY(-6px); }
+.daw-notice-popup.is-closing .daw-notice-popup__card { opacity: 0; transform: translateY(6px); }
 .daw-notice-popup__header { align-items: flex-start; border-bottom: 1px solid #f1f5f9; display: flex; gap: 12px; justify-content: space-between; padding: 14px 18px; }
 .daw-notice-popup__title-wrap { align-items: center; display: flex; gap: 12px; }
 .daw-notice-popup__icon { align-items: center; border-radius: 50%; display: inline-flex; flex: 0 0 34px; font-size: 16px; font-weight: 800; height: 34px; justify-content: center; width: 34px; }
@@ -8579,3 +8782,4 @@ body:has(.daw-recruitment) main.daw-account__main--profile {
 .daw-notice-popup__footer { background: #f8fafc; border-top: 1px solid #f1f5f9; display: flex; justify-content: flex-end; padding: 10px 18px; }
 .daw-notice-popup__close-btn { background: #0f172a; border: 0; border-radius: 6px; color: #fff; cursor: pointer; font-size: 12.5px; font-weight: 600; padding: 7px 16px; }
 .daw-notice-popup__close-btn:hover { background: #334155; }
+@media (max-width: 600px) { .daw-notice-popup-stack { bottom: 16px; right: 16px; } }

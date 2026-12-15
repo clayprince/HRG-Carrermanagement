@@ -62,16 +62,14 @@ $pending_email = ( is_array( $pending_data ) && 'email_updated' !== $notice )
 $show_verification_box = ( is_array( $pending_data ) || in_array( $notice, [ 'old_code_sent', 'new_code_sent', 'code_invalid' ], true ) ) && 'email_updated' !== $notice;
 ?>
 <div class="wrap recruitment-admin daw-hr-profile">
-    <header class="daw-hr-profile__header">
-        <div class="daw-hr-profile__header-left">
-            <p class="daw-hr-profile__breadcrumb">DAW Admin <span>/</span> Profil Admin HR</p>
-            <h1 class="daw-hr-profile__title">Profil Admin HR</h1>
-            <p class="daw-hr-profile__subtitle">Kelola informasi identitas akun, alamat email, dan keamanan kata sandi Anda.</p>
-        </div>
-        <div class="daw-hr-profile__header-badge">
-            <span class="daw-hr-profile__role-pill"><span class="dashicons dashicons-shield"></span> Administrator HR</span>
-        </div>
-    </header>
+    <?php
+    $daw_admin_topbar_identity = [
+        'name' => $username,
+        'email' => $email,
+        'avatar' => strtoupper( substr( $username, 0, 2 ) ),
+    ];
+    require recruitment_get_plugin_path( 'admin/components/header.php' );
+    ?>
 
     <?php if ( isset( $messages[ $notice ] ) && ! in_array( $notice, array_merge( $email_notices, $profile_notices, $password_notices ), true ) ) : ?>
         <div class="daw-hr-profile__alert daw-hr-profile__alert--<?= esc_attr( $messages[ $notice ][1] ) ?>" role="status">
@@ -111,12 +109,10 @@ $show_verification_box = ( is_array( $pending_data ) || in_array( $notice, [ 'ol
                     <div class="daw-hr-profile__field">
                         <label for="hr-username">Username / Nama Pengguna <span class="daw-hr-profile__required">*</span></label>
                         <input type="text" id="hr-username" name="username" value="<?= esc_attr( $username ) ?>" maxlength="100" placeholder="Masukkan username" required>
-                        <span class="daw-hr-profile__hint">Digunakan sebagai identitas dan nama tampilan Admin HR.</span>
                     </div>
                     <div class="daw-hr-profile__field">
                         <label for="hr-current-email">Email Saat Ini <span class="daw-hr-profile__tag">Aktif</span></label>
                         <input type="email" id="hr-current-email" value="<?= esc_attr( $email ) ?>" readonly class="is-readonly">
-                        <span class="daw-hr-profile__hint">Email terdaftar di Oracle Database. Untuk mengganti, gunakan formulir di bawah.</span>
                     </div>
                 </div>
             </div>
@@ -150,14 +146,6 @@ $show_verification_box = ( is_array( $pending_data ) || in_array( $notice, [ 'ol
                 </div>
             <?php endif; ?>
 
-            <div class="daw-hr-profile__info-box">
-                <span class="dashicons dashicons-info"></span>
-                <div>
-                    <strong>Prosedur Verifikasi Email:</strong>
-                    <p>Sistem akan mengirimkan kode verifikasi 5 angka ke email saat ini (<strong><?= esc_html( $email ) ?></strong>). Masukkan kode verifikasi tersebut pada kotak konfirmasi di bawah untuk langsung mengonfirmasi dan memperbarui alamat email Anda.</p>
-                </div>
-            </div>
-
             <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>">
                 <input type="hidden" name="action" value="daw_request_hr_email_change">
                 <?php wp_nonce_field( 'daw_request_hr_email_change' ); ?>
@@ -165,12 +153,10 @@ $show_verification_box = ( is_array( $pending_data ) || in_array( $notice, [ 'ol
                     <div class="daw-hr-profile__field">
                         <label for="hr-new-email">Email Baru <span class="daw-hr-profile__required">*</span></label>
                         <input type="email" id="hr-new-email" name="new_email" value="<?= esc_attr( $pending_email ) ?>" maxlength="254" placeholder="contoh: hr.admin@daw.co.id" required>
-                        <span class="daw-hr-profile__hint">Pastikan email baru aktif dan dapat menerima email.</span>
                     </div>
                     <div class="daw-hr-profile__field">
                         <label for="hr-email-current-password">Password Saat Ini <span class="daw-hr-profile__required">*</span></label>
                         <input type="password" id="hr-email-current-password" name="current_password" autocomplete="current-password" placeholder="Masukkan password saat ini" required>
-                        <span class="daw-hr-profile__hint">Dibutuhkan untuk memastikan otentikasi pemilik akun.</span>
                     </div>
                 </div>
                 <div class="daw-hr-profile__form-action">
@@ -236,17 +222,14 @@ $show_verification_box = ( is_array( $pending_data ) || in_array( $notice, [ 'ol
                     <div class="daw-hr-profile__field">
                         <label for="hr-pwd-current">Password Saat Ini <span class="daw-hr-profile__required">*</span></label>
                         <input type="password" id="hr-pwd-current" name="current_password" placeholder="Password saat ini" autocomplete="current-password" required>
-                        <span class="daw-hr-profile__hint">Password yang saat ini digunakan.</span>
                     </div>
                     <div class="daw-hr-profile__field">
                         <label for="hr-pwd-new">Password Baru <span class="daw-hr-profile__required">*</span></label>
                         <input type="password" id="hr-pwd-new" name="new_password" minlength="8" placeholder="Minimal 8 karakter" autocomplete="new-password" required>
-                        <span class="daw-hr-profile__hint">Gunakan minimal 8 karakter.</span>
                     </div>
                     <div class="daw-hr-profile__field">
                         <label for="hr-pwd-confirm">Konfirmasi Password Baru <span class="daw-hr-profile__required">*</span></label>
                         <input type="password" id="hr-pwd-confirm" name="password_confirmation" minlength="8" placeholder="Ulangi password baru" autocomplete="new-password" required>
-                        <span class="daw-hr-profile__hint">Harus sama persis dengan password baru.</span>
                     </div>
                 </div>
 

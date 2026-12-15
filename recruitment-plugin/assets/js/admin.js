@@ -2,6 +2,86 @@
 // TODO: Tambahkan interaksi admin seperti konfirmasi delete, filter tabel, dll.
 document.documentElement.classList.add("js");
 
+(function recruitmentActionConfirmation() {
+  const dialog = document.querySelector("[data-action-confirmation-dialog]");
+  if (!dialog || typeof dialog.showModal !== "function") {
+    return;
+  }
+
+  const message = dialog.querySelector("[data-action-confirmation-message]");
+  const candidate = dialog.querySelector("[data-action-confirmation-candidate]");
+  const vacancy = dialog.querySelector("[data-action-confirmation-vacancy]");
+  const stage = dialog.querySelector("[data-action-confirmation-stage]");
+  const cancelButton = dialog.querySelector("[data-action-confirmation-cancel]");
+  const confirmButton = dialog.querySelector("[data-action-confirmation-submit]");
+  let pendingForm = null;
+  let pendingSubmitter = null;
+
+  const clearPendingAction = function clearPendingAction() {
+    pendingForm = null;
+    pendingSubmitter = null;
+  };
+
+  document.addEventListener("submit", function confirmRecruitmentDecision(event) {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.matches("[data-action-confirm]")) {
+      return;
+    }
+    if ("true" === form.dataset.actionConfirmed) {
+      delete form.dataset.actionConfirmed;
+      return;
+    }
+
+    event.preventDefault();
+    pendingForm = form;
+    pendingSubmitter = event.submitter instanceof HTMLElement ? event.submitter : null;
+    const decisionField = form.querySelector('[name="administrative_result"], [name="selection_decision"]');
+    const decision = pendingSubmitter ? pendingSubmitter.value : (decisionField ? decisionField.value : "");
+    const decisionLabel = "passed" === decision
+      ? form.dataset.confirmPassLabel || "ACC / Lolos"
+      : "failed" === decision
+        ? form.dataset.confirmFailLabel || "Tidak Lolos"
+        : decisionField && decisionField.selectedOptions.length
+          ? decisionField.selectedOptions[0].textContent.trim()
+          : pendingSubmitter
+            ? pendingSubmitter.textContent.trim()
+            : "keputusan ini";
+
+    message.textContent = `Apakah Anda yakin ingin memilih “${decisionLabel}” untuk kandidat ini?`;
+    candidate.textContent = form.dataset.confirmCandidate || "—";
+    vacancy.textContent = form.dataset.confirmVacancy || "—";
+    stage.textContent = form.dataset.confirmStage || "—";
+    dialog.showModal();
+    cancelButton.focus();
+  });
+
+  cancelButton.addEventListener("click", function cancelRecruitmentDecision() {
+    dialog.close("cancel");
+  });
+
+  confirmButton.addEventListener("click", function submitRecruitmentDecision() {
+    const form = pendingForm;
+    const submitter = pendingSubmitter;
+    clearPendingAction();
+    dialog.close("confirm");
+    if (!form) {
+      return;
+    }
+    form.dataset.actionConfirmed = "true";
+    try {
+      if (submitter && submitter.form === form) {
+        form.requestSubmit(submitter);
+      } else {
+        form.requestSubmit();
+      }
+    } finally {
+      delete form.dataset.actionConfirmed;
+    }
+  });
+
+  dialog.addEventListener("close", clearPendingAction);
+})();
+
 (function recruitmentPsychotestSettings() {
   const settings = document.querySelector("[data-psychotest-settings]");
   if (!settings) {
@@ -824,6 +904,587 @@ document.documentElement.classList.add("js");
   updateSlotLabels();
 })();
 
+(function recruitmentAnalyticsDashboard() {
+  const dashboard = document.querySelector("[data-recruitment-analytics]");
+  if (!dashboard) {
+    return;
+  }
+
+  const dataElement = dashboard.querySelector("[data-analytics-data]");
+  const feedback = dashboard.querySelector("[data-analytics-feedback]");
+  const requestRows = dashboard.querySelector("[data-analytics-request-rows]");
+  const requestCount = dashboard.querySelector("[data-request-count]");
+  const requestPage = dashboard.querySelector("[data-request-page]");
+  const previousButton = dashboard.querySelector("[data-request-previous]");
+  const nextButton = dashboard.querySelector("[data-request-next]");
+  const exportButton = dashboard.querySelector("[data-analytics-export]");
+  const searchInput = dashboard.querySelector("[data-request-search]");
+  const statusSelect = dashboard.querySelector("[data-request-status]");
+  const startInput = dashboard.querySelector("[data-analytics-start]");
+  const endInput = dashboard.querySelector("[data-analytics-end]");
+  const periodSelect = dashboard.querySelector("[data-analytics-period]");
+  const departmentSelect = dashboard.querySelector("[data-analytics-department]");
+  const positionSelect = dashboard.querySelector("[data-analytics-position]");
+  const pageSize = 8;
+  let currentPage = 1;
+  let data;
+  let visibleRequests = [];
+
+  try {
+    data = JSON.parse(dataElement.textContent);
+    if (
+      !data ||
+      !Array.isArray(data.applications) ||
+      !Array.isArray(data.vacancies) ||
+      !Array.isArray(data.requests)
+    ) {
+      throw new Error("Struktur data dashboard tidak valid.");
+    }
+    if (!Array.isArray(data.warnings)) {
+      data.warnings = [];
+    }
+  } catch (error) {
+    feedback.textContent =
+      "Data dashboard tidak dapat dibaca. Muat ulang halaman atau hubungi administrator.";
+    feedback.classList.add("is-error");
+    console.error("Recruitment dashboard data error:", error);
+    return;
+  }
+
+  const numberFormat = new Intl.NumberFormat("id-ID");
+  const escapeHTML = function escapeHTML(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, function escapeCharacter(character) {
+      return {
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#039;",
+      }[character];
+    });
+  };
+  const dateLabel = function dateLabel(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ""))) {
+      return "—";
+    }
+    const parts = value.split("-").map(Number);
+    return new Intl.DateTimeFormat("id-ID", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    }).format(new Date(parts[0], parts[1] - 1, parts[2]));
+  };
+  const localDateValue = function localDateValue(date) {
+    return [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, "0"),
+      String(date.getDate()).padStart(2, "0"),
+    ].join("-");
+  };
+  const setOptions = function setOptions(select, values, placeholder) {
+    const currentValue = select.value;
+    const options = Array.from(new Set(values.filter(Boolean))).sort(function sortValues(first, second) {
+      return first.localeCompare(second, "id");
+    });
+    select.innerHTML =
+      `<option value="">${escapeHTML(placeholder)}</option>` +
+      options
+        .map(function createOption(value) {
+          return `<option value="${escapeHTML(value)}">${escapeHTML(value)}</option>`;
+        })
+        .join("");
+    if (options.includes(currentValue)) {
+      select.value = currentValue;
+    }
+  };
+
+  setOptions(
+    departmentSelect,
+    data.applications.map(function getDepartment(item) {
+      return item.department;
+    }).concat(
+      data.vacancies.map(function getDepartment(item) {
+        return item.department;
+      }),
+      data.requests.map(function getDepartment(item) {
+        return item.department;
+      }),
+    ),
+    "Semua departemen",
+  );
+  setOptions(
+    positionSelect,
+    data.applications.map(function getPosition(item) {
+      return item.position;
+    }).concat(
+      data.vacancies.map(function getPosition(item) {
+        return item.position;
+      }),
+      data.requests.map(function getPosition(item) {
+        return item.position;
+      }),
+    ),
+    "Semua posisi",
+  );
+
+  const updateDonut = function updateDonut(donut, percent, label) {
+    if (percent === null) {
+      donut.style.background = "#eceef2";
+      donut.setAttribute("aria-label", label + ": belum ada data");
+      return;
+    }
+    const safePercent = Math.min(100, Math.max(0, percent));
+    donut.style.background =
+      `conic-gradient(#16824b 0% ${safePercent}%, #c8102e ${safePercent}% 100%)`;
+    donut.setAttribute("aria-label", `${label}: ${safePercent}% sesuai target`);
+  };
+
+  const renderLegend = function renderLegend(container, items) {
+    container.innerHTML = items
+      .map(function renderLegendItem(item) {
+        return `<div class="daw-analytics__legend-item"><span class="daw-analytics__legend-dot daw-analytics__legend-dot--${escapeHTML(item.color)}"></span><span>${escapeHTML(item.label)}</span><strong>${numberFormat.format(item.count)}</strong></div>`;
+      })
+      .join("");
+  };
+
+  const renderBars = function renderBars(container, records, getLabel) {
+    const counts = new Map();
+    records.forEach(function countRecord(record) {
+      const label = getLabel(record) || "Tidak disebutkan";
+      counts.set(label, (counts.get(label) || 0) + 1);
+    });
+    const items = Array.from(counts.entries())
+      .map(function toItem(entry) {
+        return { label: entry[0], count: entry[1] };
+      })
+      .sort(function sortItems(first, second) {
+        return second.count - first.count || first.label.localeCompare(second.label, "id");
+      })
+      .slice(0, 6);
+
+    if (!items.length) {
+      container.innerHTML = '<p class="daw-analytics__empty">Belum ada data untuk filter ini.</p>';
+      return;
+    }
+    const maxCount = Math.max.apply(null, items.map(function getCount(item) {
+      return item.count;
+    }));
+    container.innerHTML = items
+      .map(function renderBar(item) {
+        const width = Math.max(3, Math.round((item.count / maxCount) * 100));
+        return `<div class="daw-analytics__bar-item"><div><span title="${escapeHTML(item.label)}">${escapeHTML(item.label)}</span><strong>${numberFormat.format(item.count)}</strong></div><div class="daw-analytics__bar-track"><span style="width:${width}%"></span></div></div>`;
+      })
+      .join("");
+  };
+
+  const renderDuration = function renderDuration(records) {
+    const container = dashboard.querySelector("[data-analytics-duration]");
+    const chartRows = records
+      .filter(function hasDuration(record) {
+        return Number.isFinite(record.durationDays);
+      })
+      .sort(function sortDuration(first, second) {
+        return second.durationDays - first.durationDays;
+      })
+      .slice(0, 10);
+
+    if (!chartRows.length) {
+      container.innerHTML = '<p class="daw-analytics__empty">Belum ada data durasi FPTK pada filter ini.</p>';
+      return;
+    }
+    const maxDays = Math.max(30, ...chartRows.map(function getDuration(record) {
+      return record.durationDays;
+    }));
+    const scale = Math.ceil(maxDays / 10) * 10;
+    const threshold = Math.min(100, (30 / scale) * 100);
+    container.innerHTML = chartRows
+      .map(function renderDurationRow(record) {
+        const width = Math.max(1, Math.min(100, (record.durationDays / scale) * 100));
+        return `<div class="daw-analytics__duration-row"><span class="daw-analytics__duration-label" title="${escapeHTML(record.code)}">${escapeHTML(record.code || record.position)}</span><div class="daw-analytics__duration-track"><span class="daw-analytics__duration-threshold" style="left:${threshold}%"></span><span class="daw-analytics__duration-bar${record.durationDays > 30 ? " is-late" : ""}" style="width:${width}%"></span></div><strong>${numberFormat.format(record.durationDays)} hari</strong></div>`;
+      })
+      .join("");
+  };
+
+  const requestStatusMatches = function requestStatusMatches(record, filter) {
+    if (!filter) {
+      return true;
+    }
+    if ("Selesai" === filter) {
+      return Boolean(record.completed);
+    }
+    if ("Berjalan" === filter) {
+      return !record.completed && "Berjalan" === record.hrStatus;
+    }
+    if ("Terlambat" === filter) {
+      return "Terlambat" === record.hrStatus;
+    }
+    return filter === record.hrStatus;
+  };
+
+  const getTableRequests = function getTableRequests(records) {
+    const query = searchInput.value.trim().toLocaleLowerCase("id");
+    const status = statusSelect.value;
+    return records
+      .filter(function filterRequest(record) {
+        const searchText = [
+          record.code,
+          record.department,
+          record.position,
+          record.hrStatus,
+          record.userStatus,
+        ].join(" ").toLocaleLowerCase("id");
+        return (
+          (!query || searchText.includes(query)) &&
+          requestStatusMatches(record, status)
+        );
+      })
+      .sort(function sortRequests(first, second) {
+        return String(second.requestedAt || "").localeCompare(String(first.requestedAt || ""));
+      });
+  };
+
+  const getFilteredRequests = function getFilteredRequests() {
+    const start = startInput.value;
+    const end = endInput.value;
+    if (start && end && start > end) {
+      return [];
+    }
+    return data.requests.filter(function filterRequest(record) {
+      return (!start || (record.requestedAt && record.requestedAt >= start)) &&
+        (!end || (record.requestedAt && record.requestedAt <= end)) &&
+        (!departmentSelect.value || departmentSelect.value === record.department) &&
+        (!positionSelect.value || positionSelect.value === record.position);
+    });
+  };
+
+  const statusClass = function statusClass(status) {
+    if (status === "Terlambat" || status === "Lewat Target") {
+      return "is-late";
+    }
+    if (status === "Tepat Waktu" || status === "Tepat Target" || status === "Dalam Target") {
+      return "is-good";
+    }
+    if (status === "Mendekati Target") {
+      return "is-warning";
+    }
+    return "is-neutral";
+  };
+
+  const getHrLabel = function getHrLabel(record) {
+    if (record.completed) {
+      if ("Terlambat" === record.hrStatus) {
+        return "Selesai · Melebihi target";
+      }
+      if ("Tepat Waktu" === record.hrStatus) {
+        return "Selesai · Sesuai KPI";
+      }
+      return "Selesai · Data durasi belum lengkap";
+    }
+    return "Terlambat" === record.hrStatus ? "Melebihi target" : record.hrStatus;
+  };
+
+  const renderTable = function renderTable(records) {
+    visibleRequests = getTableRequests(records);
+    const pageCount = Math.max(1, Math.ceil(visibleRequests.length / pageSize));
+    currentPage = Math.min(currentPage, pageCount);
+    const offset = (currentPage - 1) * pageSize;
+    const pageRows = visibleRequests.slice(offset, offset + pageSize);
+    requestCount.textContent = `${numberFormat.format(visibleRequests.length)} pengajuan`;
+    requestPage.textContent = `${currentPage} / ${pageCount}`;
+    previousButton.disabled = currentPage <= 1;
+    nextButton.disabled = currentPage >= pageCount;
+    exportButton.disabled = 0 === visibleRequests.length;
+
+    if (!pageRows.length) {
+      requestRows.innerHTML = '<tr><td colspan="9" class="daw-analytics__empty">Tidak ada pengajuan FPTK yang sesuai dengan filter.</td></tr>';
+      return;
+    }
+
+    requestRows.innerHTML = pageRows
+      .map(function renderRequest(record) {
+        const hrLabel = getHrLabel(record);
+        const countLabel = record.headcount
+          ? `${numberFormat.format(record.headcount)}${record.acceptedCount ? `<small>${numberFormat.format(record.acceptedCount)} pelamar diterima</small>` : ""}`
+          : "—";
+        const durationLabel = Number.isFinite(record.durationDays)
+          ? `${numberFormat.format(record.durationDays)} hari`
+          : "—";
+        return `<tr><td><strong>${escapeHTML(record.code || "—")}</strong><small>${escapeHTML(record.status || "Status tidak tersedia")}</small></td><td>${escapeHTML(record.department)}</td><td>${escapeHTML(record.position)}</td><td>${countLabel}</td><td>${dateLabel(record.requestedAt)}</td><td>${dateLabel(record.completedAt)}</td><td>${durationLabel}</td><td><span class="daw-analytics__status ${statusClass(record.hrStatus)}">${escapeHTML(hrLabel)}</span></td><td><span class="daw-analytics__status ${statusClass(record.userStatus)}">${escapeHTML(record.userStatus)}</span></td></tr>`;
+      })
+      .join("");
+  };
+
+  const update = function update() {
+    const start = startInput.value;
+    const end = endInput.value;
+    if (start && end && start > end) {
+      startInput.setAttribute("aria-invalid", "true");
+      endInput.setAttribute("aria-invalid", "true");
+      feedback.textContent = "Tanggal mulai tidak boleh melewati tanggal akhir.";
+      feedback.classList.add("is-error");
+      feedback.classList.remove("is-warning");
+      dashboard.querySelector("[data-kpi-applicants]").textContent = "—";
+      dashboard.querySelector("[data-kpi-vacancies]").textContent = "—";
+      dashboard.querySelector("[data-kpi-completed]").textContent = "—";
+      dashboard.querySelector("[data-kpi-late]").textContent = "—";
+      renderBars(dashboard.querySelector("[data-analytics-sources]"), [], function getSource(item) { return item.source; });
+      renderBars(dashboard.querySelector("[data-analytics-institutions]"), [], function getInstitution(item) { return item.institution; });
+      renderDuration([]);
+      renderTable([]);
+      return;
+    }
+    startInput.removeAttribute("aria-invalid");
+    endInput.removeAttribute("aria-invalid");
+    feedback.classList.remove("is-error");
+    feedback.classList.remove("is-warning");
+
+    const inRange = function inRange(date) {
+      return (!start || (date && date >= start)) && (!end || (date && date <= end));
+    };
+    const matchesDimensions = function matchesDimensions(record) {
+      return (
+        (!departmentSelect.value || departmentSelect.value === record.department) &&
+        (!positionSelect.value || positionSelect.value === record.position)
+      );
+    };
+    const filteredApplications = data.applications.filter(function filterApplication(record) {
+      return inRange(record.date) && matchesDimensions(record);
+    });
+    const filteredVacancies = data.vacancies.filter(function filterVacancy(record) {
+      return inRange(record.date) && matchesDimensions(record);
+    });
+    const filteredRequests = data.requests.filter(function filterFptk(record) {
+      return inRange(record.requestedAt) && matchesDimensions(record);
+    });
+    const applicants = new Set(
+      filteredApplications.map(function getApplicant(record) {
+        return record.applicantId || record.applicationId;
+      }),
+    );
+    const vacancies = new Set(
+      filteredVacancies.map(function getVacancy(record) {
+        return record.vacancyId || `${record.department}:${record.position}`;
+      }),
+    );
+    filteredRequests.forEach(function includeFptkVacancy(record) {
+      if (record.vacancyId && "published" === record.vacancyStatus) {
+        vacancies.add(record.vacancyId);
+      }
+    });
+    const completed = filteredRequests.filter(function isCompleted(record) {
+      return Boolean(record.completed);
+    }).length;
+    const late = filteredRequests.filter(function isLate(record) {
+      return "Terlambat" === record.hrStatus;
+    }).length;
+
+    dashboard.querySelector("[data-kpi-applicants]").textContent = numberFormat.format(applicants.size);
+    dashboard.querySelector("[data-kpi-vacancies]").textContent = numberFormat.format(vacancies.size);
+    dashboard.querySelector("[data-kpi-completed]").textContent = numberFormat.format(completed);
+    dashboard.querySelector("[data-kpi-late]").textContent = numberFormat.format(late);
+
+    renderBars(
+      dashboard.querySelector("[data-analytics-sources]"),
+      filteredApplications,
+      function getSource(record) {
+        return record.source;
+      },
+    );
+    renderBars(
+      dashboard.querySelector("[data-analytics-institutions]"),
+      filteredApplications,
+      function getInstitution(record) {
+        const institution = record.institution || "Tidak disebutkan";
+        const education = record.education && "Tidak disebutkan" !== record.education
+          ? ` (${record.education})`
+          : "";
+        return institution + education;
+      },
+    );
+
+    const hrOnTime = filteredRequests.filter(function isOnTime(record) {
+      return record.completed && "Tepat Waktu" === record.hrStatus;
+    }).length;
+    const hrInProgress = filteredRequests.filter(function isOnTrack(record) {
+      return !record.completed && "Berjalan" === record.hrStatus;
+    }).length;
+    const hrLate = filteredRequests.filter(function isHrLate(record) {
+      return "Terlambat" === record.hrStatus;
+    }).length;
+    const hrTotal = hrOnTime + hrInProgress + hrLate;
+    const hrPercent = hrTotal ? Math.round(((hrOnTime + hrInProgress) / hrTotal) * 100) : null;
+    const hrDonut = dashboard.querySelector("[data-hr-donut]");
+    updateDonut(hrDonut, hrPercent, "Pencapaian KPI HR");
+    dashboard.querySelector("[data-hr-percent]").textContent =
+      null === hrPercent ? "—" : `${hrPercent}%`;
+    renderLegend(dashboard.querySelector("[data-hr-legend]"), [
+      { label: "Selesai sesuai KPI", count: hrOnTime, color: "good" },
+      { label: "Masih dalam 30 hari", count: hrInProgress, color: "progress" },
+      { label: "Melebihi 30 hari", count: hrLate, color: "late" },
+    ]);
+
+    const userOnTime = filteredRequests.filter(function isUserOnTrack(record) {
+      return ["Tepat Target", "Mendekati Target", "Dalam Target"].includes(record.userStatus);
+    }).length;
+    const userLate = filteredRequests.filter(function isUserLate(record) {
+      return "Lewat Target" === record.userStatus;
+    }).length;
+    const userTotal = userOnTime + userLate;
+    const userPercent = userTotal ? Math.round((userOnTime / userTotal) * 100) : null;
+    const userDonut = dashboard.querySelector("[data-user-donut]");
+    updateDonut(userDonut, userPercent, "Target User Department");
+    dashboard.querySelector("[data-user-percent]").textContent =
+      null === userPercent ? "—" : `${userPercent}%`;
+    renderLegend(dashboard.querySelector("[data-user-legend]"), [
+      { label: "Dalam target", count: userOnTime, color: "good" },
+      { label: "Lewat target", count: userLate, color: "late" },
+    ]);
+
+    renderDuration(filteredRequests.filter(function isActiveOrCompleted(record) {
+      return record.completed || "published" === record.vacancyStatus;
+    }));
+    currentPage = 1;
+    renderTable(filteredRequests);
+    const warning = data.warnings.join(" ");
+    feedback.textContent = warning ||
+      (filteredApplications.length || filteredVacancies.length || filteredRequests.length
+        ? "Data analitik mengikuti filter yang dipilih."
+        : "Belum ada data pada filter yang dipilih.");
+    feedback.classList.toggle("is-warning", Boolean(warning));
+  };
+
+  const setPeriod = function setPeriod(value) {
+    if ("all" === value) {
+      startInput.value = "";
+      endInput.value = "";
+      update();
+      return;
+    }
+    if ("custom" === value) {
+      return;
+    }
+    const updatedDate = String(data.updatedAt || "").slice(0, 10);
+    const updatedParts = updatedDate.split("-").map(Number);
+    const today = /^\d{4}-\d{2}-\d{2}$/.test(updatedDate)
+      ? new Date(updatedParts[0], updatedParts[1] - 1, updatedParts[2])
+      : new Date();
+    const end = localDateValue(today);
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    if ("year" === value) {
+      start.setMonth(0, 1);
+    } else {
+      start.setDate(start.getDate() - (Number(value) - 1));
+    }
+    startInput.value = localDateValue(start);
+    endInput.value = end;
+    update();
+  };
+
+  const csvCell = function csvCell(value) {
+    return `"${String(value == null ? "" : value).replace(/"/g, '""')}"`;
+  };
+  const exportCSV = function exportCSV() {
+    const headers = [
+      "No. FPTK",
+      "Departemen",
+      "Posisi",
+      "Jumlah Kebutuhan",
+      "Pelamar Diterima",
+      "Tanggal Pengajuan",
+      "Tanggal Recruitment Selesai",
+      "Durasi (hari)",
+      "Status KPI HR",
+      "Status Target User",
+    ];
+    const rows = visibleRequests.map(function createCSVRow(record) {
+      return [
+        record.code,
+        record.department,
+        record.position,
+        record.headcount || "",
+        record.acceptedCount,
+        record.requestedAt,
+        record.completedAt,
+        Number.isFinite(record.durationDays) ? record.durationDays : "",
+        getHrLabel(record),
+        record.userStatus,
+      ];
+    });
+    const csv = [headers, ...rows]
+      .map(function serializeCSVRow(row) {
+        return row.map(csvCell).join(",");
+      })
+      .join("\r\n");
+    const blob = new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" });
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(blob);
+    link.href = url;
+    link.download = `monitoring-fptk-${localDateValue(new Date())}.csv`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(function releaseCSVObjectURL() {
+      URL.revokeObjectURL(url);
+    }, 1000);
+  };
+
+  const dashboardClock = dashboard.querySelector("[data-analytics-updated]");
+  const clockFormatter = new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Makassar",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const updateClock = function updateClock() {
+    const now = new Date();
+    dashboardClock.textContent = clockFormatter.format(now);
+    dashboardClock.dateTime = now.toISOString();
+  };
+  updateClock();
+  window.setInterval(updateClock, 1000);
+  periodSelect.addEventListener("change", function handlePeriodChange() {
+    setPeriod(periodSelect.value);
+  });
+  startInput.addEventListener("change", function handleDateChange() {
+    periodSelect.value = "custom";
+    update();
+  });
+  endInput.addEventListener("change", function handleDateChange() {
+    periodSelect.value = "custom";
+    update();
+  });
+  departmentSelect.addEventListener("change", update);
+  positionSelect.addEventListener("change", update);
+  searchInput.addEventListener("input", function handleSearch() {
+    currentPage = 1;
+    renderTable(getFilteredRequests());
+  });
+  statusSelect.addEventListener("change", function handleStatusChange() {
+    currentPage = 1;
+    update();
+  });
+  previousButton.addEventListener("click", function showPreviousPage() {
+    if (currentPage > 1) {
+      currentPage--;
+      renderTable(getFilteredRequests());
+    }
+  });
+  nextButton.addEventListener("click", function showNextPage() {
+    const pageCount = Math.max(1, Math.ceil(visibleRequests.length / pageSize));
+    if (currentPage < pageCount) {
+      currentPage++;
+      renderTable(getFilteredRequests());
+    }
+  });
+  exportButton.addEventListener("click", exportCSV);
+
+  update();
+})();
+
 (function vacancyPreview() {
   const screen = document.querySelector(".daw-vacancies");
   if (!screen) {
@@ -1215,6 +1876,7 @@ document.documentElement.classList.add("js");
   const choicesLabel = form.querySelector("[data-question-choices-label]");
   const answerLabel = form.querySelector("[data-question-answer-label]");
   const test = form.querySelector("[data-question-test]");
+  const subtest = form.querySelector("[data-question-subtest]");
   const type = form.querySelector("[data-question-type]");
   const promptHelp = form.querySelector("[data-question-prompt-help]");
   const questionAction = form.querySelector("[data-question-action]");
@@ -1264,9 +1926,7 @@ document.documentElement.classList.add("js");
     answerLabel.hidden = !isIq || !["multiple_choice", "multi_select"].includes(type.value);
     type.disabled = !isIq || !isNewQuestion;
     questionTestValue.value = test.value;
-    if ( isIq && isNewQuestion ) {
-      questionSubtestValue.value = "iq_numbers";
-    }
+    questionSubtestValue.value = isIq && subtest ? subtest.value : "";
     if (!isIq) {
       type.value = isPauli ? "numeric" : "paired";
     }
@@ -1444,6 +2104,9 @@ document.documentElement.classList.add("js");
   form
     .querySelector("[data-question-type]")
     .addEventListener("change", updateTypeFields);
+  if (subtest) {
+    subtest.addEventListener("change", updateQuestionFields);
+  }
   choiceInputs.forEach(function bindChoiceInput(input) {
     input.addEventListener("input", updateQuestionFields);
   });
@@ -1484,40 +2147,53 @@ document.documentElement.classList.add("js");
 
   const total = form.querySelector("[data-score-total]");
   const ratingCount = form.querySelectorAll(".daw-ud-rating-row").length;
-  const scoreInputs = Array.from(
-    form.querySelectorAll('input[type="radio"][name^="scores["]'),
+  const ratingInputs = Array.from(
+    form.querySelectorAll('select[name^="aspect_ratings["]'),
   );
+  const recommendationInputs = Array.from(
+    form.querySelectorAll('input[name="recommendation"]'),
+  );
+  const submitButton = form.querySelector('button[type="submit"]');
+  const updateSubmitButton = function updateSubmitButtonState() {
+    if (submitButton instanceof HTMLButtonElement) {
+      submitButton.disabled = !recommendationInputs.some(function isSelected(
+        recommendation,
+      ) {
+        return recommendation.checked;
+      });
+    }
+  };
   const updateTotal = function updateTotal() {
-    const selectedScores = scoreInputs.filter(function isSelected(input) {
-      return input.checked;
-    });
-    const score = selectedScores.reduce(function sumScores(sum, input) {
-      return sum + Number(input.value);
+    const ratingScores = { Kurang: 1, Cukup: 2, Baik: 3 };
+    const selectedScores = ratingInputs
+      .map(function getSelectedScore(input) {
+        return ratingScores[input.value] || 0;
+      })
+      .filter(Boolean);
+    const score = selectedScores.reduce(function sumScores(sum, value) {
+      return sum + value;
     }, 0);
-    total.textContent = String(Math.floor((score / (ratingCount * 5)) * 100));
+    total.textContent = selectedScores.length === ratingCount
+      ? String(Math.floor(((score - ratingCount) / (ratingCount * 2)) * 100))
+      : "—";
   };
 
   form.addEventListener("change", function updateInterviewSelection(event) {
     const input = event.target;
-    if (!(input instanceof HTMLInputElement) || "radio" !== input.type) {
-      return;
+    if (
+      input instanceof HTMLInputElement
+      && "recommendation" === input.name
+    ) {
+      updateSubmitButton();
     }
-    const group = input.closest("fieldset");
-    if (group) {
-      group
-        .querySelectorAll("label")
-        .forEach(function updateSelectedLabel(label) {
-          const radio = label.querySelector('input[type="radio"]');
-          label.classList.toggle(
-            "is-selected",
-            Boolean(radio && radio.checked),
-          );
-        });
+    if (!(input instanceof HTMLSelectElement)) {
+      return;
     }
     updateTotal();
   });
 
   updateTotal();
+  updateSubmitButton();
 })();
 
 (function recruitmentDepartmentAccounts() {

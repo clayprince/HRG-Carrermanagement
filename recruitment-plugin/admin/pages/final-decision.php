@@ -17,9 +17,9 @@ $filters = [
 	'email_status' => sanitize_text_field( wp_unslash( $_GET['email_status'] ?? '' ) ),
 	'period' => sanitize_text_field( wp_unslash( $_GET['period'] ?? '' ) ),
 ];
-$selected_candidate_id = absint( $_GET['candidate_id'] ?? 0 );
 $application_id_filter = absint( $_GET['application_id'] ?? 0 );
-$mail_action = sanitize_key( $_GET['mail_action'] ?? '' );
+$email_page = max( 1, absint( $_GET['email_page'] ?? 1 ) );
+$email_page_size = 20;
 $analytics_view = 'table' === sanitize_key( $_GET['view'] ?? 'pipeline' ) ? 'table' : 'pipeline';
 $page_url = admin_url( 'admin.php' );
 $page_base_args = [ 'page' => 'recruitment-final-decision' ];
@@ -40,6 +40,25 @@ if ( '1' === sanitize_text_field( wp_unslash( $_GET['vacancy_close_warning'] ?? 
 if ( isset( $GLOBALS['daw_final_decision_error'] ) ) {
 	$decision_notice = (string) $GLOBALS['daw_final_decision_error'];
 }
+$email_result = isset( $_GET['email_result'] ) && is_scalar( $_GET['email_result'] )
+	? sanitize_key( wp_unslash( (string) $_GET['email_result'] ) )
+	: '';
+$email_notices = [
+	'sent' => 'Email berhasil diserahkan ke layanan pengiriman. Hasil akhir kini tersedia di tracking pelamar.',
+	'failed' => 'Email gagal dikirim. Periksa konfigurasi email lalu coba kirim ulang.',
+	'invalid' => 'Lamaran tidak valid untuk pengiriman email.',
+	'lookup_failed' => 'Data lamaran dari Oracle tidak dapat diverifikasi. Email belum dikirim.',
+	'decision_missing' => 'Keputusan akhir belum tersimpan sebagai keputusan yang valid.',
+	'decision_ineligible' => 'Email keputusan hanya dapat dikirim setelah kandidat lolos wawancara HR dan menyelesaikan wawancara User.',
+	'invalid_recipient' => 'Alamat email pelamar tidak valid. Perbarui alamat email sebelum mengirim.',
+	'final_event_missing' => 'Riwayat keputusan akhir belum tersedia atau tidak cocok dengan keputusan tersimpan.',
+	'stale_preview' => 'Pratinjau sudah kedaluwarsa karena data keputusan berubah. Muat ulang sebelum mengirim.',
+	'sending' => 'Pengiriman untuk lamaran ini sedang diproses. Tunggu sebentar sebelum mencoba lagi.',
+	'storage_failed' => 'Status pengiriman tidak dapat disiapkan. Email belum dikirim; silakan coba kembali.',
+	'failed_storage' => 'Email gagal dikirim dan status kegagalannya tidak tersimpan. Periksa log email sebelum mencoba kembali.',
+	'tracking_error' => 'Email mungkin sudah dikirim, tetapi statusnya gagal disimpan. Pastikan terlebih dahulu sebelum mencoba kirim ulang.',
+];
+$email_notice = $email_notices[ $email_result ] ?? '';
 
 $candidates = [];
 foreach ( $applications as $app ) {
@@ -64,12 +83,27 @@ foreach ( $applications as $app ) {
 		$decision = 'Tidak Diterima';
 	}
 	$user_selection_status = trim( (string) ( $app['user_selection_status'] ?? '' ) );
-	$user_passed = in_array( strtoupper( $user_selection_status ), [ 'LOLOS WAWANCARA USER', 'LOLOS' ], true );
+	$user_passed = in_array( strtoupper( $user_selection_status ), [ strtoupper( Recruitment_Database::USER_INTERVIEW_COMPLETED_STATUS ), 'LOLOS WAWANCARA USER', 'LOLOS' ], true );
 	$hr_passed = 'LOLOS' === strtoupper( trim( (string) ( $app['hr_result'] ?? '' ) ) );
 	$user_recommendation = trim( (string) ( $app['user_recommendation'] ?? '' ) );
 	$user_result = '' !== $user_selection_status
 		? $user_selection_status . ( '' !== $user_recommendation ? ' · ' . $user_recommendation : '' )
 		: 'Belum dinilai';
+
+	$email_record = in_array( $decision, [ 'Diterima', 'Tidak Diterima' ], true )
+		? recruitment_get_final_decision_email_record( (string) $app_id, 'Diterima' === $decision ? 'DITERIMA' : 'DITOLAK' )
+		: null;
+	$sending_timestamp = is_array( $email_record ) ? absint( $email_record['attempted_at'] ) : 0;
+	$stale_sending = is_array( $email_record )
+		&& 'sending' === $email_record['status']
+		&& ( 0 === $sending_timestamp || time() - $sending_timestamp >= 15 * MINUTE_IN_SECONDS );
+	$email_status = ! is_array( $email_record )
+		? 'Belum Dikirim'
+		: ( 'sent' === $email_record['status']
+			? 'Terkirim'
+			: ( 'failed' === $email_record['status']
+				? 'Gagal'
+				: ( 'sending' === $email_record['status'] ? ( $stale_sending ? 'Perlu Verifikasi' : 'Sedang Dikirim' ) : 'Belum Dikirim' ) ) );
 
 	$candidates[] = [
 		'id'            => $cand_id,
@@ -86,8 +120,11 @@ foreach ( $applications as $app ) {
 		'user_result'   => $user_result,
 		'decision'      => $decision,
 		'decision_date' => $created_at ? date( 'Y-m-d', strtotime( $created_at ) ) : '',
-		'email_status'  => 'Belum Dikirim',
-		'email_date'    => '',
+		'email_status'  => $email_status,
+		'email_date'    => is_array( $email_record ) && 'sent' === $email_record['status'] && '' !== $email_record['sent_at']
+			? wp_date( 'j M Y H:i', absint( $email_record['sent_at'] ) )
+			: '',
+		'email_error'   => is_array( $email_record ) ? $email_record['error'] : '',
 		'email'         => (string) ( $app['applicant_email'] ?: '' ),
 		'user_interview_ready' => $hr_passed && $user_passed,
 	];
@@ -150,10 +187,7 @@ foreach ( $candidates as $candidate ) {
 	if ( 'email' === $section && '' !== $filters['email_status'] && $candidate['email_status'] !== $filters['email_status'] ) {
 		$matches = false;
 	}
-	if ( 'email' === $section && 'Menunggu Keputusan' === $candidate['decision'] ) {
-		$matches = false;
-	}
-	if ( 'decision' === $section && 'Menunggu Keputusan' !== $candidate['decision'] ) {
+	if ( 'email' === $section && ( 'Menunggu Keputusan' === $candidate['decision'] || empty( $candidate['user_interview_ready'] ) ) ) {
 		$matches = false;
 	}
 	if ( $matches ) {
@@ -180,9 +214,30 @@ foreach ( $decision_candidates as $candidate ) {
 
 $selected_candidate = null;
 foreach ( $candidates as $candidate ) {
-	if ( (int) $candidate['id'] === $selected_candidate_id ) {
+	if ( (int) $candidate['application_id'] === $application_id_filter ) {
 		$selected_candidate = $candidate;
 		break;
+	}
+}
+$selected_final_event_key = '';
+if ( $selected_candidate && 'Menunggu Keputusan' !== $selected_candidate['decision'] ) {
+	$selected_timeline = $database->get_applicant_application_timeline(
+		(string) $selected_candidate['id'],
+		(string) $selected_candidate['application_id']
+	);
+	$selected_latest_event = $selected_timeline ? $selected_timeline[ count( $selected_timeline ) - 1 ] : null;
+	$selected_announcement = is_array( $selected_latest_event )
+		? recruitment_get_application_stage_announcement( $selected_latest_event )
+		: null;
+	$selected_decision_outcome = 'Diterima' === $selected_candidate['decision'] ? 'passed' : 'failed';
+	if (
+		! $database->has_error()
+		&& is_array( $selected_latest_event )
+		&& is_array( $selected_announcement )
+		&& ! empty( $selected_announcement['is_final'] )
+		&& $selected_decision_outcome === $selected_announcement['outcome']
+	) {
+		$selected_final_event_key = recruitment_application_result_event_key( $selected_latest_event );
 	}
 }
 
@@ -203,13 +258,11 @@ foreach ( $analytics_records as $record ) {
 	}
 }
 
-$email_stats = [ 'total' => count( $filtered_candidates ), 'sent' => 0, 'read' => 0, 'pending' => 0, 'failed' => 0 ];
+$email_stats = [ 'total' => count( $filtered_candidates ), 'sent' => 0, 'pending' => 0, 'failed' => 0 ];
 $decision_stats = [ 'total' => count( $filtered_candidates ), 'waiting' => 0, 'accepted' => 0, 'rejected' => 0 ];
 foreach ( $filtered_candidates as $candidate ) {
 	if ( 'Terkirim' === $candidate['email_status'] ) {
 		$email_stats['sent']++;
-	} elseif ( 'Terbaca' === $candidate['email_status'] ) {
-		$email_stats['read']++;
 	} elseif ( 'Gagal' === $candidate['email_status'] ) {
 		$email_stats['failed']++;
 	} else {
@@ -223,6 +276,14 @@ foreach ( $filtered_candidates as $candidate ) {
 		$decision_stats['waiting']++;
 	}
 }
+$email_total_pages = max( 1, (int) ceil( count( $filtered_candidates ) / $email_page_size ) );
+$email_page = min( $email_page, $email_total_pages );
+$email_page_candidates = array_slice( $filtered_candidates, ( $email_page - 1 ) * $email_page_size, $email_page_size );
+$email_page_filter_args = array_filter( $filters, static fn ( string $value ): bool => '' !== $value );
+$email_page_url = add_query_arg(
+	array_merge( $page_base_args, [ 'section' => 'email' ], $email_page_filter_args ),
+	$page_url
+);
 
 $analytics_stats = [ 'total' => count( $filtered_analytics ), 'admin' => 0, 'psych_active' => 0, 'psych_pass' => 0, 'hr' => 0, 'user' => 0, 'accepted' => 0, 'rejected' => 0 ];
 $source_counts = [];
@@ -275,11 +336,7 @@ $filter_form = static function ( string $tab, array $fields, string $search_plac
 };
 ?>
 <div class="wrap recruitment-admin daw-final-decision-page">
-	<header class="daw-fd-heading">
-		<p class="daw-fd-heading__breadcrumb">Recruitment <span>/</span> Final Decision</p>
-		<h1>Final Decision</h1>
-		<p>Buat keputusan rekrutmen final untuk kandidat yang telah menyelesaikan seluruh tahap seleksi.</p>
-	</header>
+	<?php require recruitment_get_plugin_path( 'admin/components/header.php' ); ?>
 
 	<nav class="daw-fd-tabs" aria-label="Final Decision">
 		<a href="<?= esc_url( $tab_url( 'decision' ) ) ?>" class="<?= 'decision' === $section ? 'is-active' : '' ?>" <?= 'decision' === $section ? 'aria-current="page"' : '' ?>>Keputusan Akhir</a>
@@ -312,16 +369,20 @@ $filter_form = static function ( string $tab, array $fields, string $search_plac
 							<td><span class="daw-fd-badge <?= 'Belum dinilai' === $candidate['user_result'] ? 'is-amber' : 'is-blue' ?>"><?= esc_html( $candidate['user_result'] ) ?></span></td>
 							<td><?= esc_html( $candidate['decision_date'] ?: '—' ) ?></td>
 							<td><span class="daw-fd-badge <?= esc_attr( 'Diterima' === $candidate['decision'] ? 'is-green' : ( 'Tidak Diterima' === $candidate['decision'] ? 'is-red' : 'is-amber' ) ) ?>"><?= esc_html( 'Tidak Diterima' === $candidate['decision'] ? 'Ditolak' : ( 'Menunggu Keputusan' === $candidate['decision'] ? 'Pending' : $candidate['decision'] ) ) ?></span></td>
-							<td>
+							<td><div class="daw-fd-row-actions">
 								<a class="daw-fd-text-link" href="<?= esc_url( add_query_arg( [ 'page' => 'recruitment-user-interview', 'view' => 'notes', 'application_id' => $candidate['application_id'] ], $page_url ) ) ?>">Lihat Detail</a>
-								<form method="post" action="<?= esc_url( add_query_arg( [ 'page' => 'recruitment-final-decision', 'section' => 'decision' ], $page_url ) ) ?>" class="daw-fd-decision-actions">
-									<?php wp_nonce_field( 'daw_save_final_decision' ); ?>
-									<input type="hidden" name="daw_final_decision_action" value="save_final_decision" />
-									<input type="hidden" name="application_id" value="<?= esc_attr( (string) $candidate['application_id'] ) ?>" />
-									<button class="button button-small <?= 'Diterima' === $candidate['decision'] ? 'button-primary' : '' ?>" type="submit" name="decision" value="accept">Diterima</button>
-									<button class="button button-small daw-fd-reject-button <?= 'Tidak Diterima' === $candidate['decision'] ? 'button-primary' : '' ?>" type="submit" name="decision" value="reject">Tidak Diterima</button>
-								</form>
-							</td>
+								<?php if ( 'Menunggu Keputusan' === $candidate['decision'] ) : ?>
+									<form method="post" action="<?= esc_url( add_query_arg( [ 'page' => 'recruitment-final-decision', 'section' => 'decision' ], $page_url ) ) ?>" class="daw-fd-decision-actions">
+										<?php wp_nonce_field( 'daw_save_final_decision' ); ?>
+										<input type="hidden" name="daw_final_decision_action" value="save_final_decision" />
+										<input type="hidden" name="application_id" value="<?= esc_attr( (string) $candidate['application_id'] ) ?>" />
+										<button class="button button-small" type="submit" name="decision" value="accept">Diterima</button>
+										<button class="button button-small daw-fd-reject-button" type="submit" name="decision" value="reject">Tidak Diterima</button>
+									</form>
+								<?php else : ?>
+									<span class="daw-fd-muted-link">Keputusan tersimpan</span>
+								<?php endif; ?>
+							</div></td>
 						</tr>
 					<?php endforeach; ?>
 				<?php endif; ?>
@@ -330,11 +391,12 @@ $filter_form = static function ( string $tab, array $fields, string $search_plac
 		</div>
 
 	<?php elseif ( 'email' === $section ) : ?>
-		<section class="daw-fd-stats daw-fd-stats--five" aria-label="Ringkasan email">
+		<?php if ( '' !== $decision_notice ) : ?><p class="daw-fd-notice"><?= esc_html( $decision_notice ) ?></p><?php endif; ?>
+		<?php if ( '' !== $email_notice ) : ?><p class="daw-fd-notice" role="status"><?= esc_html( $email_notice ) ?></p><?php endif; ?>
+		<section class="daw-fd-stats daw-fd-stats--email" aria-label="Ringkasan email">
 			<article><span>Total Email</span><strong><?= esc_html( number_format_i18n( $email_stats['total'] ) ) ?></strong></article>
 			<article><span>Terkirim</span><strong class="is-blue"><?= esc_html( number_format_i18n( $email_stats['sent'] ) ) ?></strong></article>
-			<article><span>Terbaca</span><strong class="is-green"><?= esc_html( number_format_i18n( $email_stats['read'] ) ) ?></strong></article>
-			<article><span>Belum Terbaca</span><strong class="is-amber"><?= esc_html( number_format_i18n( $email_stats['pending'] ) ) ?></strong></article>
+			<article><span>Belum Dikirim</span><strong class="is-amber"><?= esc_html( number_format_i18n( $email_stats['pending'] ) ) ?></strong></article>
 			<article><span>Gagal Dikirim</span><strong class="is-red"><?= esc_html( number_format_i18n( $email_stats['failed'] ) ) ?></strong></article>
 		</section>
 		<?php $filter_form( 'email', [ 'batch' => 'Batch', 'position' => 'Posisi', 'dealer' => 'Dealer', 'decision' => 'Keputusan Akhir', 'email_status' => 'Status Email' ], 'Nama / kode...' ); ?>
@@ -342,33 +404,60 @@ $filter_form = static function ( string $tab, array $fields, string $search_plac
 		<?php if ( $selected_candidate && 'email' === $section ) : ?>
 			<section class="daw-fd-mail-preview">
 				<div><p class="daw-fd-eyebrow">Pratinjau Email</p><h2><?= esc_html( $selected_candidate['name'] ) ?></h2><p>Kepada: <?= esc_html( $selected_candidate['email'] ) ?></p></div>
-				<p><strong>Subjek:</strong> Hasil akhir rekrutmen DAW</p>
-				<p>Halo <?= esc_html( $selected_candidate['name'] ) ?>, status keputusan akhir Anda saat ini: <strong><?= esc_html( $selected_candidate['decision'] ) ?></strong>.</p>
-				<?php if ( 'simulate' === $mail_action ) : ?><p class="daw-fd-notice">Simulasi pengiriman ditampilkan. Email nyata belum dikirim.</p><?php endif; ?>
-				<div class="daw-fd-actions"><a class="button" href="<?= esc_url( $tab_url( 'email' ) ) ?>">Tutup</a><a class="button button-primary" href="<?= esc_url( add_query_arg( [ 'page' => 'recruitment-final-decision', 'section' => 'email', 'candidate_id' => $selected_candidate['id'], 'mail_action' => 'simulate' ], $page_url ) ) ?>">Simulasikan Pengiriman</a></div>
+				<p><strong>Subjek:</strong> Hasil Akhir Rekrutmen - <?= esc_html( $selected_candidate['position'] ) ?></p>
+				<p>Halo <?= esc_html( $selected_candidate['name'] ) ?>, kami informasikan hasil akhir proses rekrutmen untuk posisi <strong><?= esc_html( $selected_candidate['position'] ) ?></strong>.</p>
+				<p>Keputusan akhir: <strong><?= esc_html( $selected_candidate['decision'] ) ?></strong>.</p>
+				<?php if ( 'Gagal' === $selected_candidate['email_status'] ) : ?><p class="daw-fd-notice" role="status">Pengiriman terakhir gagal. Periksa konfigurasi email lalu coba kirim ulang.</p><?php elseif ( 'Terkirim' === $selected_candidate['email_status'] && '' !== $selected_candidate['email_error'] ) : ?><p class="daw-fd-notice" role="status">Email sebelumnya sudah terkirim, tetapi percobaan kirim ulang gagal. Hasil tracking tetap tersedia.</p><?php elseif ( 'Perlu Verifikasi' === $selected_candidate['email_status'] ) : ?><p class="daw-fd-notice" role="status">Status percobaan sebelumnya belum terverifikasi. Pastikan email belum diterima pelamar sebelum mencoba ulang.</p><?php endif; ?>
+				<div class="daw-fd-actions">
+					<a class="button" href="<?= esc_url( $tab_url( 'email' ) ) ?>">Tutup</a>
+					<?php if ( '' !== $selected_final_event_key && ! empty( $selected_candidate['user_interview_ready'] ) && 'Sedang Dikirim' !== $selected_candidate['email_status'] && is_email( $selected_candidate['email'] ) ) : ?>
+						<form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>">
+							<input type="hidden" name="action" value="daw_send_final_decision_email" />
+							<input type="hidden" name="application_id" value="<?= esc_attr( (string) $selected_candidate['application_id'] ) ?>" />
+							<input type="hidden" name="event_key" value="<?= esc_attr( $selected_final_event_key ) ?>" />
+							<?php wp_nonce_field( 'daw_send_final_decision_email_' . $selected_candidate['application_id'] ); ?>
+							<button class="button button-primary" type="submit"><?= in_array( $selected_candidate['email_status'], [ 'Terkirim', 'Perlu Verifikasi' ], true ) ? 'Kirim Ulang' : 'Kirim Email' ?></button>
+						</form>
+					<?php elseif ( '' === $selected_final_event_key ) : ?>
+						<p class="daw-fd-inline-notice">Riwayat keputusan akhir belum dapat diverifikasi. Email belum bisa dikirim.</p>
+					<?php elseif ( 'Sedang Dikirim' === $selected_candidate['email_status'] ) : ?>
+						<p class="daw-fd-inline-notice">Pengiriman sedang diproses.</p>
+					<?php elseif ( empty( $selected_candidate['user_interview_ready'] ) ) : ?>
+						<p class="daw-fd-inline-notice">Email keputusan hanya tersedia setelah seluruh tahap wawancara selesai.</p>
+					<?php else : ?>
+						<p class="daw-fd-inline-notice">Alamat email pelamar belum valid.</p>
+					<?php endif; ?>
+				</div>
 			</section>
 		<?php endif; ?>
 
 		<div class="daw-fd-table-card">
 			<div class="daw-fd-table-scroll"><table class="daw-fd-table daw-fd-email-table">
-				<thead><tr><th></th><th>Nama Pelamar</th><th>Posisi / Dealer</th><th>Keputusan Akhir</th><th>Status Email</th><th>Tanggal Pengiriman</th><th>Aksi</th></tr></thead>
+				<thead><tr><th>Nama Pelamar</th><th>Posisi / Dealer</th><th>Keputusan Akhir</th><th>Status Email</th><th>Tanggal Pengiriman</th><th>Aksi</th></tr></thead>
 				<tbody>
-				<?php if ( empty( $filtered_candidates ) ) : ?><tr><td class="daw-fd-empty" colspan="7">Tidak ada email yang sesuai dengan filter.</td></tr><?php endif; ?>
-				<?php foreach ( $filtered_candidates as $candidate ) : ?>
+				<?php if ( empty( $filtered_candidates ) ) : ?><tr><td class="daw-fd-empty" colspan="6">Tidak ada email yang sesuai dengan filter.</td></tr><?php endif; ?>
+				<?php foreach ( $email_page_candidates as $candidate ) : ?>
 					<tr>
-						<td><input type="checkbox" aria-label="Pilih email untuk <?= esc_attr( $candidate['name'] ) ?>" /></td>
 						<td><strong><?= esc_html( $candidate['name'] ) ?></strong><small><?= esc_html( $candidate['code'] ) ?></small></td>
 						<td><?= esc_html( $candidate['position'] ) ?><small><?= esc_html( $candidate['dealer'] ) ?></small></td>
 						<td><span class="daw-fd-badge <?= esc_attr( 'Diterima' === $candidate['decision'] ? 'is-green' : ( 'Tidak Diterima' === $candidate['decision'] ? 'is-red' : 'is-amber' ) ) ?>"><?= esc_html( $candidate['decision'] ) ?></span></td>
-						<td><span class="daw-fd-badge <?= esc_attr( 'Terbaca' === $candidate['email_status'] ? 'is-green' : ( 'Terkirim' === $candidate['email_status'] ? 'is-blue' : ( 'Gagal' === $candidate['email_status'] ? 'is-red' : 'is-amber' ) ) ) ?>"><?= esc_html( $candidate['email_status'] ) ?></span></td>
+						<td><span class="daw-fd-badge <?= esc_attr( 'Terkirim' === $candidate['email_status'] ? 'is-blue' : ( 'Gagal' === $candidate['email_status'] ? 'is-red' : 'is-amber' ) ) ?>"><?= esc_html( $candidate['email_status'] ) ?></span></td>
 						<td><?= '' !== $candidate['email_date'] ? esc_html( $candidate['email_date'] ) : '—' ?></td>
-						<td><a class="daw-fd-text-link" href="<?= esc_url( add_query_arg( [ 'page' => 'recruitment-final-decision', 'section' => 'email', 'candidate_id' => $candidate['id'] ], $page_url ) ) ?>">Lihat Email</a><?php if ( 'Belum Dikirim' !== $candidate['email_status'] ) : ?> <a class="daw-fd-muted-link" href="<?= esc_url( add_query_arg( [ 'page' => 'recruitment-final-decision', 'section' => 'email', 'candidate_id' => $candidate['id'], 'mail_action' => 'simulate' ], $page_url ) ) ?>">Kirim Ulang</a><?php else : ?> <a class="daw-fd-text-link" href="<?= esc_url( add_query_arg( [ 'page' => 'recruitment-final-decision', 'section' => 'email', 'candidate_id' => $candidate['id'], 'mail_action' => 'simulate' ], $page_url ) ) ?>">Kirim Email</a><?php endif; ?></td>
+						<td><a class="daw-fd-text-link" href="<?= esc_url( add_query_arg( array_merge( [ 'application_id' => $candidate['application_id'], 'email_page' => $email_page ], $email_page_filter_args, $page_base_args, [ 'section' => 'email' ] ), $page_url ) ) ?>">Pratinjau / Kirim</a></td>
 					</tr>
 				<?php endforeach; ?>
 				</tbody>
 			</table></div>
 		</div>
-		<p class="daw-fd-footnote">Status email dan simulasi pengiriman untuk kandidat dari database Oracle DAW.</p>
+		<?php if ( count( $filtered_candidates ) > $email_page_size ) : ?>
+			<nav class="daw-fd-carousel" aria-label="Navigasi daftar pelamar" aria-roledescription="carousel">
+				<span>Pelamar <?= esc_html( (string) ( ( $email_page - 1 ) * $email_page_size + 1 ) ) ?>–<?= esc_html( (string) min( $email_page * $email_page_size, count( $filtered_candidates ) ) ) ?> dari <?= esc_html( number_format_i18n( count( $filtered_candidates ) ) ) ?> <small>Tampilan <?= esc_html( (string) $email_page ) ?> dari <?= esc_html( (string) $email_total_pages ) ?></small></span>
+				<div>
+					<?php if ( 1 < $email_page ) : ?><a class="button" href="<?= esc_url( add_query_arg( 'email_page', $email_page - 1, $email_page_url ) ) ?>" rel="prev">‹ Sebelumnya</a><?php else : ?><span class="button is-disabled" aria-disabled="true">‹ Sebelumnya</span><?php endif; ?>
+					<?php if ( $email_page < $email_total_pages ) : ?><a class="button button-primary" href="<?= esc_url( add_query_arg( 'email_page', $email_page + 1, $email_page_url ) ) ?>" rel="next">Berikutnya ›</a><?php else : ?><span class="button is-disabled" aria-disabled="true">Berikutnya ›</span><?php endif; ?>
+				</div>
+			</nav>
+		<?php endif; ?>
 
 	<?php else : ?>
 		<?php
@@ -425,6 +514,5 @@ $filter_form = static function ( string $tab, array $fields, string $search_plac
 				<?php foreach ( $filtered_analytics as $record ) : ?><tr><td><?= esc_html( $record['code'] ) ?></td><td><strong><?= esc_html( $record['name'] ) ?></strong></td><td><?= esc_html( $record['dealer'] ) ?><small><?= esc_html( $record['department'] ) ?></small></td><td><?= esc_html( $record['position'] ) ?></td><td><?= esc_html( $record['source'] ) ?></td><td><?= esc_html( $record['stage'] ) ?></td><td><span class="daw-fd-badge <?= esc_attr( 'Diterima' === $record['status'] ? 'is-green' : ( 'Tidak Diterima' === $record['status'] ? 'is-red' : 'is-amber' ) ) ?>"><?= esc_html( $record['status'] ) ?></span></td></tr><?php endforeach; ?>
 				</tbody></table></div></section>
 		<?php endif; ?>
-		<p class="daw-fd-footnote">Statistik dan pipeline dihitung langsung dari data pelamar di Oracle Database DAW.</p>
 	<?php endif; ?>
 </div>

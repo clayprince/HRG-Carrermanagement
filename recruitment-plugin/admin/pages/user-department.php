@@ -7,7 +7,8 @@ $department_account_id = absint( get_user_meta( $current_user->ID, 'daw_oracle_a
 $department_assigned = '' !== $department;
 $department = $department_assigned ? $department : 'Belum diatur';
 $view = sanitize_key( wp_unslash( $_GET['view'] ?? 'dashboard' ) );
-$views = [ 'dashboard', 'requests', 'request-form', 'request-detail', 'interviews', 'interview-schedule', 'interview-detail', 'profile', 'applicants', 'results', 'account-settings' ];
+$can_view_psychotest = current_user_can( 'manage_recruitment' ) || current_user_can( 'manage_options' );
+$views = [ 'dashboard', 'requests', 'request-form', 'request-detail', 'interviews', 'interview-detail', 'profile', 'applicants', 'results', 'account-settings' ];
 if ( ! in_array( $view, $views, true ) ) {
 	$view = 'dashboard';
 }
@@ -42,7 +43,6 @@ $view_titles = [
 	'request-form' => 'Form Request Lowongan',
 	'request-detail' => 'Detail Pengajuan',
 	'interviews' => 'Kandidat Wawancara User',
-	'interview-schedule' => 'Jadwal Wawancara User',
 	'interview-detail' => 'Detail Kandidat',
 	'profile' => 'Profil Lengkap Pelamar',
 	'account-settings' => 'Pengaturan Akun',
@@ -144,17 +144,11 @@ foreach ( $stored_department_requests as $saved_code => $saved_request ) {
 	$fields = is_array( $saved_request['fields'] ?? null ) ? $saved_request['fields'] : [];
 	$stored_headcount = filter_var( $fields['headcount'] ?? null, FILTER_VALIDATE_INT );
 	$linked_vacancy_id = absint( $saved_request['vacancy_id'] ?? 0 );
-	$linked_headcount = $linked_vacancy_id
-		? filter_var( get_post_meta( $linked_vacancy_id, '_daw_headcount', true ), FILTER_VALIDATE_INT )
-		: null;
-	$linked_request_headcount = $linked_vacancy_id ? recruitment_get_vacancy_requested_headcount( $linked_vacancy_id ) : null;
-	$vacancy_archived = $linked_vacancy_id && (
-		'archived' === (string) get_post_meta( $linked_vacancy_id, '_daw_vacancy_status', true )
-		|| ! recruitment_has_approved_vacancy_request( $linked_vacancy_id )
-		|| ! is_int( $linked_headcount )
-		|| 1 > $linked_headcount
-		|| ( is_int( $linked_request_headcount ) && $linked_request_headcount !== $linked_headcount )
-	);
+	$linked_vacancy_status = $linked_vacancy_id
+		? recruitment_get_vacancy_effective_status( $linked_vacancy_id )
+		: '';
+	$vacancy_inactive = $linked_vacancy_id
+		&& in_array( $linked_vacancy_status, [ 'closed', 'filled', 'archived' ], true );
 	$request_summary = [
 		'code' => $saved_code,
 		'position' => (string) ( $fields['position'] ?? 'Posisi belum diisi' ),
@@ -165,7 +159,7 @@ foreach ( $stored_department_requests as $saved_code => $saved_request ) {
 		'status' => (string) ( $saved_request['status'] ?? 'Draft' ),
 		'fields' => $fields,
 		'hr_note' => (string) ( $saved_request['hr_note'] ?? '' ),
-		'vacancy_archived' => $vacancy_archived,
+		'vacancy_inactive' => $vacancy_inactive,
 	];
 	$requests[] = $request_summary;
 }
@@ -321,10 +315,17 @@ if ( 'request-detail' === $view ) {
 }
 $interview_database = new Recruitment_Database();
 $interview_rows = $department_account_id > 0 ? $interview_database->get_user_interview_candidates( $department, $department_account_id ) : [];
+$interview_evaluation_schema_available = $interview_database->is_interview_evaluation_schema_available();
 $interview_load_error = $department_account_id < 1 || $interview_database->has_error()
 	? 'Data wawancara belum dapat dimuat dari Oracle. Pastikan akun User Department telah ditautkan ke akun Oracle.'
 	: '';
 $interviews = [];
+$format_hr_result = static function ( string $result ): string {
+	return [
+		'LOLOS' => 'Lolos HR',
+		'TIDAK_LOLOS' => 'Tidak lolos HR',
+	][ strtoupper( trim( $result ) ) ] ?? 'Belum tersedia';
+};
 foreach ( $interview_rows as $row ) {
 	$candidate_id = (int) ( $row['CANDIDATE_ID'] ?? 0 );
 	$application_id = (int) ( $row['APPLICATION_ID'] ?? 0 );
@@ -337,6 +338,15 @@ foreach ( $interview_rows as $row ) {
 		$row['INTERVIEW_METHOD'] = $interview_booking_map[ (string) $candidate_id ]['INTERVIEW_METHOD'];
 		$row['INTERVIEW_LOCATION'] = $interview_booking_map[ (string) $candidate_id ]['INTERVIEW_LOCATION'];
 	}
+	$aspect_ratings = json_decode( (string) ( $row['USER_ASPECT_RATINGS_JSON'] ?? '' ), true );
+	$aspect_ratings = is_array( $aspect_ratings ) ? $aspect_ratings : [];
+	$hr_aspect_ratings = json_decode( (string) ( $row['HR_ASPECT_RATINGS_JSON'] ?? '' ), true );
+	$hr_aspect_ratings = is_array( $hr_aspect_ratings ) ? $hr_aspect_ratings : [];
+	$normalized_hr_ratings = Recruitment_Database::normalize_interview_aspect_ratings( $hr_aspect_ratings );
+	$hr_rating = trim( (string) ( $row['HR_INTERVIEW_RATING'] ?? '' ) );
+	$hr_score_display = is_array( $normalized_hr_ratings )
+		? (string) $normalized_hr_ratings['total_score'] . ' / 100' . ( '' !== $hr_rating ? ' · ' . $hr_rating : '' )
+		: ( '' !== $hr_rating ? $hr_rating . ' · skala lama' : 'Belum tersedia' );
 	$scheduled = ! empty( $row['INTERVIEW_DATE'] );
 	$has_result = '' !== trim( (string) ( $row['INTERVIEW_STATUS'] ?? '' ) );
 	$interviews[] = [
@@ -353,7 +363,8 @@ foreach ( $interview_rows as $row ) {
 		'status' => $has_result ? 'Sudah Dinilai' : ( $scheduled ? 'Terjadwal' : 'Menunggu Jadwal' ),
 		'selection_status' => (string) ( $row['INTERVIEW_STATUS'] ?? '' ),
 		'final_decision' => (string) ( $row['FINAL_DECISION'] ?? '' ),
-		'hr_result' => (string) ( $row['HR_INTERVIEW_RESULT'] ?? $row['HR_RESULT'] ?? 'Belum tersedia' ),
+		'hr_result' => $format_hr_result( (string) ( $row['HR_INTERVIEW_RESULT'] ?? $row['HR_RESULT'] ?? '' ) ),
+		'hr_score_display' => $hr_score_display,
 		'hr_recommendation' => (string) ( $row['HR_RECOMMENDATION'] ?? '' ),
 		'hr_interviewer' => (string) ( $row['HR_INTERVIEWER'] ?? '' ),
 		'hr_notes' => (string) ( $row['HR_INTERVIEW_NOTES'] ?? '' ),
@@ -381,23 +392,14 @@ foreach ( $interview_rows as $row ) {
 			'problem_solving' => (int) ( $row['SCORE_PROBLEM_SOLVING'] ?? 0 ),
 			'adaptability' => (int) ( $row['SCORE_ADAPTABILITY'] ?? 0 ),
 		],
+		'aspect_ratings' => $aspect_ratings,
 	];
 }
-$rating_criteria = [
-	'presentation' => 'Penampilan & Kerapian',
-	'communication' => 'Kemampuan Komunikasi',
-	'motivation' => 'Motivasi & Antusiasme',
-	'experience' => 'Relevansi Pengalaman',
-	'knowledge' => 'Pengetahuan Teknis/Produk',
-	'teamwork' => 'Kemampuan Kerjasama Tim',
-	'problem_solving' => 'Problem Solving',
-	'adaptability' => 'Kemampuan Adaptasi',
-];
+$rating_criteria = Recruitment_Database::INTERVIEW_ASPECTS;
 $stored_interview_results = [];
 $interview_submission = $GLOBALS['daw_user_interview_submission'] ?? [];
-$posted_scores = is_array( $interview_submission['scores'] ?? null ) ? $interview_submission['scores'] : [];
+$posted_aspect_ratings = is_array( $interview_submission['aspect_ratings'] ?? null ) ? $interview_submission['aspect_ratings'] : [];
 $posted_recommendation = (string) ( $interview_submission['recommendation'] ?? '' );
-$posted_selection_status = (string) ( $interview_submission['selection_status'] ?? '' );
 $posted_interviewer = (string) ( $interview_submission['interviewer'] ?? '' );
 $posted_notes = (string) ( $interview_submission['notes'] ?? '' );
 $interview_save_error = (string) ( $interview_submission['error'] ?? '' );
@@ -454,15 +456,30 @@ $results = array_map(
 );
 $selected_department_profile = null;
 $profile_load_error = '';
+$selected_profile_photo_url = '';
+$selected_candidate_initials = $selected_interview
+	? strtoupper( substr( preg_replace( '/[^A-Za-z]/', '', $selected_interview['name'] ), 0, 2 ) )
+	: '';
 if ( in_array( $view, [ 'profile', 'interview-detail' ], true ) && $selected_interview && $department_account_id > 0 ) {
 	$selected_department_profile = $interview_database->get_user_department_candidate_detail( $selected_interview_code, $department_account_id );
 	if ( $interview_database->has_error() ) {
 		$profile_load_error = 'Sebagian data profil dan lamaran belum dapat dimuat dari Oracle. Silakan coba kembali.';
 	}
+	$selected_photo_document = $selected_department_profile['profile']['profile_details']['documents']['profile_photo'] ?? null;
+	if ( is_array( $selected_photo_document ) && '' !== trim( (string) ( $selected_photo_document['key'] ?? '' ) ) ) {
+		$selected_profile_photo_url = recruitment_get_public_url(
+			'applicant-file',
+			[
+				'application_id' => (int) ( $selected_interview['id'] ?? 0 ),
+				'candidate_id' => (int) ( $selected_interview['candidate_id'] ?? 0 ),
+				'document' => 'profile_photo',
+			]
+		);
+	}
 }
 
 $request_statuses = array_fill_keys( [ 'Draft', 'Menunggu Review HR', 'Perlu Revisi', 'Disetujui', 'Lowongan Dibuka' ], 0 );
-$active_requests = array_values( array_filter( $requests, static fn( array $request ): bool => empty( $request['vacancy_archived'] ) ) );
+$active_requests = array_values( array_filter( $requests, static fn( array $request ): bool => empty( $request['vacancy_inactive'] ) ) );
 foreach ( $active_requests as $request ) {
 	if ( isset( $request_statuses[ $request['status'] ] ) ) {
 		++$request_statuses[ $request['status'] ];
@@ -516,7 +533,7 @@ foreach ( $applicants as $applicant ) {
 }
 $result_stats = [ 'recommended' => 0, 'accepted' => 0, 'pending' => 0 ];
 foreach ( $results as $result ) {
-	if ( 'Terima' === $result['recommendation'] ) {
+	if ( 'Diterima' === $result['recommendation'] ) {
 		++$result_stats['recommended'];
 	}
 	if ( 'Diterima' === $result['decision'] ) {
@@ -529,13 +546,12 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 ?>
 <div class="daw-user-department">
 	<aside class="daw-ud-sidebar" aria-label="Navigasi User Department">
-		<a class="daw-ud-brand" href="<?= esc_url( $view_url( 'dashboard' ) ) ?>"><span class="daw-ud-brand__mark">D</span><span><strong>Daya Adicipta Wisesa</strong><small>User Department</small></span></a>
+		<a class="daw-ud-brand" href="<?= esc_url( $view_url( 'dashboard' ) ) ?>" aria-label="DAW User Department Dashboard"><img class="daw-ud-brand__logo" src="<?= esc_url( recruitment_get_plugin_url( 'assets/images/logo-wisesa.png' ) ) ?>" alt="Logo PT. Daya Adicipta Wisesa"></a>
 		<div class="daw-ud-identity"><span>User Department</span><strong><?= esc_html( $department ) ?> — <?= esc_html( $display_name ) ?></strong></div>
 		<nav class="daw-ud-nav" aria-label="Menu User Department">
 			<a class="<?= 'dashboard' === $view ? 'is-active' : '' ?>" href="<?= esc_url( $view_url( 'dashboard' ) ) ?>"><span class="dashicons dashicons-dashboard" aria-hidden="true"></span>Dashboard</a>
 			<a class="<?= 'requests' === $view ? 'is-active' : '' ?>" href="<?= esc_url( $view_url( 'requests' ) ) ?>"><span class="dashicons dashicons-clipboard" aria-hidden="true"></span>Request Lowongan</a>
 			<a class="<?= 'interviews' === $view ? 'is-active' : '' ?>" href="<?= esc_url( $view_url( 'interviews' ) ) ?>"><span class="dashicons dashicons-groups" aria-hidden="true"></span><span>Kandidat Wawancara User</span><b><?= esc_html( (string) ( $interview_stats['waiting'] + $interview_stats['scheduled'] ) ) ?></b></a>
-			<a class="<?= 'interview-schedule' === $view ? 'is-active' : '' ?>" href="<?= esc_url( $view_url( 'interview-schedule' ) ) ?>"><span class="dashicons dashicons-calendar-alt" aria-hidden="true"></span>Jadwal Wawancara</a>
 			<a class="<?= 'applicants' === $view ? 'is-active' : '' ?>" href="<?= esc_url( $view_url( 'applicants' ) ) ?>"><span class="dashicons dashicons-database" aria-hidden="true"></span>Data Pelamar</a>
 			<a class="<?= 'results' === $view ? 'is-active' : '' ?>" href="<?= esc_url( $view_url( 'results' ) ) ?>"><span class="dashicons dashicons-list-view" aria-hidden="true"></span>Hasil Wawancara User</a>
 			<a class="<?= 'account-settings' === $view ? 'is-active' : '' ?>" href="<?= esc_url( $view_url( 'account-settings' ) ) ?>"><span class="dashicons dashicons-admin-generic" aria-hidden="true"></span>Pengaturan Akun</a>
@@ -544,9 +560,19 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 	</aside>
 
 	<div class="daw-ud-workspace">
-		<header class="daw-ud-topbar"><h1><?= esc_html( $view_titles[ $view ] ) ?></h1><div class="daw-ud-topbar__account"><div class="daw-ud-topbar__identity"><span class="daw-ud-user-avatar"><?= esc_html( strtoupper( substr( $greeting_name, 0, 1 ) ) ) ?></span><span><strong><?= esc_html( $display_name ) ?></strong><small><?= esc_html( $department ) ?> Department</small></span></div><?= recruitment_logout_form( 'Logout', recruitment_get_public_url( 'login', [ 'target' => 'hr' ] ), 'daw-ud-topbar__logout' ) ?></div></header>
+		<?php
+		$daw_admin_topbar_label = $view_titles[ $view ] ?? 'User Department';
+		$daw_admin_topbar_identity = [
+			'name' => $display_name,
+			'email' => $department . ' Department',
+			'avatar' => strtoupper( substr( $greeting_name, 0, 2 ) ),
+		];
+		$daw_admin_topbar_logout_url = recruitment_get_public_url( 'login', [ 'target' => 'hr' ] );
+		require recruitment_get_plugin_path( 'admin/components/header.php' );
+		?>
 		<main class="daw-ud-main">
 			<?php if ( '' !== $interview_load_error ) : ?><p class="daw-ud-alert" role="alert"><?= esc_html( $interview_load_error ) ?></p><?php endif; ?>
+			<?php if ( ! $interview_evaluation_schema_available && in_array( $view, [ 'interviews', 'interview-detail', 'results' ], true ) ) : ?><p class="daw-ud-alert" role="alert">Penilaian wawancara terstruktur belum dapat disimpan. Minta pemilik Oracle meninjau dan menerapkan migrasi 025.</p><?php endif; ?>
 			<?php if ( 'account-settings' === $view ) : ?>
 				<?php
 				$password_notice = sanitize_key( wp_unslash( $_GET['password_notice'] ?? '' ) );
@@ -558,13 +584,6 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 				];
 				?>
 				<section class="daw-account-settings">
-					<header class="daw-account-settings__heading">
-						<div>
-							<p class="daw-account-settings__breadcrumb">User Department <span>/</span> Pengaturan Akun</p>
-							<h2>Pengaturan Akun</h2>
-							<p>Ubah password akun department yang sedang digunakan.</p>
-						</div>
-					</header>
 					<?php if ( isset( $password_messages[ $password_notice ] ) ) : ?>
 						<div class="daw-account-settings__notice <?= esc_attr( 'error' === $password_messages[ $password_notice ][1] ? 'is-error' : '' ) ?>" role="status"><?= esc_html( $password_messages[ $password_notice ][0] ) ?></div>
 					<?php endif; ?>
@@ -581,8 +600,6 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 						</form>
 					</section>
 				</section>
-			<?php elseif ( 'interview-schedule' === $view ) : ?>
-				<?php require recruitment_get_plugin_path( 'admin/components/interview-schedule-calendar.php' ); ?>
 			<?php elseif ( 'profile' === $view ) : ?>
 				<?php if ( ! $selected_interview || ! $selected_department_profile ) : ?>
 					<section class="daw-ud-profile-overlay"><article class="daw-ud-profile-sheet"><p><?= esc_html( $profile_load_error ?: 'Profil pelamar tidak ditemukan atau tidak tersedia untuk departemen ini.' ) ?></p><a class="button" href="<?= esc_url( $view_url( 'applicants' ) ) ?>">Kembali</a></article></section>
@@ -692,7 +709,7 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 						'application_date' => false !== $application_time ? date_i18n( 'j M Y', $application_time ) : '—',
 						'application_id' => (string) ( $application['application_id'] ?? '—' ),
 						'psychotest_score' => (string) ( $application['psychotest_score'] ?? 'Belum tersedia' ),
-						'hr_result' => (string) ( $application['hr_interview_result'] ?? 'Belum tersedia' ),
+						'hr_result' => $format_hr_result( (string) ( $application['hr_interview_result'] ?? '' ) ),
 						'hr_recommendation' => (string) ( $application['hr_recommendation'] ?? 'Belum tersedia' ),
 						'hr_interviewer' => (string) ( $application['hr_interviewer'] ?? 'Belum tersedia' ),
 						'hr_notes' => (string) ( $application['hr_interview_notes'] ?? '' ),
@@ -727,7 +744,7 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 						$return_args['candidate_code'] = $selected_interview['code'];
 					}
 					$cand_id = (int) ( $profile['profile_id'] ?? $profile['id'] ?? $application['candidate_id'] ?? $selected_interview['code'] ?? 0 );
-					$can_view_psychotest_details = current_user_can( 'manage_recruitment' ) || current_user_can( 'manage_options' );
+					$can_view_psychotest_details = $can_view_psychotest;
 					$dept_psiko_breakdown = ( $can_view_psychotest_details && $cand_id > 0 ) ? ( new Recruitment_Database() )->get_candidate_psychotest_score_breakdown( $cand_id, $application_id ) : null;
 					$assessment_pdf_url = ( $can_view_psychotest_details && $cand_id > 0 ) ? wp_nonce_url(
 						admin_url( 'admin-post.php?action=daw_download_assessment_report&candidate_id=' . $cand_id . '&application_id=' . (int) $application_id ),
@@ -737,8 +754,8 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 					<?php if ( '' !== $profile_load_error ) : ?><p class="daw-ud-alert" role="alert"><?= esc_html( $profile_load_error ) ?></p><?php endif; ?>
 					<section class="daw-ud-profile-overlay" aria-label="Profil lengkap pelamar">
 						<article class="daw-ud-profile-sheet" data-candidate-profile data-candidate-code="<?= esc_attr( $selected_interview['code'] ) ?>">
-							<header class="daw-ud-profile-sheet__header"><div><h2>Profil Lengkap Pelamar</h2><small><?= esc_html( $selected_interview['code'] ) ?></small></div><div style="display:flex;gap:8px;align-items:center;"><?php if ( '' !== $assessment_pdf_url ) : ?><a class="daw-ud-profile-download" href="<?= esc_url( $assessment_pdf_url ) ?>" style="background:#059669;border-color:#047857;"><span class="dashicons dashicons-pdf" aria-hidden="true"></span>Laporan Asesmen (PDF)</a><?php endif; ?><a class="daw-ud-profile-download" href="<?= esc_url( $department_profile_pdf_url( (int) $application_id ) ) ?>"><span class="dashicons dashicons-download" aria-hidden="true"></span>Download Profil</a><a class="daw-ud-profile-close" href="<?= esc_url( add_query_arg( $return_args, $page_url ) ) ?>" aria-label="Tutup profil">&times;</a></div></header>
-							<section class="daw-ud-profile-section"><h3>Identitas / Data Diri</h3><div class="daw-ud-profile-identity"><span class="daw-ud-candidate-avatar"><?= esc_html( strtoupper( substr( preg_replace( '/[^A-Za-z]/', '', $selected_interview['name'] ), 0, 2 ) ) ) ?></span><div class="daw-ud-profile-identity__fields">
+							<header class="daw-ud-profile-sheet__header"><div><h2><?= esc_html( $selected_interview['name'] ) ?></h2><small><?= esc_html( $selected_interview['code'] ) ?></small></div><div style="display:flex;gap:8px;align-items:center;"><?php if ( '' !== $assessment_pdf_url ) : ?><a class="daw-ud-profile-download" href="<?= esc_url( $assessment_pdf_url ) ?>" style="background:#059669;border-color:#047857;"><span class="dashicons dashicons-pdf" aria-hidden="true"></span>Laporan Asesmen (PDF)</a><?php endif; ?><a class="daw-ud-profile-download" href="<?= esc_url( $department_profile_pdf_url( (int) $application_id ) ) ?>"><span class="dashicons dashicons-download" aria-hidden="true"></span>Download Profil</a><a class="daw-ud-profile-close" href="<?= esc_url( add_query_arg( $return_args, $page_url ) ) ?>" aria-label="Tutup profil">&times;</a></div></header>
+							<section class="daw-ud-profile-section"><h3>Identitas / Data Diri</h3><div class="daw-ud-profile-identity"><span class="daw-ud-candidate-avatar"><?php if ( '' !== $selected_profile_photo_url ) : ?><img class="daw-ud-candidate-avatar__photo" src="<?= esc_url( $selected_profile_photo_url ) ?>" alt="" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';"><?php endif; ?><span class="daw-ud-candidate-avatar__fallback" <?= '' !== $selected_profile_photo_url ? 'style="display:none;"' : '' ?> aria-hidden="true"><?= esc_html( $selected_candidate_initials ) ?></span></span><div class="daw-ud-profile-identity__fields">
 									<div><small>Nama Lengkap</small><strong><?= esc_html( $selected_interview['name'] ) ?></strong></div><div><small>Jenis Kelamin</small><strong><?= esc_html( $full_profile['identity']['gender'] ) ?></strong></div>
 									<div><small>Tempat Lahir</small><strong><?= esc_html( $full_profile['identity']['birthplace'] ) ?></strong></div><div><small>Tanggal Lahir</small><strong><?= esc_html( $full_profile['identity']['birthdate'] ) ?></strong></div>
 									<div><small>Email</small><strong><?= esc_html( $full_profile['identity']['email'] ) ?></strong></div><div><small>No. Telepon</small><strong><?= esc_html( $full_profile['identity']['phone'] ) ?></strong></div>
@@ -766,7 +783,7 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 				$section_data = $request_sections[ $request_step ];
 				?>
 				<a class="daw-ud-back-link" href="<?= esc_url( $view_url( 'requests' ) ) ?>">&larr; Kembali</a>
-				<div class="daw-ud-request-heading"><div><h2>Form Permintaan Tenaga Kerja</h2><span><?= esc_html( $request_status ) ?> — <?= 'Draft' === $request_status ? 'belum diajukan' : 'sedang diproses' ?></span></div><code><?= esc_html( $request_code ) ?></code></div>
+				<div class="daw-ud-request-heading"><div><span><?= esc_html( $request_status ) ?> — <?= 'Draft' === $request_status ? 'belum diajukan' : 'sedang diproses' ?></span></div><code><?= esc_html( $request_code ) ?></code></div>
 				<?php if ( '' !== $request_form_error ) : ?><p class="daw-ud-request-error" role="alert"><?= esc_html( $request_form_error ) ?></p><?php endif; ?>
 				<div class="daw-ud-request-wizard">
 					<nav class="daw-ud-request-steps" aria-label="Tahapan request">
@@ -818,10 +835,44 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 				<div class="daw-ud-table-wrap"><table class="daw-ud-table"><thead><tr><th>No. FPTK</th><th>Posisi</th><th>Jml</th><th>Prioritas</th><th>Tgl Pengajuan</th><th>Status</th><th>Aksi</th></tr></thead><tbody><?php if ( empty( $filtered_requests ) ) : ?><tr><td colspan="7" class="daw-ud-empty">Tidak ada request yang cocok.</td></tr><?php endif; ?><?php foreach ( $filtered_requests as $request ) : ?><tr><td><strong><?= esc_html( $request['code'] ) ?></strong></td><td><?= esc_html( $request['position'] ) ?></td><td><?= esc_html( (string) $request['count'] ) ?></td><td class="priority-<?= esc_attr( strtolower( $request['priority'] ) ) ?>"><?= esc_html( $request['priority'] ) ?></td><td><?= esc_html( $request['date'] ) ?></td><td><span class="daw-ud-status <?= esc_attr( sanitize_title( $request['status'] ) ) ?>"><?= esc_html( $request['status'] ) ?></span></td><td class="daw-ud-request-row-actions"><a class="daw-ud-link" href="<?= esc_url( add_query_arg( [ 'view' => 'request-detail', 'request_code' => $request['code'] ], $page_url ) ) ?>">Lihat</a><?php if ( isset( $stored_department_requests[ $request['code'] ] ) && in_array( $request['status'], [ 'Draft', 'Perlu Revisi' ], true ) ) : ?><a href="<?= esc_url( add_query_arg( [ 'view' => 'request-form', 'request_code' => $request['code'], 'step' => '1' ], $page_url ) ) ?>">Edit</a><?php endif; ?></td></tr><?php endforeach; ?></tbody></table></div>
 
 			<?php elseif ( 'interviews' === $view ) : ?>
-				<section class="daw-ud-intro"><h2>Kandidat Wawancara User</h2><p>Kandidat yang telah melewati HR Interview dan diarahkan HR ke departemen Anda.</p></section>
 				<nav class="daw-ud-pills" aria-label="Filter status wawancara"><a class="<?= '' === $interview_filter ? 'is-active' : '' ?>" href="<?= esc_url( add_query_arg( [ 'interview_status' => '', 'search' => $search ], $view_url( 'interviews' ) ) ) ?>">Semua <span><?= esc_html( (string) count( $interviews ) ) ?></span></a><a class="<?= 'Menunggu Jadwal' === $interview_filter ? 'is-active' : '' ?>" href="<?= esc_url( add_query_arg( [ 'interview_status' => 'Menunggu Jadwal', 'search' => $search ], $view_url( 'interviews' ) ) ) ?>">Menunggu Jadwal <span><?= esc_html( (string) $interview_stats['waiting'] ) ?></span></a><a class="<?= 'Terjadwal' === $interview_filter ? 'is-active' : '' ?>" href="<?= esc_url( add_query_arg( [ 'interview_status' => 'Terjadwal', 'search' => $search ], $view_url( 'interviews' ) ) ) ?>">Terjadwal <span><?= esc_html( (string) $interview_stats['scheduled'] ) ?></span></a><a class="<?= 'Sudah Dinilai' === $interview_filter ? 'is-active' : '' ?>" href="<?= esc_url( add_query_arg( [ 'interview_status' => 'Sudah Dinilai', 'search' => $search ], $view_url( 'interviews' ) ) ) ?>">Sudah Dinilai <span><?= esc_html( (string) $interview_stats['done'] ) ?></span></a></nav>
 				<form class="daw-ud-search" method="get" action="<?= esc_url( admin_url( 'admin.php' ) ) ?>"><input type="hidden" name="page" value="daw-user-department" /><input type="hidden" name="view" value="interviews" /><input type="hidden" name="interview_status" value="<?= esc_attr( $interview_filter ) ?>" /><label><span class="screen-reader-text">Cari kandidat wawancara</span><input type="search" name="search" value="<?= esc_attr( $search ) ?>" placeholder="Cari nama, kode, atau posisi..." /></label><button class="button" type="submit">Cari</button></form>
-				<div class="daw-ud-interview-list"><?php foreach ( $filtered_interviews as $interview ) : ?><article class="daw-ud-interview-card"><span class="daw-ud-candidate-avatar"><?= esc_html( strtoupper( substr( preg_replace( '/[^A-Za-z]/', '', $interview['name'] ), 0, 2 ) ) ) ?></span><div class="daw-ud-interview-card__candidate"><strong><?= esc_html( $interview['name'] ) ?></strong><span class="daw-ud-status <?= esc_attr( sanitize_title( $interview['status'] ) ) ?>"><?= esc_html( $interview['status'] ) ?></span><small><?= esc_html( $interview['code'] ) ?> · <?= esc_html( $interview['position'] ) ?> · Lowongan: <?= esc_html( $interview['vacancy_department'] ?: 'Belum diatur' ) ?> · Penempatan: <?= esc_html( $interview['department'] ) ?> · <?= esc_html( $interview['branch'] ) ?> · <?= esc_html( $interview['dealer'] ) ?></small></div><div class="daw-ud-interview-card__meta"><span>Hasil HR<strong><?= esc_html( $interview['hr_result'] ) ?></strong></span><?php if ( '' !== (string) ( $interview['psychotest_score'] ?? '' ) ) : ?><span>Psikotes<strong style="color:#059669;"><?= esc_html( $interview['psychotest_score'] ) ?></strong></span><?php endif; ?><?php if ( '' !== $interview['score'] ) : ?><span>Nilai<strong class="is-green"><?= esc_html( $interview['score'] ) ?></strong></span><?php endif; ?></div><div class="daw-ud-interview-card__date"><small>Jadwal</small><strong><?= esc_html( $interview['date'] ) ?></strong></div><?php if ( 'Terjadwal' === $interview['status'] ) : ?><a class="daw-ud-primary-button" href="<?= esc_url( add_query_arg( [ 'view' => 'interview-detail', 'candidate_code' => $interview['code'] ], $page_url ) ) ?>">Mulai Wawancara</a><?php elseif ( 'Sudah Dinilai' === $interview['status'] ) : ?><a class="button" href="<?= esc_url( add_query_arg( [ 'view' => 'interview-detail', 'candidate_code' => $interview['code'] ], $page_url ) ) ?>">Lihat Hasil</a><?php else : ?><a class="button" href="<?= esc_url( add_query_arg( [ 'view' => 'interview-detail', 'candidate_code' => $interview['code'] ], $page_url ) ) ?>">Lihat Detail</a><?php endif; ?></article><?php endforeach; ?><?php if ( empty( $filtered_interviews ) ) : ?><p class="daw-ud-empty">Tidak ada kandidat yang cocok.</p><?php endif; ?></div>
+				<div class="daw-ud-interview-list">
+					<?php foreach ( $filtered_interviews as $interview ) : ?>
+						<?php
+						$avatar_initials = strtoupper( substr( preg_replace( '/[^A-Za-z]/', '', $interview['name'] ), 0, 2 ) );
+						$avatar_photo_url = recruitment_get_public_url(
+							'applicant-file',
+							[
+								'application_id' => (int) $interview['id'],
+								'candidate_id' => (int) $interview['candidate_id'],
+								'document' => 'profile_photo',
+							]
+						);
+						?>
+						<article class="daw-ud-interview-card">
+							<span class="daw-ud-candidate-avatar">
+								<img class="daw-ud-candidate-avatar__photo" src="<?= esc_url( $avatar_photo_url ) ?>" alt="" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';">
+								<span class="daw-ud-candidate-avatar__fallback" style="display:none;" aria-hidden="true"><?= esc_html( $avatar_initials ) ?></span>
+							</span>
+							<div class="daw-ud-interview-card__candidate"><strong><?= esc_html( $interview['name'] ) ?></strong><span class="daw-ud-status <?= esc_attr( sanitize_title( $interview['status'] ) ) ?>"><?= esc_html( $interview['status'] ) ?></span><small><?= esc_html( $interview['code'] ) ?> · <?= esc_html( $interview['position'] ) ?> · Lowongan: <?= esc_html( $interview['vacancy_department'] ?: 'Belum diatur' ) ?> · Penempatan: <?= esc_html( $interview['department'] ) ?> · <?= esc_html( $interview['branch'] ) ?> · <?= esc_html( $interview['dealer'] ) ?></small></div>
+							<div class="daw-ud-interview-card__meta">
+								<span><small>Skor Wawancara HR</small><strong class="is-green"><?= esc_html( $interview['hr_score_display'] ) ?></strong></span>
+								<span><small>Skor Wawancara User</small><strong class="is-green"><?= '' !== $interview['score'] ? esc_html( $interview['score'] . ' / 100' ) : 'Belum dinilai' ?></strong></span>
+								<?php if ( $can_view_psychotest && (float) $interview['psychotest_score'] > 0 ) : ?><span><small>Nilai Psikotes</small><strong><?= esc_html( $interview['psychotest_score'] ) ?></strong></span><?php endif; ?>
+							</div>
+							<div class="daw-ud-interview-card__date"><small>Jadwal</small><strong><?= esc_html( $interview['date'] ) ?></strong></div>
+							<?php if ( 'Terjadwal' === $interview['status'] ) : ?>
+								<a class="daw-ud-primary-button" href="<?= esc_url( add_query_arg( [ 'view' => 'interview-detail', 'candidate_code' => $interview['code'] ], $page_url ) ) ?>">Mulai Wawancara</a>
+							<?php elseif ( 'Sudah Dinilai' === $interview['status'] ) : ?>
+								<a class="button" href="<?= esc_url( add_query_arg( [ 'view' => 'interview-detail', 'candidate_code' => $interview['code'] ], $page_url ) ) ?>">Lihat Hasil</a>
+							<?php else : ?>
+								<a class="button" href="<?= esc_url( add_query_arg( [ 'view' => 'interview-detail', 'candidate_code' => $interview['code'] ], $page_url ) ) ?>">Lihat Detail</a>
+							<?php endif; ?>
+						</article>
+					<?php endforeach; ?>
+					<?php if ( empty( $filtered_interviews ) ) : ?><p class="daw-ud-empty">Tidak ada kandidat yang cocok.</p><?php endif; ?>
+				</div>
 
 			<?php elseif ( 'interview-detail' === $view ) : ?>
 				<?php if ( ! $selected_interview ) : ?>
@@ -867,8 +918,14 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 					$decision_locked = '' !== (string) ( $selected_interview['final_decision'] ?? '' );
 					$is_editing_result = $is_saved && ! $decision_locked && '' !== trim( $selected_interview['date'] ) && '1' === sanitize_text_field( wp_unslash( $_GET['edit'] ?? '' ) );
 					$show_rating_form = ! $decision_locked && ( 'Terjadwal' === $selected_interview['status'] || $is_editing_result );
-					$detail_scores = $posted_scores ?: ( $selected_interview['scores'] ?? [] );
-					$detail_score_total = ! empty( $detail_scores ) ? (int) round( array_sum( array_map( 'absint', $detail_scores ) ) / ( count( $rating_criteria ) * 5 ) * 100 ) : 0;
+					$can_view_psychotest_aside = $can_view_psychotest;
+					$detail_ratings = $posted_aspect_ratings ?: ( $selected_interview['aspect_ratings'] ?? [] );
+					$normalized_detail_ratings = Recruitment_Database::normalize_interview_aspect_ratings( $detail_ratings );
+					$detail_score_total = is_array( $normalized_detail_ratings )
+						? (int) $normalized_detail_ratings['total_score']
+						: (int) ( $selected_interview['score'] ?? 0 );
+					$selected_recommendation = $posted_recommendation ?: (string) ( $selected_interview['recommendation'] ?? '' );
+					$recommendation_selected = in_array( $selected_recommendation, [ 'Diterima', 'Dipertimbangkan', 'Tidak Diterima' ], true );
 					?>
 					<a class="daw-ud-back-link" href="<?= esc_url( $view_url( 'interviews' ) ) ?>">&larr; Kembali</a>
 					<section class="daw-ud-detail-heading"><div><strong><?= esc_html( $selected_interview['name'] ) ?></strong><span><?= esc_html( $selected_interview['position'] ) ?> · <?= esc_html( $selected_interview['department'] ) ?> · <?= esc_html( $selected_interview['branch'] ) ?> · <?= esc_html( $selected_interview['dealer'] ) ?> · <?= esc_html( $selected_interview['code'] ) ?></span></div><nav aria-label="Filter status wawancara"><a class="<?= 'Menunggu Jadwal' === $selected_interview['status'] ? 'is-current' : '' ?>" href="<?= esc_url( add_query_arg( [ 'interview_status' => 'Menunggu Jadwal', 'search' => '' ], $view_url( 'interviews' ) ) ) ?>" <?= 'Menunggu Jadwal' === $selected_interview['status'] ? 'aria-current="page"' : '' ?>>Menunggu</a><a class="<?= 'Terjadwal' === $selected_interview['status'] ? 'is-current' : '' ?>" href="<?= esc_url( add_query_arg( [ 'interview_status' => 'Terjadwal', 'search' => '' ], $view_url( 'interviews' ) ) ) ?>" <?= 'Terjadwal' === $selected_interview['status'] ? 'aria-current="page"' : '' ?>>Terjadwal</a><a class="<?= $is_saved ? 'is-current' : '' ?>" href="<?= esc_url( add_query_arg( [ 'interview_status' => 'Sudah Dinilai', 'search' => '' ], $view_url( 'interviews' ) ) ) ?>" <?= $is_saved ? 'aria-current="page"' : '' ?>>Dinilai</a><span class="daw-ud-status <?= esc_attr( sanitize_title( $selected_interview['status'] ) ) ?>"><?= esc_html( $selected_interview['status'] ) ?></span></nav></section>
@@ -877,50 +934,87 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 					<?php if ( '' !== $interview_save_error ) : ?><p class="daw-ud-alert" role="alert"><?= esc_html( $interview_save_error ) ?></p><?php endif; ?>
 					<div class="daw-ud-detail-layout">
 						<section class="daw-ud-detail-main">
-							<div class="daw-ud-interview-summary"><div><small>Jadwal</small><strong><?= esc_html( $selected_interview['date'] ) ?></strong></div><div><small>Metode</small><strong><?= esc_html( $selected_interview['method'] ) ?></strong></div><div><small>Lokasi/Platform</small><strong><?= esc_html( $selected_interview['location'] ) ?></strong></div><div><small>Hasil HR</small><strong><?= esc_html( $selected_interview['hr_result'] ) ?></strong></div><div><small>Nilai Psikotes</small><strong style="color:#059669;"><?= esc_html( '' !== (string) ( $selected_interview['psychotest_score'] ?? '' ) ? $selected_interview['psychotest_score'] : ( (string) ( $selected_department_profile['application']['psychotest_score'] ?? '—' ) ) ) ?></strong></div><?php if ( '' !== $selected_interview['meeting_link'] ) : ?><div><small>Link Wawancara</small><strong><a href="<?= esc_url( $selected_interview['meeting_link'] ) ?>" target="_blank" rel="noopener noreferrer"><?= esc_html( $selected_interview['meeting_link'] ) ?></a></strong></div><?php endif; ?></div>
+							<div class="daw-ud-interview-summary">
+								<div><small>Jadwal</small><strong><?= esc_html( $selected_interview['date'] ) ?></strong></div>
+								<div><small>Metode</small><strong><?= esc_html( $selected_interview['method'] ) ?></strong></div>
+								<div><small>Lokasi/Platform</small><strong><?= esc_html( $selected_interview['location'] ) ?></strong></div>
+								<div><small>Skor Wawancara HR</small><strong class="is-green"><?= esc_html( $selected_interview['hr_score_display'] ) ?></strong></div>
+								<?php if ( $can_view_psychotest_aside ) : ?>
+									<div><small>Nilai Psikotes</small><strong style="color:#059669;"><?= esc_html( '' !== (string) ( $selected_interview['psychotest_score'] ?? '' ) ? $selected_interview['psychotest_score'] : ( (string) ( $selected_department_profile['application']['psychotest_score'] ?? '—' ) ) ) ?></strong></div>
+								<?php endif; ?>
+								<?php if ( '' !== $selected_interview['meeting_link'] ) : ?><div><small>Link Wawancara</small><strong><a href="<?= esc_url( $selected_interview['meeting_link'] ) ?>" target="_blank" rel="noopener noreferrer"><?= esc_html( $selected_interview['meeting_link'] ) ?></a></strong></div><?php endif; ?>
+							</div>
 							<?php if ( 'Menunggu Jadwal' === $selected_interview['status'] && ! $show_rating_form ) : ?>
-								<div class="daw-ud-detail-panel"><div class="daw-ud-alert"><span class="dashicons dashicons-clock" aria-hidden="true"></span><span><strong>Menunggu Jadwal Wawancara</strong><small>Jadwal wawancara user belum ditentukan. Hubungi HR untuk konfirmasi jadwal.</small></span></div><div class="daw-ud-summary-grid"><div><small>Hasil HR Interview</small><strong><?= esc_html( $selected_interview['hr_result'] ) ?></strong></div><div><small>Departemen</small><strong><?= esc_html( $department ) ?></strong></div></div><p class="daw-ud-muted-panel">Form penilaian wawancara akan tersedia setelah jadwal wawancara user dikonfirmasi.</p></div>
+								<div class="daw-ud-detail-panel"><div class="daw-ud-alert"><span class="dashicons dashicons-clock" aria-hidden="true"></span><span><strong>Menunggu Jadwal Wawancara</strong><small>Jadwal wawancara user belum ditentukan. Hubungi HR untuk konfirmasi jadwal.</small></span></div><div class="daw-ud-summary-grid"><div><small>Skor Wawancara HR</small><strong class="is-green"><?= esc_html( $selected_interview['hr_score_display'] ) ?></strong></div><div><small>Departemen</small><strong><?= esc_html( $department ) ?></strong></div></div><p class="daw-ud-muted-panel">Form penilaian wawancara akan tersedia setelah jadwal wawancara user dikonfirmasi.</p></div>
 							<?php elseif ( $show_rating_form ) : ?>
-								<form class="daw-ud-detail-panel daw-ud-rating-form" method="post" action="<?= esc_url( add_query_arg( [ 'page' => 'daw-user-department', 'view' => 'interview-detail', 'candidate_code' => $selected_interview['code'], 'edit' => $is_editing_result ? '1' : '' ], admin_url( 'admin.php' ) ) ) ?>" data-interview-rating>
-									<div class="daw-ud-panel-heading"><div><h2>Penilaian Wawancara User</h2><p>Nilai 1–5 untuk setiap aspek. 5 = Sangat Baik.</p></div><?php if ( $is_editing_result ) : ?><span class="daw-ud-status terjadwal">Edit Hasil</span><?php endif; ?></div>
+								<form class="daw-hr-interview__card daw-hr-interview__form" method="post" action="<?= esc_url( add_query_arg( [ 'page' => 'daw-user-department', 'view' => 'interview-detail', 'candidate_code' => $selected_interview['code'], 'edit' => $is_editing_result ? '1' : '' ], admin_url( 'admin.php' ) ) ) ?>" data-interview-rating>
+									<div class="daw-ud-panel-heading"><div><h2>Penilaian Wawancara User</h2></div><?php if ( $is_editing_result ) : ?><span class="daw-ud-status terjadwal">Edit Hasil</span><?php endif; ?></div>
 									<?php wp_nonce_field( 'daw_save_user_interview', 'daw_user_interview_nonce' ); ?><input type="hidden" name="daw_ud_action" value="save_user_interview" /><input type="hidden" name="candidate_code" value="<?= esc_attr( $selected_interview['code'] ) ?>" />
-									<div class="daw-ud-rating-list">
-										<?php foreach ( $rating_criteria as $key => $criterion ) : $selected_score = (int) ( $detail_scores[ $key ] ?? 0 ); ?>
-											<fieldset class="daw-ud-rating-row"><legend><?= esc_html( $criterion ) ?></legend><div class="daw-ud-score-options" role="radiogroup" aria-label="<?= esc_attr( $criterion ) ?>"><?php for ( $score = 1; $score <= 5; $score++ ) : ?><label class="<?= $score === $selected_score ? 'is-selected' : '' ?>"><input type="radio" name="scores[<?= esc_attr( $key ) ?>]" value="<?= esc_attr( (string) $score ) ?>" <?= checked( $selected_score, $score, false ) ?> required /><span><?= esc_html( (string) $score ) ?></span></label><?php endfor; ?></div></fieldset>
+									<fieldset class="daw-hr-interview__choice-group daw-hr-interview__aspect-ratings">
+										<legend>Penilaian Aspek <b>*</b></legend>
+										<?php foreach ( $rating_criteria as $key => $criterion ) : $selected_rating = (string) ( $detail_ratings[ $key ] ?? '' ); ?>
+											<label class="daw-ud-rating-row"><?= esc_html( $criterion ) ?><select name="aspect_ratings[<?= esc_attr( $key ) ?>]" required><option value="">Pilih penilaian...</option><?php foreach ( Recruitment_Database::INTERVIEW_RATING_OPTIONS as $rating_option ) : ?><option value="<?= esc_attr( $rating_option ) ?>" <?= selected( $selected_rating, $rating_option, false ) ?>><?= esc_html( $rating_option ) ?></option><?php endforeach; ?></select></label>
 										<?php endforeach; ?>
-									</div>
+									</fieldset>
 									<div class="daw-ud-score-total"><span>Skor Total</span><strong><span data-score-total><?= esc_html( (string) $detail_score_total ) ?></span><small>/100</small></strong></div>
-									<label class="daw-ud-notes-field"><span>Nama Pewawancara <b>*</b></span><input type="text" name="interviewer" value="<?= esc_attr( $posted_interviewer ?: ( $selected_interview['interviewer'] ?: $selected_interview['scheduled_interviewer'] ) ) ?>" maxlength="100" required /></label>
-									<fieldset class="daw-ud-recommendation"><legend>Status Hasil Wawancara <b>*</b></legend><div><?php foreach ( [ 'Lolos Wawancara User', 'Tidak Lolos Wawancara User' ] as $selection_status ) : ?><label class="<?= $posted_selection_status === $selection_status || ( '' === $posted_selection_status && ( $selected_interview['selection_status'] ?? '' ) === $selection_status ) ? 'is-selected' : '' ?>"><input type="radio" name="selection_status" value="<?= esc_attr( $selection_status ) ?>" <?= checked( $posted_selection_status ?: ( $selected_interview['selection_status'] ?? '' ), $selection_status, false ) ?> required /><span><?= esc_html( $selection_status ) ?></span></label><?php endforeach; ?></div></fieldset>
-									<fieldset class="daw-ud-recommendation"><legend>Rekomendasi <b>*</b></legend><div><?php foreach ( [ 'Sangat Baik', 'Baik', 'Dipertimbangkan', 'Tidak Dilanjutkan' ] as $recommendation ) : ?><label class="<?= $posted_recommendation === $recommendation || ( '' === $posted_recommendation && ( $selected_interview['recommendation'] ?? '' ) === $recommendation ) ? 'is-selected' : '' ?>"><input type="radio" name="recommendation" value="<?= esc_attr( $recommendation ) ?>" <?= checked( $posted_recommendation ?: ( $selected_interview['recommendation'] ?? '' ), $recommendation, false ) ?> required /><span><?= esc_html( $recommendation ) ?></span></label><?php endforeach; ?></div></fieldset>
-									<label class="daw-ud-notes-field"><span>Catatan Wawancara</span><textarea name="interview_notes" rows="4" placeholder="Catat observasi dan kesan umum dari proses wawancara..."><?= esc_textarea( $posted_notes ?: ( $selected_interview['notes'] ?? '' ) ) ?></textarea></label>
-									<div class="daw-ud-form-actions"><a class="button" href="<?= esc_url( $view_url( 'interviews' ) ) ?>">Batal</a><button class="daw-ud-primary-button" type="submit">Simpan Hasil Wawancara</button></div>
+									<label>Nama Pewawancara <b>*</b><input type="text" name="interviewer" value="<?= esc_attr( $posted_interviewer ?: ( $selected_interview['interviewer'] ?: $selected_interview['scheduled_interviewer'] ) ) ?>" maxlength="100" required /></label>
+									<fieldset class="daw-ud-recommendation"><legend>Rekomendasi <b>*</b></legend><div><?php foreach ( [ 'Diterima', 'Dipertimbangkan', 'Tidak Diterima' ] as $recommendation ) : ?><label class="<?= $selected_recommendation === $recommendation ? 'is-selected' : '' ?>"><input type="radio" name="recommendation" value="<?= esc_attr( $recommendation ) ?>" <?= checked( $selected_recommendation, $recommendation, false ) ?> required /><span><?= esc_html( $recommendation ) ?></span></label><?php endforeach; ?></div></fieldset>
+									<label>Catatan Wawancara<textarea name="interview_notes" rows="4" maxlength="2000" placeholder="Catat observasi dan kesan umum dari proses wawancara..."><?= esc_textarea( $posted_notes ?: ( $selected_interview['notes'] ?? '' ) ) ?></textarea></label>
+									<div class="daw-ud-form-actions"><a class="button" href="<?= esc_url( $view_url( 'interviews' ) ) ?>">Batal</a><button class="daw-ud-primary-button" type="submit" <?= $recommendation_selected ? '' : 'disabled' ?>>Simpan Hasil</button></div>
 								</form>
 							<?php else : ?>
-								<section class="daw-ud-detail-panel daw-ud-result-panel"><div class="daw-ud-panel-heading"><div><h2>Hasil Wawancara User</h2><p>Penilaian telah disimpan<?php if ( $decision_locked ) : ?> · Terkunci oleh keputusan HR<?php else : ?> · Hanya baca<?php endif; ?></p></div><?php if ( ! $decision_locked ) : ?><a class="daw-ud-link" href="<?= esc_url( add_query_arg( [ 'view' => 'interview-detail', 'candidate_code' => $selected_interview['code'], 'edit' => '1' ], $page_url ) ) ?>">Edit Hasil</a><?php endif; ?></div><div class="daw-ud-saved-result"><div><small>Skor Total</small><strong><?= esc_html( $selected_interview['score'] ) ?><small>/100</small></strong></div><div class="daw-ud-result-meta"><div><small>Status</small><strong><?= esc_html( $selected_interview['selection_status'] ) ?></strong></div><div><small>Rekomendasi</small><strong><?= esc_html( $selected_interview['recommendation'] ?? '' ) ?></strong></div><div><small>Interviewer</small><strong><?= esc_html( $selected_interview['interviewer'] ?: $display_name ) ?></strong></div><div><small>Tgl Wawancara</small><strong><?= esc_html( $selected_interview['date'] ) ?></strong></div><div><small>Disimpan</small><strong><?= esc_html( $selected_interview['saved_at'] ?? '' ) ?></strong></div></div></div><h3>Penilaian per Aspek</h3><div class="daw-ud-readonly-ratings"><?php foreach ( $rating_criteria as $key => $criterion ) : $score = (int) ( $selected_interview['scores'][ $key ] ?? 0 ); ?><div><span><?= esc_html( $criterion ) ?></span><strong><?= esc_html( (string) $score ) ?>/5</strong></div><?php endforeach; ?></div><section class="daw-ud-saved-notes"><h3>Catatan Wawancara</h3><p><?= '' !== ( $selected_interview['notes'] ?? '' ) ? nl2br( esc_html( $selected_interview['notes'] ) ) : 'Tidak ada catatan.' ?></p></section></section>
+								<section class="daw-ud-detail-panel daw-ud-result-panel">
+									<div class="daw-ud-panel-heading">
+										<div><h2>Hasil Wawancara User</h2><p>Penilaian telah disimpan<?php if ( $decision_locked ) : ?> · Terkunci oleh keputusan HR<?php else : ?> · Hanya baca<?php endif; ?></p></div>
+										<?php if ( ! $decision_locked ) : ?><a class="daw-ud-link" href="<?= esc_url( add_query_arg( [ 'view' => 'interview-detail', 'candidate_code' => $selected_interview['code'], 'edit' => '1' ], $page_url ) ) ?>">Edit Hasil</a><?php endif; ?>
+									</div>
+									<div class="daw-ud-saved-result">
+										<div><small>Skor Wawancara User</small><strong><?= esc_html( $selected_interview['score'] ) ?><small>/100</small></strong></div>
+										<div class="daw-ud-result-meta">
+											<div><small>Status</small><strong><?= $decision_locked ? 'Keputusan akhir HR sudah ditetapkan' : 'Wawancara User selesai · menunggu keputusan akhir HR' ?></strong></div>
+											<div><small>Rekomendasi</small><strong><?= esc_html( $selected_interview['recommendation'] ?? '' ) ?></strong></div>
+											<div><small>Interviewer</small><strong><?= esc_html( $selected_interview['interviewer'] ?: $display_name ) ?></strong></div>
+											<div><small>Tgl Wawancara</small><strong><?= esc_html( $selected_interview['date'] ) ?></strong></div>
+											<div><small>Disimpan</small><strong><?= esc_html( $selected_interview['saved_at'] ?? '' ) ?></strong></div>
+										</div>
+									</div>
+									<h3>Penilaian per Aspek</h3>
+									<?php if ( ! empty( $selected_interview['aspect_ratings'] ) ) : ?>
+										<div class="daw-ud-readonly-ratings"><?php foreach ( $rating_criteria as $key => $criterion ) : ?><div><span><?= esc_html( $criterion ) ?></span><strong><?= esc_html( (string) ( $selected_interview['aspect_ratings'][ $key ] ?? '—' ) ) ?></strong></div><?php endforeach; ?></div>
+									<?php else : ?>
+										<p>Hasil ini berasal dari skala penilaian lama (1–5) dan tidak dikonversi agar makna penilaian tetap akurat.</p>
+									<?php endif; ?>
+									<section class="daw-ud-saved-notes"><h3>Catatan Wawancara</h3><p><?= '' !== ( $selected_interview['notes'] ?? '' ) ? nl2br( esc_html( $selected_interview['notes'] ) ) : 'Tidak ada catatan.' ?></p></section>
+								</section>
 							<?php endif; ?>
 						</section>
-						<aside class="daw-ud-profile-panel"><div class="daw-ud-profile-title"><span class="daw-ud-candidate-avatar"><?= esc_html( strtoupper( substr( preg_replace( '/[^A-Za-z]/', '', $selected_interview['name'] ), 0, 2 ) ) ) ?></span><div><strong><?= esc_html( $selected_interview['name'] ) ?></strong><small><?= esc_html( $selected_interview['code'] ) ?><br><?= esc_html( $selected_interview['position'] ) ?> · <?= esc_html( $selected_interview['department'] ) ?> · <?= esc_html( $selected_interview['branch'] ) ?> · <?= esc_html( $selected_interview['dealer'] ) ?></small></div></div>
+						<aside class="daw-ud-profile-panel"><div class="daw-ud-profile-title"><span class="daw-ud-candidate-avatar"><?php if ( '' !== $selected_profile_photo_url ) : ?><img class="daw-ud-candidate-avatar__photo" src="<?= esc_url( $selected_profile_photo_url ) ?>" alt="" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';"><?php endif; ?><span class="daw-ud-candidate-avatar__fallback" <?= '' !== $selected_profile_photo_url ? 'style="display:none;"' : '' ?> aria-hidden="true"><?= esc_html( $selected_candidate_initials ) ?></span></span><div><strong><?= esc_html( $selected_interview['name'] ) ?></strong><small><?= esc_html( $selected_interview['code'] ) ?><br><?= esc_html( $selected_interview['position'] ) ?> · <?= esc_html( $selected_interview['department'] ) ?> · <?= esc_html( $selected_interview['branch'] ) ?> · <?= esc_html( $selected_interview['dealer'] ) ?></small></div></div>
 								<h3>Data Diri</h3><dl class="daw-ud-profile-facts"><div><dt>Jenis Kelamin</dt><dd><?= esc_html( $profile['gender'] ) ?></dd></div><div><dt>Tempat/Tgl Lahir</dt><dd><?= esc_html( $profile['birth'] ) ?></dd></div><div><dt>Email</dt><dd><?= esc_html( $profile['email'] ) ?></dd></div><div><dt>Telepon</dt><dd><?= esc_html( $profile['phone'] ) ?></dd></div><div><dt>Kota</dt><dd><?= esc_html( $profile['city'] ) ?></dd></div></dl>
 								<h3>Pendidikan</h3><div class="daw-ud-profile-box"><strong><?= esc_html( $profile['education'][0] ) ?></strong><span><?= esc_html( $profile['education'][1] ) ?></span><small><?= esc_html( $profile['education'][2] ) ?></small></div>
-								<h3>Pengalaman Kerja</h3><?php if ( empty( $profile_experiences ) ) : ?><p>Data pengalaman belum tersedia.</p><?php endif; ?><?php foreach ( $profile_experiences as $experience ) : ?><div class="daw-ud-profile-box"><strong><?= esc_html( $experience[0] ?: 'Posisi' ) ?></strong><span><?= esc_html( $experience[1] ?: 'Perusahaan belum tersedia' ) ?></span><small><?= esc_html( $experience[2] ?: 'Periode belum tersedia' ) ?></small><p><?= esc_html( $experience[3] ) ?></p></div><?php endforeach; ?>
-								<h3>Hasil Psikotes</h3><?php
+								<?php if ( ! empty( $profile_experiences ) ) : ?>
+									<h3>Pengalaman Kerja</h3>
+									<?php foreach ( $profile_experiences as $experience ) : ?>
+										<div class="daw-ud-profile-box"><strong><?= esc_html( $experience[0] ?: 'Posisi' ) ?></strong><span><?= esc_html( $experience[1] ?: 'Perusahaan belum tersedia' ) ?></span><small><?= esc_html( $experience[2] ?: 'Periode belum tersedia' ) ?></small><p><?= esc_html( $experience[3] ) ?></p></div>
+									<?php endforeach; ?>
+								<?php endif; ?>
+								<?php
 								$aside_application_id = absint( $selected_interview['id'] ?? 0 );
 								$dept_offline_psikotes = is_array( $profile_details['offline_psychotest_by_application'][ (string) $aside_application_id ] ?? null ) ? $profile_details['offline_psychotest_by_application'][ (string) $aside_application_id ] : [];
 								$cand_aside_id = (int) ( $profile['profile_id'] ?? $profile['id'] ?? $selected_interview['code'] ?? 0 );
-								$can_view_psychotest_aside = current_user_can( 'manage_recruitment' ) || current_user_can( 'manage_options' );
 								$aside_psiko_breakdown = ( $can_view_psychotest_aside && $cand_aside_id > 0 && $aside_application_id > 0 ) ? ( new Recruitment_Database() )->get_candidate_psychotest_score_breakdown( $cand_aside_id, $aside_application_id ) : null;
 								$dept_psiko_score = '' !== (string) ( $selected_interview['psychotest_score'] ?? '' ) ? $selected_interview['psychotest_score'] : ( (string) ( $selected_department_profile['application']['psychotest_score'] ?? '' ) );
-								?><?php if ( ! $can_view_psychotest_aside ) : ?>
-									<p>Data hasil psikotes bersifat rahasia dan hanya dapat diakses oleh HR.</p>
-								<?php elseif ( ! empty( $aside_psiko_breakdown['has_data'] ) ) : ?>
+								?>
+								<?php if ( $can_view_psychotest_aside ) : ?>
+									<h3>Hasil Psikotes</h3>
+									<?php if ( ! empty( $aside_psiko_breakdown['has_data'] ) ) : ?>
 									<div class="daw-ud-profile-box" style="border-left:3px solid #059669;">
 										<strong>Skor Total: <?= esc_html( (string) $aside_psiko_breakdown['total_score'] ) ?></strong>
 										<span>Jawaban: <?= (int) $aside_psiko_breakdown['total_correct'] ?> Benar · <?= (int) $aside_psiko_breakdown['total_wrong'] ?> Salah (<?= (int) $aside_psiko_breakdown['accuracy'] ?>%)</span>
 										<span>IQ: <?= esc_html( (string) $aside_psiko_breakdown['score_iq'] ) ?> · DISC: <?= esc_html( (string) $aside_psiko_breakdown['disc_type'] ) ?></span>
 										<small style="color:<?= 'Disarankan' === $aside_psiko_breakdown['recommendation'] ? '#059669' : '#dc2626' ?>;font-weight:700;">Rekomendasi: <?= esc_html( (string) $aside_psiko_breakdown['recommendation'] ) ?></small>
 									</div>
-								<?php elseif ( ! empty( $dept_offline_psikotes ) || '' !== $dept_psiko_score ) : ?><div class="daw-ud-profile-box" style="border-left:3px solid #059669;"><strong>Skor Total: <?= esc_html( (string) ( $dept_offline_psikotes['score_total'] ?? $dept_psiko_score ) ) ?></strong><?php if ( ! empty( $dept_offline_psikotes['score_iq'] ) ) : ?><span>IQ: <?= esc_html( (string) $dept_offline_psikotes['score_iq'] ) ?></span><?php endif; ?><?php if ( ! empty( $dept_offline_psikotes['score_pauli'] ) ) : ?><span>Pauli: <?= esc_html( (string) $dept_offline_psikotes['score_pauli'] ) ?></span><?php endif; ?><?php if ( ! empty( $dept_offline_psikotes['score_disc'] ) ) : ?><span>DISC: <?= esc_html( (string) $dept_offline_psikotes['score_disc'] ) ?></span><?php endif; ?><?php if ( ! empty( $dept_offline_psikotes['recommendation'] ) ) : ?><small style="color:#059669;font-weight:700;">Rekomendasi: <?= esc_html( (string) $dept_offline_psikotes['recommendation'] ) ?></small><?php endif; ?></div><?php else : ?><p>Nilai psikotes belum tersedia.</p><?php endif; ?>
+									<?php elseif ( ! empty( $dept_offline_psikotes ) || '' !== $dept_psiko_score ) : ?><div class="daw-ud-profile-box" style="border-left:3px solid #059669;"><strong>Skor Total: <?= esc_html( (string) ( $dept_offline_psikotes['score_total'] ?? $dept_psiko_score ) ) ?></strong><?php if ( ! empty( $dept_offline_psikotes['score_iq'] ) ) : ?><span>IQ: <?= esc_html( (string) $dept_offline_psikotes['score_iq'] ) ?></span><?php endif; ?><?php if ( ! empty( $dept_offline_psikotes['score_pauli'] ) ) : ?><span>Pauli: <?= esc_html( (string) $dept_offline_psikotes['score_pauli'] ) ?></span><?php endif; ?><?php if ( ! empty( $dept_offline_psikotes['score_disc'] ) ) : ?><span>DISC: <?= esc_html( (string) $dept_offline_psikotes['score_disc'] ) ?></span><?php endif; ?><?php if ( ! empty( $dept_offline_psikotes['recommendation'] ) ) : ?><small style="color:#059669;font-weight:700;">Rekomendasi: <?= esc_html( (string) $dept_offline_psikotes['recommendation'] ) ?></small><?php endif; ?></div><?php else : ?><p>Nilai psikotes belum tersedia.</p><?php endif; ?>
+								<?php endif; ?>
 								<h3>Dokumen</h3><?php if ( empty( $profile_documents ) ) : ?><p>Metadata dokumen belum tersedia.</p><?php else : ?><div class="daw-ud-doc-list"><?php foreach ( $profile_documents as $document ) : ?><div><span class="dashicons dashicons-media-document" aria-hidden="true"></span><?= esc_html( $document ) ?><small>File privat pada profil kandidat</small></div><?php endforeach; ?></div><?php endif; ?>
 								<h3>Riwayat Seleksi</h3><?php if ( empty( $selected_department_profile['history'] ) ) : ?><p>Riwayat seleksi belum tersedia.</p><?php else : ?><ul class="daw-ud-selection-history"><?php foreach ( array_reverse( $selected_department_profile['history'] ) as $history ) : ?><li><span><?= esc_html( (string) ( $history['stage'] ?? '' ) ) ?></span><strong><?= esc_html( (string) ( $history['status'] ?? '' ) ) ?></strong></li><?php endforeach; ?></ul><?php endif; ?><div class="daw-ud-profile-callout">Direkomendasikan HR ke Departemen: <?= esc_html( $selected_interview['assigned_department'] ?: $department ) ?></div><a class="daw-ud-profile-action" href="<?= esc_url( add_query_arg( [ 'view' => 'profile', 'candidate_code' => $selected_interview['code'], 'return' => 'interview-detail' ], $page_url ) ) ?>">Lihat Profil Lengkap</a><a class="daw-ud-profile-action" href="<?= esc_url( $department_profile_pdf_url( (int) $selected_interview['code'] ) ) ?>">Download Profil Pelamar (PDF)</a>
 							</aside>
@@ -928,14 +1022,10 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 				<?php endif; ?>
 
 			<?php elseif ( 'applicants' === $view ) : ?>
-				<section class="daw-ud-intro"><h2>Data Pelamar</h2><p>Data kandidat yang telah diarahkan HR ke departemen Anda. Hanya kandidat yang secara eksplisit diarahkan oleh HR yang tampil di sini.</p></section>
 				<section class="daw-ud-stats daw-ud-stats--four daw-ud-applicant-stats"><article><span>Total Diarahkan</span><strong><?= esc_html( (string) count( $applicants ) ) ?></strong></article><article><span>Diterima</span><strong class="is-green"><?= esc_html( (string) $applicant_stats['accepted'] ) ?></strong></article><article><span>Ditolak</span><strong class="is-red"><?= esc_html( (string) $applicant_stats['rejected'] ) ?></strong></article><article><span>Sedang Proses</span><strong class="is-orange"><?= esc_html( (string) $applicant_stats['in_progress'] ) ?></strong></article></section>
 				<form class="daw-ud-search" method="get" action="<?= esc_url( admin_url( 'admin.php' ) ) ?>"><input type="hidden" name="page" value="daw-user-department" /><input type="hidden" name="view" value="applicants" /><label><span class="screen-reader-text">Cari pelamar</span><input type="search" name="search" value="<?= esc_attr( $search ) ?>" placeholder="Cari nama, kode, atau posisi..." /></label><button class="button" type="submit">Cari</button></form>
-				<div class="daw-ud-table-wrap"><table class="daw-ud-table"><thead><tr><th>Nama Pelamar</th><th>Posisi</th><th>Cabang / Lokasi</th><th>Tgl Masuk</th><th>Hasil HR</th><th>Nilai Psikotes</th><th>Hasil User</th><th>Status Final</th><th>Aksi</th></tr></thead><tbody><?php foreach ( $filtered_applicants as $applicant ) : ?><tr><td><strong><?= esc_html( $applicant['name'] ) ?></strong><small><?= esc_html( $applicant['code'] ) ?></small></td><td><?= esc_html( $applicant['position'] ) ?></td><td><?= esc_html( $applicant['branch'] ) ?></td><td><?= esc_html( $applicant['date'] ) ?></td><td><?= esc_html( $applicant['hr_result'] ) ?></td><td><strong style="color:#059669;"><?= esc_html( (string) ( $applicant['psychotest_score'] ?: '—' ) ) ?></strong></td><td><?= esc_html( $applicant['user_result'] ) ?></td><td><span class="daw-ud-status <?= esc_attr( sanitize_title( $applicant['status'] ) ) ?>"><?= esc_html( $applicant['status'] ) ?></span></td><td><a class="daw-ud-link" href="<?= esc_url( add_query_arg( [ 'view' => 'profile', 'candidate_code' => $applicant['code'], 'return' => 'applicants' ], $page_url ) ) ?>">Profil</a> | <a href="<?= esc_url( $department_profile_pdf_url( (int) $applicant['code'] ) ) ?>">Download PDF</a><?php if ( $applicant['candidate_id'] > 0 && $applicant['application_id'] > 0 && '' !== trim( (string) ( $applicant['psychotest_score'] ?? '' ) ) && (float) $applicant['psychotest_score'] > 0 ) : ?> | <a href="<?= esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=daw_download_assessment_report&candidate_id=' . $applicant['candidate_id'] . '&application_id=' . $applicant['application_id'] ), 'daw_download_assessment_report_' . $applicant['candidate_id'] ) ) ?>">Laporan Psikotes</a><?php endif; ?></td></tr><?php endforeach; ?><?php if ( empty( $filtered_applicants ) ) : ?><tr><td colspan="9" class="daw-ud-empty">Tidak ada pelamar yang cocok.</td></tr><?php endif; ?></tbody></table></div>
-				<p class="daw-ud-info"><span class="dashicons dashicons-info-outline" aria-hidden="true"></span>Data pelamar hanya mencakup kandidat yang secara eksplisit diarahkan oleh HR. Catatan internal HR dan detail psikotes rahasia tidak ditampilkan.</p>
-
+				<div class="daw-ud-table-wrap"><table class="daw-ud-table"><thead><tr><th>Nama Pelamar</th><th>Posisi</th><th>Cabang / Lokasi</th><th>Tgl Masuk</th><th>Hasil HR</th><?php if ( $can_view_psychotest ) : ?><th>Nilai Psikotes</th><?php endif; ?><th>Hasil User</th><th>Status Final</th><th>Aksi</th></tr></thead><tbody><?php foreach ( $filtered_applicants as $applicant ) : ?><tr><td><strong><?= esc_html( $applicant['name'] ) ?></strong><small><?= esc_html( $applicant['code'] ) ?></small></td><td><?= esc_html( $applicant['position'] ) ?></td><td><?= esc_html( $applicant['branch'] ) ?></td><td><?= esc_html( $applicant['date'] ) ?></td><td><?= esc_html( $applicant['hr_result'] ) ?></td><?php if ( $can_view_psychotest ) : ?><td><strong style="color:#059669;"><?= esc_html( (float) $applicant['psychotest_score'] > 0 ? (string) $applicant['psychotest_score'] : '—' ) ?></strong></td><?php endif; ?><td><?= esc_html( $applicant['user_result'] ) ?></td><td><span class="daw-ud-status <?= esc_attr( sanitize_title( $applicant['status'] ) ) ?>"><?= esc_html( $applicant['status'] ) ?></span></td><td><a class="daw-ud-link" href="<?= esc_url( add_query_arg( [ 'view' => 'profile', 'candidate_code' => $applicant['code'], 'return' => 'applicants' ], $page_url ) ) ?>">Profil</a> | <a href="<?= esc_url( $department_profile_pdf_url( (int) $applicant['code'] ) ) ?>">Download PDF</a><?php if ( $can_view_psychotest && $applicant['candidate_id'] > 0 && $applicant['application_id'] > 0 && (float) $applicant['psychotest_score'] > 0 ) : ?> | <a href="<?= esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=daw_download_assessment_report&candidate_id=' . $applicant['candidate_id'] . '&application_id=' . $applicant['application_id'] ), 'daw_download_assessment_report_' . $applicant['candidate_id'] ) ) ?>">Laporan Psikotes</a><?php endif; ?></td></tr><?php endforeach; ?><?php if ( empty( $filtered_applicants ) ) : ?><tr><td colspan="<?= esc_attr( $can_view_psychotest ? '9' : '8' ) ?>" class="daw-ud-empty">Tidak ada pelamar yang cocok.</td></tr><?php endif; ?></tbody></table></div>
 			<?php else : ?>
-				<section class="daw-ud-intro"><h2>Hasil Wawancara User</h2><p>Rekap penilaian user interview yang telah Anda kirimkan.</p></section>
 				<section class="daw-ud-stats daw-ud-stats--four daw-ud-result-stats"><article><span>Total Dinilai</span><strong><?= esc_html( (string) count( $results ) ) ?></strong></article><article><span>Direkomendasikan Terima</span><strong class="is-green"><?= esc_html( (string) $result_stats['recommended'] ) ?></strong></article><article><span>Diterima HR</span><strong class="is-green"><?= esc_html( (string) $result_stats['accepted'] ) ?></strong></article><article><span>Menunggu Keputusan</span><strong class="is-orange"><?= esc_html( (string) $result_stats['pending'] ) ?></strong></article></section>
 				<div class="daw-ud-table-wrap"><table class="daw-ud-table"><thead><tr><th>Kandidat</th><th>Posisi</th><th>Tgl Wawancara</th><th>Skor</th><th>Rekomendasi Anda</th><th>Keputusan Final HR</th></tr></thead><tbody><?php foreach ( $results as $result ) : ?><tr><td><strong><?= esc_html( $result['name'] ) ?></strong><small><?= esc_html( $result['code'] ) ?></small></td><td><?= esc_html( $result['position'] ) ?></td><td><?= esc_html( $result['date'] ) ?></td><td class="score-<?= (int) $result['score'] >= 75 ? 'good' : 'low' ?>"><?= esc_html( (string) $result['score'] ) ?></td><td><span class="daw-ud-status <?= esc_attr( sanitize_title( $result['recommendation'] ) ) ?>"><?= esc_html( $result['recommendation'] ) ?></span></td><td class="decision-<?= esc_attr( sanitize_title( $result['decision'] ) ) ?>"><?= esc_html( $result['decision'] ) ?></td></tr><?php endforeach; ?></tbody></table></div>
 			<?php endif; ?>

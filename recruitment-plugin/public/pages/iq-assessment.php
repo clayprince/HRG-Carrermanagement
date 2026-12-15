@@ -4,6 +4,14 @@ $application_id = recruitment_get_psychotest_application_id();
 $psychotest_home_args = $application_id > 0 ? [ 'application_id' => $application_id ] : [];
 $psychotest_home_url = recruitment_get_public_url( 'psychotest', $psychotest_home_args );
 $test_ready = ! empty( $view['ready'] ) && empty( $view['error'] );
+$remaining_seconds = $test_ready
+    ? max( 0, absint( $view['test']['deadline'] ?? 0 ) - time() )
+    : 0;
+$initial_timer = sprintf(
+    '%02d:%02d',
+    intdiv( $remaining_seconds, 60 ),
+    $remaining_seconds % 60
+);
 $questions = (array) ( $view['questions'] ?? [] );
 $question_count = count( $questions );
 $initial_question_index = 0;
@@ -24,7 +32,7 @@ foreach ( $questions as $question_index => $question ) {
             </a>
             <span class="daw-exam-bar__stage">Subtes <?= esc_html( (string) ( $view['test']['index'] + 1 ) ) ?> dari <?= esc_html( (string) $view['test']['count'] ) ?></span>
             <div class="daw-exam-bar__details">
-                <span class="daw-exam-bar__timer"><span aria-hidden="true">&#9711;</span> <time data-iq-timer aria-live="off">--:--</time></span>
+                <span class="daw-exam-bar__timer" aria-hidden="true"><span>&#9711;</span> <time data-iq-timer><?= esc_html( $initial_timer ) ?></time></span>
                 <span data-exam-question-counter>1 / <?= esc_html( (string) $question_count ) ?></span>
             </div>
         </header>
@@ -75,6 +83,11 @@ foreach ( $questions as $question_index => $question ) {
                                 <span><i aria-hidden="true"></i> Tes Kemampuan Intelektual</span>
                                 <p class="daw-iq-assessment__save-status" data-iq-save-status role="status">Jawaban disimpan otomatis.</p>
                             </div>
+                            <div class="daw-iq-assessment__timer" role="timer" aria-label="Sisa waktu subtes" aria-live="off">
+                                <span>SISA WAKTU SUBTES</span>
+                                <time data-iq-timer><?= esc_html( $initial_timer ) ?></time>
+                            </div>
+                            <p class="daw-iq-assessment__validation" data-iq-validation-warning role="alert" <?= empty( $view['validation_notice'] ) ? 'hidden' : '' ?>><?= esc_html( $view['validation_notice'] ?? '' ) ?></p>
                             <p class="daw-exam-card__instructions"><?= esc_html( $view['test']['instructions'] ) ?></p>
                             <nav class="daw-exam-navigator" aria-label="Navigator soal">
                                 <div class="daw-exam-navigator__heading">

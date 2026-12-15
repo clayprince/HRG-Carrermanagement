@@ -49,9 +49,11 @@ $personality_enabled = recruitment_is_psychotest_test_enabled( 'disc' ) && recru
 $assessment_database = new Recruitment_Database();
 $pauli_assessments = $assessment_database->get_pauli_assessment();
 $pauli_question_count = count( (array) ( $pauli_assessments[0]['questions'] ?? [] ) );
+$pauli_config = recruitment_get_pauli_config();
+$configured_pauli_duration = max( 5, absint( $pauli_config['duration_minutes'] ?? 60 ) );
 $pauli_duration = $assessment_database->has_error() || $pauli_question_count < 20
     ? 0
-    : 60;
+    : $configured_pauli_duration;
 $pauli_duration_label = $pauli_duration > 0
     ? $pauli_duration . ' menit'
     : 'Belum tersedia';
@@ -81,7 +83,9 @@ $tests = [
         'number' => '02',
         'title' => 'PAULI',
         'description' => 'Tes Ketelitian dan Konsentrasi Kerja',
-        'duration' => $pauli_duration > 0 ? '60 menit · ganti lajur tiap 3 menit' : $pauli_duration_label,
+        'duration' => $pauli_duration > 0
+            ? $pauli_duration . ' menit · ' . absint( $pauli_config['columns'] ?? 10 ) . ' kolom'
+            : $pauli_duration_label,
         'complete' => $pauli_complete,
         'active' => is_array( $pauli_state ) && 'active' === ( $pauli_state['status'] ?? '' ),
         'unlocked' => $iq_complete && $pauli_duration > 0,
@@ -130,7 +134,7 @@ $first_available_test = (string) ( $tests[0]['test'] ?? 'iq' );
                 <div class="daw-recruitment__psychotest-header-copy">
                     <span class="daw-recruitment__eyebrow daw-recruitment__eyebrow--red">TES PSIKOLOGI ONLINE</span>
                     <h1>Tes Psikologi</h1>
-                    <p>Kerjakan tes yang diaktifkan oleh HR. Tahap Kepribadian terdiri dari DISC dan PAPI Kostick; jawaban tersimpan saat Anda mengerjakannya.</p>
+                    <p>Kerjakan tes yang diaktifkan oleh HR. Label status pada setiap tes menunjukkan apakah tes sudah selesai, siap dimulai, atau masih menunggu tahap sebelumnya. Tahap Kepribadian terdiri dari DISC dan PAPI Kostick.</p>
                 </div>
                 <div class="daw-recruitment__psychotest-counter" aria-label="Progress tes psikologi">
                     <span class="daw-recruitment__muted-small"><?= esc_html( (string) $completed_count ) ?> / <?= esc_html( (string) $test_count ) ?></span>
@@ -167,8 +171,35 @@ $first_available_test = (string) ( $tests[0]['test'] ?? 'iq' );
                     $complete = $test['complete'];
                     $active = $test['active'];
                     $unlocked = $test['unlocked'];
-                    $status = $complete ? 'Selesai' : ( $active ? 'Sedang dikerjakan' : ( $unlocked ? 'Tersedia' : 'Menunggu tes sebelumnya' ) );
-                    $status_class = $complete ? 'complete' : ( $unlocked ? 'available' : 'locked' );
+                    if ( $complete ) {
+                        $status = 'Selesai';
+                        $status_class = 'complete';
+                        $status_detail = 'Tes ini sudah selesai dan tidak perlu dikerjakan kembali.';
+                    } elseif ( $active ) {
+                        $status = 'Sedang dikerjakan';
+                        $status_class = 'active';
+                        $status_detail = 'Pengerjaan sudah dimulai. Pilih Lanjutkan Tes untuk meneruskan.';
+                    } elseif ( ! $preparation_complete ) {
+                        $status = 'Persiapan diperlukan';
+                        $status_class = 'preparation';
+                        $status_detail = 'Selesaikan persiapan perangkat dan verifikasi identitas sebelum memulai tes.';
+                    } elseif ( $unlocked ) {
+                        $status = 'Siap dimulai';
+                        $status_class = 'available';
+                        $status_detail = 'Tes ini dapat dikerjakan sekarang. Pilih Mulai Tes untuk memulai.';
+                    } elseif ( 'pauli' === $test['test'] && 0 === $pauli_duration ) {
+                        $status = 'Belum tersedia';
+                        $status_class = 'locked';
+                        $status_detail = 'Bank soal Pauli belum siap. Hubungi HR untuk informasi lebih lanjut.';
+                    } elseif ( in_array( $test['test'], [ 'disc', 'papi' ], true ) && ! $personality_ready ) {
+                        $status = 'Belum tersedia';
+                        $status_class = 'locked';
+                        $status_detail = 'Bank soal kepribadian belum siap. Hubungi HR untuk informasi lebih lanjut.';
+                    } else {
+                        $status = 'Menunggu tahap sebelumnya';
+                        $status_class = 'locked';
+                        $status_detail = 'Selesaikan tes ' . ( 'pauli' === $test['test'] ? 'IQ' : 'Pauli' ) . ' terlebih dahulu untuk membuka tahap ini.';
+                    }
                     $test_arguments = 'psych-personality' === $test['screen'] ? [ 'test' => $test['test'] ] : [];
                     $test_arguments['application_id'] = $application_id;
                     if ( $preparation_complete ) {
@@ -185,9 +216,10 @@ $first_available_test = (string) ( $tests[0]['test'] ?? 'iq' );
                         <div class="daw-recruitment__psychotest-body">
                             <div class="daw-recruitment__psychotest-row">
                                 <h2><?= esc_html( $test['title'] ) ?></h2>
-                                <span class="daw-recruitment__tag daw-recruitment__psychotest-tag--<?= esc_attr( $status_class ) ?>"><?= esc_html( $status ) ?></span>
+                                <span class="daw-recruitment__tag daw-recruitment__psychotest-tag--<?= esc_attr( $status_class ) ?>" aria-label="<?= esc_attr( 'Status tes: ' . $status ) ?>"><?= esc_html( $status ) ?></span>
                             </div>
                             <p class="daw-recruitment__psychotest-description"><?= esc_html( $test['description'] ) ?></p>
+                            <p class="daw-recruitment__psychotest-status-detail"><?= esc_html( $status_detail ) ?></p>
                             <small><?= esc_html( $test['duration'] ) ?></small>
                         </div>
                         <?php if ( ! $complete && $unlocked && '' !== $test_url ) : ?>

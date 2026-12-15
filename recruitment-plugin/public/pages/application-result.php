@@ -28,6 +28,9 @@ $show_result_requested = isset( $_GET['show_result'] )
     && hash_equals( $result_event_key, $requested_result_event_key );
 $result_already_viewed = $application && $applicant && '' !== $result_event_key
     && recruitment_has_viewed_application_result( (string) $applicant['id'], (string) $application['id'], $result_event_key );
+$result_viewed_at = $application && $applicant && '' !== $result_event_key
+    ? recruitment_get_application_result_viewed_at( (string) $applicant['id'], (string) $application['id'], $result_event_key )
+    : 0;
 $is_final = is_array( $stage_announcement ) && ! empty( $stage_announcement['is_final'] );
 $is_accepted = $is_final && 'passed' === $stage_announcement['outcome'];
 $tracking_url = recruitment_get_public_url(
@@ -39,14 +42,37 @@ $tracking_url = recruitment_get_public_url(
         : []
 );
 $applied_at = $application ? strtotime( (string) ( $application['created_at'] ?? '' ) ) : false;
+$final_notification_sent = ! $is_final || recruitment_final_decision_email_is_sent(
+    (string) ( $application['id'] ?? '' ),
+    $result_event_key,
+    $is_accepted ? 'DITERIMA' : 'DITOLAK'
+);
+$final_notification_record = $is_final
+    ? recruitment_get_final_decision_email_record(
+        (string) ( $application['id'] ?? '' ),
+        $is_accepted ? 'DITERIMA' : 'DITOLAK',
+        $result_event_key
+    )
+    : null;
+$final_result_already_viewed = $final_notification_sent
+    && is_array( $final_notification_record )
+    && 0 < absint( $final_notification_record['sent_at'] )
+    && $result_viewed_at > absint( $final_notification_record['sent_at'] );
 
 $has_current_announcement = ! $database_error && $application && ( $is_final || is_array( $stage_announcement ) );
-if ( $has_current_announcement && ( ! $show_result_requested || $result_already_viewed ) ) {
+if ( $is_final && ! $final_notification_sent && $show_result_requested ) {
+    wp_safe_redirect( $tracking_url );
+    exit;
+}
+if ( $has_current_announcement && ( ! $show_result_requested || ( $is_final ? $final_result_already_viewed : $result_already_viewed ) ) ) {
     wp_safe_redirect( $tracking_url );
     exit;
 }
 $is_announcement = $has_current_announcement && $show_result_requested;
-if ( $is_announcement && ! recruitment_mark_application_result_viewed( (string) $applicant['id'], (string) $application['id'], $result_event_key ) ) {
+$viewed_at = $is_final && is_array( $final_notification_record )
+    ? max( time(), absint( $final_notification_record['sent_at'] ) + 1 )
+    : time();
+if ( $is_announcement && ! recruitment_mark_application_result_viewed( (string) $applicant['id'], (string) $application['id'], $result_event_key, $viewed_at ) ) {
     if ( recruitment_has_viewed_application_result( (string) $applicant['id'], (string) $application['id'], $result_event_key ) ) {
         wp_safe_redirect( $tracking_url );
         exit;

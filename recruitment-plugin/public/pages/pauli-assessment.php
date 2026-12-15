@@ -13,7 +13,7 @@ $psychotest_home_url = recruitment_get_public_url( 'psychotest', $psychotest_hom
                 <section class="daw-psych-test-card daw-pauli-assessment__message">
                     <div class="daw-psych-test-icon daw-psych-test-icon--success" aria-hidden="true">&#10003;</div>
                     <h1>Tes Pauli Selesai</h1>
-                    <p>Tes 60 menit selesai. Anda menjawab <?= esc_html( (string) $view['total_answered'] ) ?> soal dan memperoleh <?= esc_html( (string) $view['score'] ) ?> jawaban benar. Hasil tersimpan untuk ditinjau oleh tim HR.</p>
+                    <p>Tes <?= esc_html( (string) $view['duration_minutes'] ) ?> menit selesai. Anda menjawab <?= esc_html( (string) $view['total_answered'] ) ?> soal dan memperoleh <?= esc_html( (string) $view['score'] ) ?> jawaban benar. Hasil tersimpan untuk ditinjau oleh tim HR.</p>
                     <a class="daw-psych-test-button" href="<?= esc_url( $psychotest_home_url ) ?>">Kembali ke Daftar Tes</a>
                 </section>
             <?php elseif ( ! empty( $view['error'] ) ) : ?>
@@ -31,7 +31,6 @@ $psychotest_home_url = recruitment_get_public_url( 'psychotest', $psychotest_hom
             <?php else : ?>
                 <?php
                 $test = $view['test'];
-                $number_sequence = implode( ',', $test['numbers'] );
                 ?>
                 <?php require recruitment_get_plugin_path( 'public/components/psychotest-proctoring-watch.php' ); ?>
                 <section
@@ -39,10 +38,12 @@ $psychotest_home_url = recruitment_get_public_url( 'psychotest', $psychotest_hom
                     data-pauli-assessment
                     data-ajax-url="<?= esc_url( $view['ajax_url'] ) ?>"
                     data-save-nonce="<?= esc_attr( $view['nonce'] ) ?>"
+                    data-extend-nonce="<?= esc_attr( $view['extend_nonce'] ) ?>"
+                    data-load-nonce="<?= esc_attr( $view['load_nonce'] ) ?>"
                     data-segment="<?= esc_attr( (string) $test['segment'] ) ?>"
                     data-segment-deadline="<?= esc_attr( (string) $test['segment_deadline'] ) ?>"
                     data-deadline="<?= esc_attr( (string) $test['deadline'] ) ?>"
-                    data-number-sequence="<?= esc_attr( $number_sequence ) ?>"
+                    data-periods="<?= esc_attr( wp_json_encode( $view['periods'] ) ) ?>"
                     data-answer-width="<?= esc_attr( (string) $test['answer_width'] ) ?>"
                     data-cursor="<?= esc_attr( (string) $test['cursor'] ) ?>"
                     data-correct="<?= esc_attr( (string) $test['correct'] ) ?>"
@@ -50,12 +51,12 @@ $psychotest_home_url = recruitment_get_public_url( 'psychotest', $psychotest_hom
                 >
                     <header class="daw-pauli-assessment__header">
                         <div>
-                            <span class="daw-recruitment__eyebrow daw-recruitment__eyebrow--red">TES PAULI · LAJUR <?= esc_html( (string) ( $test['segment'] + 1 ) ) ?> DARI <?= esc_html( (string) $test['segment_count'] ) ?></span>
+                            <span class="daw-recruitment__eyebrow daw-recruitment__eyebrow--red" data-pauli-period-label>TES PAULI · PERIODE REKAP <?= esc_html( (string) ( $test['segment'] + 1 ) ) ?> DARI <?= esc_html( (string) $test['segment_count'] ) ?></span>
                             <h1>Tes Koran Pauli</h1>
-                            <p>Jumlahkan dua angka yang berurutan. Anda boleh memasukkan angka satuan atau hasil penjumlahan penuh.</p>
+                            <p>Jumlahkan dua angka yang berurutan. Soal hanya berganti setelah jawaban dikonfirmasi; Anda boleh memasukkan angka satuan atau hasil penjumlahan penuh.</p>
                         </div>
                         <div class="daw-pauli-assessment__timers">
-                            <div><span>PINDAH LAJUR</span><time data-pauli-segment-timer>--:--</time></div>
+                            <div><span>PERIODE REKAP</span><time data-pauli-segment-timer>--:--</time></div>
                             <div><span>SISA WAKTU</span><time data-pauli-total-timer>--:--</time></div>
                         </div>
                     </header>
@@ -66,7 +67,7 @@ $psychotest_home_url = recruitment_get_public_url( 'psychotest', $psychotest_hom
                         <div><span>Total</span><strong data-pauli-answered><?= esc_html( (string) $test['answered'] ) ?></strong></div>
                     </div>
 
-                    <p class="daw-pauli-live__instruction"><strong>Rentang lajur ini: <?= esc_html( (string) $test['number_minimum'] ) ?>–<?= esc_html( (string) $test['number_maximum'] ) ?>.</strong> Contoh: 5 + 7 = 12. Jawab 12 atau cukup 2; keduanya diterima.</p>
+                    <p class="daw-pauli-live__instruction"><strong>Rentang angka periode ini: <?= esc_html( (string) $test['number_minimum'] ) ?>–<?= esc_html( (string) $test['number_maximum'] ) ?>.</strong> Contoh: 5 + 7 = 12. Jawab 12 atau cukup 2; keduanya diterima. Gunakan tombol sebelumnya untuk memperbaiki jawaban terakhir.</p>
                     <p class="daw-pauli-assessment__save-status" role="status" data-pauli-save-status>Jawaban disimpan otomatis.</p>
 
                     <form class="daw-pauli-live__form" data-pauli-assessment-form autocomplete="off">
@@ -90,10 +91,11 @@ $psychotest_home_url = recruitment_get_public_url( 'psychotest', $psychotest_hom
                             <button type="button" data-pauli-key="0">0</button>
                             <button type="button" class="is-confirm" data-pauli-confirm aria-label="Konfirmasi jawaban">&check;</button>
                         </div>
+                        <button type="button" class="daw-pauli-live__back" data-pauli-previous-question disabled>&larr; Soal sebelumnya</button>
                     </form>
                     <footer class="daw-pauli-live__footer">
-                        <span>Lajur berikutnya terbuka otomatis saat aba-aba.</span>
-                        <strong><?= esc_html( (string) ( $test['segment'] + 1 ) ) ?> / <?= esc_html( (string) $test['segment_count'] ) ?> lajur</strong>
+                        <span>Anda dapat terus menjawab tanpa batas jumlah pasangan. Periode rekap berganti tiap 3 menit; tes berakhir saat waktu total habis.</span>
+                        <strong data-pauli-period-count><?= esc_html( (string) ( $test['segment'] + 1 ) ) ?> / <?= esc_html( (string) $test['segment_count'] ) ?> periode</strong>
                     </footer>
                 </section>
             <?php endif; ?>

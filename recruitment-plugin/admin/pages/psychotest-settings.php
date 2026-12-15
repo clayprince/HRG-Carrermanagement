@@ -21,11 +21,11 @@ $global_defaults = [
     'instructions' => '',
 ];
 $test_defaults = [
-    'iq' => [ 'name' => 'IQ', 'duration' => 20, 'question_count' => 10, 'passing_score' => 70, 'active' => true, 'shuffle' => true ],
+    'iq' => [ 'name' => 'IQ', 'duration' => 20, 'question_count' => 4, 'passing_score' => 70, 'active' => true, 'shuffle' => true ],
     'pauli' => [ 'name' => 'PAULI', 'duration' => 60, 'question_count' => 10, 'passing_score' => 0, 'active' => true, 'shuffle' => false ],
     'personality' => [ 'name' => 'KEPRIBADIAN', 'duration' => 15, 'question_count' => 30, 'passing_score' => 0, 'active' => true, 'shuffle' => true ],
-    'disc' => [ 'name' => 'DISC', 'duration' => 10, 'question_count' => 5, 'passing_score' => 0, 'active' => true, 'shuffle' => true ],
-    'papi' => [ 'name' => 'PAPI KOSTICK', 'duration' => 10, 'question_count' => 8, 'passing_score' => 0, 'active' => true, 'shuffle' => true ],
+    'disc' => [ 'name' => 'DISC', 'duration' => 10, 'question_count' => 24, 'passing_score' => 0, 'active' => true, 'shuffle' => true ],
+    'papi' => [ 'name' => 'PAPI KOSTICK', 'duration' => 10, 'question_count' => 90, 'passing_score' => 0, 'active' => true, 'shuffle' => true ],
 ];
 $global_settings = wp_parse_args( (array) get_option( 'recruitment_psychotest_settings', [] ), $global_defaults );
 $global_settings = recruitment_sync_psychotest_closing( $global_settings );
@@ -33,11 +33,18 @@ $global_settings = recruitment_sync_psychotest_closing( $global_settings );
 $pauli_config = function_exists( 'recruitment_get_pauli_config' )
     ? recruitment_get_pauli_config()
     : [ 'duration_minutes' => 60, 'columns' => 10, 'numbers_per_column' => 50, 'interval_seconds' => 60, 'randomize' => true ];
+$pauli_config['duration_minutes'] = max( 5, absint( $pauli_config['duration_minutes'] ?? 60 ) );
+$pauli_config['columns'] = intdiv( $pauli_config['duration_minutes'] + 2, 3 );
+$pauli_config['interval_seconds'] = 180;
 
 $test_settings = (array) get_option( 'recruitment_psychotest_tests', [] );
 foreach ( $test_defaults as $test_key => $defaults ) {
     $test_settings[ $test_key ] = wp_parse_args( (array) ( $test_settings[ $test_key ] ?? [] ), $defaults );
 }
+$test_settings['disc']['question_count'] = 24;
+$test_settings['disc']['shuffle'] = true;
+$test_settings['papi']['question_count'] = 90;
+$test_settings['papi']['shuffle'] = true;
 $test_settings['pauli']['duration'] = $pauli_config['duration_minutes'];
 $test_settings['pauli']['question_count'] = $pauli_config['columns'];
 
@@ -48,7 +55,7 @@ if ( ! isset( $test_settings[ $selected_test ] ) ) {
 $notice = '';
 $admin_user = wp_get_current_user();
 $hr_identity = recruitment_get_current_hr_identity();
-$logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
+
 $proctoring_settings = new Recruitment_Psychotest_Proctoring();
 $violation_config = $proctoring_settings->get_violation_config();
 
@@ -100,11 +107,13 @@ if ( 'POST' === $_SERVER['REQUEST_METHOD'] && isset( $_POST['psychotest_settings
         $test_key = sanitize_key( $_POST['test_key'] ?? '' );
         if ( 'pauli' === $test_key ) {
             $pauli_posted = isset( $_POST['pauli_config'] ) && is_array( $_POST['pauli_config'] ) ? wp_unslash( $_POST['pauli_config'] ) : [];
+            $duration_minutes = max( 5, absint( $pauli_posted['duration_minutes'] ?? 60 ) );
+            $columns = intdiv( $duration_minutes + 2, 3 );
             $pauli_config = [
-                'duration_minutes' => max( 5, absint( $pauli_posted['duration_minutes'] ?? 60 ) ),
-                'columns' => max( 1, absint( $pauli_posted['columns'] ?? 10 ) ),
-                'numbers_per_column' => max( 10, absint( $pauli_posted['numbers_per_column'] ?? 50 ) ),
-                'interval_seconds' => max( 5, absint( $pauli_posted['interval_seconds'] ?? 60 ) ),
+                'duration_minutes' => $duration_minutes,
+                'columns' => $columns,
+                'numbers_per_column' => min( 60, max( 10, absint( $pauli_posted['numbers_per_column'] ?? 50 ) ) ),
+                'interval_seconds' => 180,
                 'randomize' => ! empty( $pauli_posted['randomize'] ),
             ];
             update_option( 'recruitment_psychotest_pauli_config', $pauli_config );
@@ -121,11 +130,11 @@ if ( 'POST' === $_SERVER['REQUEST_METHOD'] && isset( $_POST['psychotest_settings
             $posted = isset( $_POST['test_settings'] ) && is_array( $_POST['test_settings'] ) ? wp_unslash( $_POST['test_settings'] ) : [];
             $test_settings[ $test_key ] = array_merge( $test_settings[ $test_key ], [
                 'duration' => max( 1, absint( $posted['duration'] ?? 1 ) ),
-                'question_count' => max( 1, absint( $posted['question_count'] ?? 1 ) ),
+                'question_count' => 'disc' === $test_key ? 24 : ( 'papi' === $test_key ? 90 : max( 1, absint( $posted['question_count'] ?? 1 ) ) ),
                 'passing_score' => min( 100, max( 0, absint( $posted['passing_score'] ?? 0 ) ) ),
                 'camera_required' => ! empty( $posted['camera_required'] ),
                 'active' => ! empty( $posted['active'] ),
-                'shuffle' => ! empty( $posted['shuffle'] ),
+                'shuffle' => in_array( $test_key, [ 'disc', 'papi' ], true ) || ! empty( $posted['shuffle'] ),
             ] );
             update_option( 'recruitment_psychotest_tests', $test_settings );
             $notice = 'Konfigurasi tes ' . esc_html( $test_settings[ $test_key ]['name'] ) . ' berhasil disimpan.';
@@ -204,10 +213,7 @@ $test_order = [ 'iq', 'pauli', 'personality', 'disc', 'papi' ];
 $is_online = 'online' === $global_settings['mode'];
 ?>
 <div class="wrap daw-psychotest-settings" data-psychotest-settings>
-    <header class="daw-psychotest-settings__header">
-        <p class="daw-psychotest-settings__breadcrumb">DAW Admin <span>/</span> Setting Psikotes</p>
-        <div class="daw-psychotest-settings__heading"><div><h1>Setting Psikotes</h1><p>Kelola jadwal, persyaratan, dan konfigurasi setiap tes.</p></div><div class="daw-psychotest-settings__header-account"><span class="daw-psychotest-settings__avatar" aria-hidden="true"><?= esc_html( $hr_identity['avatar'] ) ?></span><span><strong><?= esc_html( $hr_identity['name'] ) ?></strong><small><?= esc_html( $hr_identity['email'] ) ?></small></span><?= $logout_form ?></div></div>
-    </header>
+    <?php require recruitment_get_plugin_path( 'admin/components/header.php' ); ?>
     <?php if ( $notice ) : ?><?= recruitment_render_notice_popup( [ [ 'type' => 'success', 'title' => 'Setting Psikotes', 'message' => (string) $notice ] ] ) ?><?php endif; ?>
 
     <!-- 1. Global Session / Schedule Settings -->
@@ -414,7 +420,7 @@ $is_online = 'online' === $global_settings['mode'];
             <div class="daw-psychotest-settings__panel-heading">
                 <div>
                     <h2 id="psychotest-test-title"><?= esc_html( $selected_config['name'] ) ?></h2>
-                    <p><?= 'pauli' === $selected_test ? 'Atur durasi kolom, jumlah angka, dan interval perpindahan tes Pauli.' : 'Atur durasi, jumlah soal, nilai lulus, dan perilaku tes.' ?></p>
+                    <p><?= 'pauli' === $selected_test ? 'Atur durasi tes Pauli. Tahap berganti otomatis setiap 3 menit.' : 'Atur durasi, jumlah soal, nilai lulus, dan perilaku tes.' ?></p>
                 </div>
                 <?php if ( 'pauli' !== $selected_test ) : ?>
                     <a class="button" href="<?= esc_url( add_query_arg( [ 'page' => 'recruitment-question-bank', 'test' => $selected_test ], admin_url( 'admin.php' ) ) ) ?>">Bank Soal</a>
@@ -442,28 +448,27 @@ $is_online = 'online' === $global_settings['mode'];
                                 </select>
                             </div>
                             <div>
-                                <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px;">Jumlah kolom</label>
-                                <select name="pauli_config[columns]" id="pauli-columns-select" style="width:100%;height:40px;border-radius:6px;border:1px solid #cbd5e1;padding:6px 12px;font-size:13px;">
-                                    <?php foreach ( [ 5 => '5 kolom', 10 => '10 kolom', 15 => '15 kolom', 20 => '20 kolom' ] as $c_val => $c_lbl ) : ?>
+                                <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px;">Periode rekap (3 menit)</label>
+                                <select id="pauli-columns-select" disabled style="width:100%;height:40px;border-radius:6px;border:1px solid #cbd5e1;padding:6px 12px;font-size:13px;">
+                                    <?php foreach ( [ 5 => '5 periode', 10 => '10 periode', 15 => '15 periode', 20 => '20 periode' ] as $c_val => $c_lbl ) : ?>
                                         <option value="<?= esc_attr( $c_val ) ?>" <?= selected( (int) $pauli_config['columns'], $c_val, false ) ?>><?= esc_html( $c_lbl ) ?></option>
                                     <?php endforeach; ?>
                                 </select>
                             </div>
                             <div>
-                                <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px;">Jumlah angka per kolom</label>
+                                <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px;">Pasangan angka per batch awal</label>
                                 <select name="pauli_config[numbers_per_column]" id="pauli-numbers-select" style="width:100%;height:40px;border-radius:6px;border:1px solid #cbd5e1;padding:6px 12px;font-size:13px;">
-                                    <?php foreach ( [ 20 => '20 angka', 25 => '25 angka', 30 => '30 angka', 40 => '40 angka', 50 => '50 angka', 60 => '60 angka' ] as $n_val => $n_lbl ) : ?>
+                                    <?php foreach ( [ 20 => '20 pasangan', 25 => '25 pasangan', 30 => '30 pasangan', 40 => '40 pasangan', 50 => '50 pasangan', 60 => '60 pasangan' ] as $n_val => $n_lbl ) : ?>
                                         <option value="<?= esc_attr( $n_val ) ?>" <?= selected( (int) $pauli_config['numbers_per_column'], $n_val, false ) ?>><?= esc_html( $n_lbl ) ?></option>
                                     <?php endforeach; ?>
                                 </select>
+                                <small style="display:block;margin-top:6px;color:#64748b;">Ini hanya ukuran batch awal, bukan batas pengerjaan. Soal akan ditambahkan otomatis selama waktu tes berjalan.</small>
                             </div>
                             <div>
-                                <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px;">Interval perpindahan (detik)</label>
-                                <select name="pauli_config[interval_seconds]" id="pauli-interval-select" style="width:100%;height:40px;border-radius:6px;border:1px solid #cbd5e1;padding:6px 12px;font-size:13px;">
-                                    <?php foreach ( [ 15 => '15 detik', 30 => '30 detik', 45 => '45 detik', 60 => '60 detik' ] as $i_val => $i_lbl ) : ?>
-                                        <option value="<?= esc_attr( $i_val ) ?>" <?= selected( (int) $pauli_config['interval_seconds'], $i_val, false ) ?>><?= esc_html( $i_lbl ) ?></option>
-                                    <?php endforeach; ?>
-                                </select>
+                                <span style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px;">Waktu per periode rekap</span>
+                                <div id="pauli-interval-preview" style="display:flex;align-items:center;width:100%;height:40px;border-radius:6px;border:1px solid #cbd5e1;padding:6px 12px;font-size:13px;background:#f8fafc;color:#334155;">
+                                    3 menit
+                                </div>
                             </div>
                         </div>
 
@@ -482,19 +487,19 @@ $is_online = 'online' === $global_settings['mode'];
                                     <strong id="summary-durasi" style="font-size:16px;color:#0f172a;"><?= esc_html( (string) $pauli_config['duration_minutes'] ) ?> menit</strong>
                                 </div>
                                 <div>
-                                    <span style="font-size:11px;color:#64748b;display:block;">Jumlah kolom</span>
+                                    <span style="font-size:11px;color:#64748b;display:block;">Periode rekap</span>
                                     <strong id="summary-kolom" style="font-size:16px;color:#0f172a;"><?= esc_html( (string) $pauli_config['columns'] ) ?></strong>
                                 </div>
                                 <div>
-                                    <span style="font-size:11px;color:#64748b;display:block;">Angka per kolom</span>
+                                    <span style="font-size:11px;color:#64748b;display:block;">Pasangan per batch</span>
                                     <strong id="summary-angka" style="font-size:16px;color:#0f172a;"><?= esc_html( (string) $pauli_config['numbers_per_column'] ) ?></strong>
                                 </div>
                                 <div>
                                     <span style="font-size:11px;color:#64748b;display:block;">Interval</span>
-                                    <strong id="summary-interval" style="font-size:16px;color:#0f172a;"><?= esc_html( (string) $pauli_config['interval_seconds'] ) ?> detik</strong>
+                                    <strong id="summary-interval" style="font-size:16px;color:#0f172a;">3 menit</strong>
                                 </div>
                                 <div style="grid-column: 1 / -1;border-top:1px dashed #cbd5e1;padding-top:8px;font-size:12px;color:#64748b;">
-                                    Randomisasi: <strong id="summary-random" style="color:#0f172a;"><?= ! empty( $pauli_config['randomize'] ) ? 'Aktif' : 'Nonaktif' ?></strong>
+                                    Rekap berganti tiap 3 menit; peserta dapat terus mengerjakan tanpa batas pasangan hingga waktu tes total habis. Periode terakhir dapat lebih singkat. Randomisasi: <strong id="summary-random" style="color:#0f172a;"><?= ! empty( $pauli_config['randomize'] ) ? 'Aktif' : 'Nonaktif' ?></strong>
                                 </div>
                             </div>
                         </div>
@@ -506,8 +511,14 @@ $is_online = 'online' === $global_settings['mode'];
                             <input type="number" min="1" name="test_settings[duration]" value="<?= esc_attr( (string) $selected_config['duration'] ) ?>" required>
                         </label>
                         <label class="daw-psychotest-settings__field">
-                            <span>Jumlah Soal</span>
-                            <input type="number" min="1" name="test_settings[question_count]" value="<?= esc_attr( (string) $selected_config['question_count'] ) ?>" required>
+                            <span><?= in_array( $selected_test, [ 'disc', 'papi' ], true ) ? 'Jumlah Soal Tetap' : 'Jumlah Soal' ?></span>
+                            <?php if ( 'disc' === $selected_test ) : ?>
+                                <span class="description">24 nomor DISC; urutan soal diacak untuk setiap sesi.</span>
+                            <?php elseif ( 'papi' === $selected_test ) : ?>
+                                <span class="description">90 pasangan pernyataan; urutan soal diacak untuk setiap sesi.</span>
+                            <?php else : ?>
+                                <input type="number" min="1" name="test_settings[question_count]" value="<?= esc_attr( (string) $selected_config['question_count'] ) ?>" required>
+                            <?php endif; ?>
                         </label>
                         <label class="daw-psychotest-settings__field">
                             <span>Nilai Lulus (%)</span>
@@ -537,7 +548,7 @@ $is_online = 'online' === $global_settings['mode'];
                             <dd><?= esc_html( (string) ( 'pauli' === $selected_test ? $pauli_config['duration_minutes'] : $selected_config['duration'] ) ) ?> menit</dd>
                         </div>
                         <div>
-                            <dt><?= 'pauli' === $selected_test ? 'Kolom' : 'Soal' ?></dt>
+                            <dt><?= 'pauli' === $selected_test ? 'Tahap' : 'Soal' ?></dt>
                             <dd><?= esc_html( (string) ( 'pauli' === $selected_test ? $pauli_config['columns'] . ' kolom' : $selected_config['question_count'] . ' soal' ) ) ?></dd>
                         </div>
                         <?php if ( 'pauli' !== $selected_test ) : ?>
@@ -601,28 +612,29 @@ document.addEventListener('DOMContentLoaded', function() {
     const pauliDur = document.getElementById('pauli-duration-select');
     const pauliCol = document.getElementById('pauli-columns-select');
     const pauliNum = document.getElementById('pauli-numbers-select');
-    const pauliInt = document.getElementById('pauli-interval-select');
     const pauliRnd = document.getElementById('pauli-random-check');
 
-    if (pauliDur && pauliCol && pauliNum && pauliInt && pauliRnd) {
+    if (pauliDur && pauliCol && pauliNum && pauliRnd) {
         function updatePauliSummary() {
             const sumDur = document.getElementById('summary-durasi');
             const sumCol = document.getElementById('summary-kolom');
             const sumNum = document.getElementById('summary-angka');
             const sumInt = document.getElementById('summary-interval');
+            const intervalPreview = document.getElementById('pauli-interval-preview');
             const sumRnd = document.getElementById('summary-random');
-
+            const columnCount = Math.ceil(Number(pauliDur.value) / 3);
+            pauliCol.value = String(columnCount);
             if (sumDur) sumDur.textContent = pauliDur.value + ' menit';
             if (sumCol) sumCol.textContent = pauliCol.value;
             if (sumNum) sumNum.textContent = pauliNum.value;
-            if (sumInt) sumInt.textContent = pauliInt.value + ' detik';
+            if (sumInt) sumInt.textContent = '3 menit';
+            if (intervalPreview) intervalPreview.textContent = '3 menit';
             if (sumRnd) sumRnd.textContent = pauliRnd.checked ? 'Aktif' : 'Nonaktif';
         }
 
         pauliDur.addEventListener('change', updatePauliSummary);
         pauliCol.addEventListener('change', updatePauliSummary);
         pauliNum.addEventListener('change', updatePauliSummary);
-        pauliInt.addEventListener('change', updatePauliSummary);
         pauliRnd.addEventListener('change', updatePauliSummary);
     }
 });

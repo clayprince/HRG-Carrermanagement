@@ -9,6 +9,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * TIKI (IQ), WPA (DISC), and WBA (PAPI Kostick) assessment reports.
  */
 class Recruitment_Psychotest_Scoring_Service {
+    private const PAULI_GROUP_SIZE = 50;
 
     /**
      * Standard 24-item Indonesian DISC scoring key.
@@ -1034,9 +1035,7 @@ class Recruitment_Psychotest_Scoring_Service {
     }
 
     /**
-     * Evaluate Pauli / Kraepelin test column responses using HR workbook metrics:
-     * Jumlah, Rata-Rata (LQ), Tinggi, Tempat Puncak, Simpangan (moving-3-period), Salah (S / %),
-     * Dibetulkan, Kecepatan, Ketelitian, Kestabilan, and Daya Tahan.
+     * Evaluate Pauli / Kraepelin test column responses using the HR workbook metrics.
      *
      * @param array<int, array<string, mixed>> $columns
      * @param string $completed_at
@@ -1049,7 +1048,12 @@ class Recruitment_Psychotest_Scoring_Service {
                 'completed_at'     => $completed_at,
                 'column_count'     => 0,
                 'column_totals'    => [],
+                'pauli_matrix'     => [],
+                'trend_values'     => [],
+                'period_deviations' => [],
                 'jumlah'           => 0,
+                'raw_total'        => 0,
+                'carryover_enabled' => false,
                 'total_correct'    => 0,
                 'rata_rata'        => 0.0,
                 'tinggi'           => 0,
@@ -1059,6 +1063,7 @@ class Recruitment_Psychotest_Scoring_Service {
                 'simpangan'        => 0.0,
                 'salah_count'      => 0,
                 'salah_pct'        => 0.0,
+                'corrections_known' => false,
                 'dibetulkan_count' => 0,
                 'dibetulkan_pct'   => 0.0,
                 'trend_slope'      => 0.0,
@@ -1079,9 +1084,26 @@ class Recruitment_Psychotest_Scoring_Service {
         );
 
         $column_totals = [];
+        $pauli_matrix = [
+            [ 'label' => '1', 'values' => [] ],
+            [ 'label' => '2', 'values' => [] ],
+            [ 'label' => '3', 'values' => [] ],
+            [ 'label' => 'Total', 'values' => [] ],
+        ];
         $jumlah        = 0;
+        $raw_total     = 0;
         $total_correct = 0;
         $salah_count   = 0;
+        $carryover     = 0;
+        $corrections_known = ! empty( $columns );
+        $dibetulkan_count = 0;
+        $carry_enabled = ! empty( $columns )
+            && count(
+                array_filter(
+                    $columns,
+                    static fn ( array $column ): bool => 180 === (int) ( $column['period_seconds'] ?? 0 )
+                )
+            ) === count( $columns );
         $peak_col      = 1;
         $peak_val      = -1;
         $min_col       = 1;
@@ -1092,25 +1114,48 @@ class Recruitment_Psychotest_Scoring_Service {
             $answered = (int) ( $col['total_answered'] ?? 0 );
             $correct  = (int) ( $col['total_correct'] ?? (int) round( (float) ( $col['score'] ?? 0 ) ) );
             $wrong    = (int) ( $col['total_wrong'] ?? max( 0, $answered - $correct ) );
-            $worked   = $answered > 0 ? $answered : $correct;
+            $raw_worked = $answered > 0 ? $answered : $correct;
+            $carry_in = $carryover;
+            $kurun1 = $carry_in > 0
+                ? min( $raw_worked, self::PAULI_GROUP_SIZE - $carry_in )
+                : 0;
+            $remaining = $raw_worked - $kurun1;
+            $kurun3 = $remaining > 0
+                ? ( ( $remaining % self::PAULI_GROUP_SIZE ) ?: self::PAULI_GROUP_SIZE )
+                : 0;
+            $kurun2 = $remaining - $kurun3;
+            $carryover = ( $carry_in + $raw_worked ) % self::PAULI_GROUP_SIZE;
 
             $column_totals[] = [
                 'column'   => $col_num,
-                'worked'   => $worked,
+                'worked'   => $raw_worked,
+                'actual'   => $raw_worked,
+                'carryover' => $carry_in,
+                'kurun1'   => $kurun1,
+                'kurun2'   => $kurun2,
+                'kurun3'   => $kurun3,
                 'correct'  => $correct,
                 'wrong'    => $wrong,
             ];
+            $pauli_matrix[0]['values'][] = $kurun1;
+            $pauli_matrix[1]['values'][] = $kurun2;
+            $pauli_matrix[2]['values'][] = $kurun3;
+            $pauli_matrix[3]['values'][] = $raw_worked;
 
-            $jumlah        += $worked;
+            $jumlah        += $raw_worked;
+            $raw_total     += $raw_worked;
             $total_correct += $correct;
             $salah_count   += $wrong;
+            $corrections_known = $corrections_known
+                && true === ( $col['corrections_known'] ?? false );
+            $dibetulkan_count += max( 0, (int) ( $col['corrected_count'] ?? 0 ) );
 
-            if ( $worked > $peak_val ) {
-                $peak_val = $worked;
+            if ( $raw_worked > $peak_val ) {
+                $peak_val = $raw_worked;
                 $peak_col = $col_num;
             }
-            if ( $worked < $min_val ) {
-                $min_val = $worked;
+            if ( $raw_worked < $min_val ) {
+                $min_val = $raw_worked;
                 $min_col = $col_num;
             }
         }
@@ -1118,25 +1163,73 @@ class Recruitment_Psychotest_Scoring_Service {
         $col_count = count( $column_totals );
         $rata_rata = $col_count > 0 ? round( $jumlah / $col_count, 2 ) : 0.0;
         $tinggi    = $col_count > 0 ? max( 0, $peak_val - $min_val ) : 0;
-        $salah_pct = $jumlah > 0 ? round( ( $salah_count / $jumlah ) * 100, 2 ) : 0.0;
+        $salah_pct = round( $salah_count * 0.25, 2 );
+        $dibetulkan_pct = $corrections_known ? round( $dibetulkan_count * 0.25, 2 ) : 0.0;
 
-        // Moving-3-period Simpangan (deviation from local 3-column trend)
-        $worked_vals     = array_column( $column_totals, 'worked' );
-        $total_simpangan = 0.0;
-        $dev_points      = 0;
-        if ( $col_count >= 3 ) {
-            for ( $i = 1; $i < $col_count - 1; $i++ ) {
-                $local_avg        = ( $worked_vals[ $i - 1 ] + $worked_vals[ $i ] + $worked_vals[ $i + 1 ] ) / 3.0;
-                $total_simpangan += abs( $worked_vals[ $i ] - $local_avg );
-                $dev_points++;
+        $worked_vals = array_column( $column_totals, 'worked' );
+        $trend_anchors = [];
+        foreach ( array_chunk( $column_totals, 4 ) as $period_group ) {
+            $group_values = array_column( $period_group, 'worked' );
+            $first_period = (float) ( $period_group[0]['column'] ?? 0 );
+            $last_period = (float) ( $period_group[ count( $period_group ) - 1 ]['column'] ?? $first_period );
+            $trend_anchors[] = [
+                'column' => ( $first_period + $last_period ) / 2,
+                'value' => array_sum( $group_values ) / count( $group_values ),
+            ];
+        }
+        $trend_at = static function ( float $period ) use ( $trend_anchors ): float {
+            $anchor_count = count( $trend_anchors );
+            if ( 1 >= $anchor_count ) {
+                return (float) ( $trend_anchors[0]['value'] ?? 0 );
             }
-        } elseif ( $col_count > 0 ) {
-            foreach ( $worked_vals as $w ) {
-                $total_simpangan += abs( $w - $rata_rata );
-                $dev_points++;
+
+            if ( $period <= (float) $trend_anchors[0]['column'] ) {
+                $left = $trend_anchors[0];
+                $right = $trend_anchors[1];
+            } elseif ( $period >= (float) $trend_anchors[ $anchor_count - 1 ]['column'] ) {
+                $left = $trend_anchors[ $anchor_count - 2 ];
+                $right = $trend_anchors[ $anchor_count - 1 ];
+            } else {
+                $left = $trend_anchors[0];
+                $right = $trend_anchors[1];
+                for ( $anchor_index = 1; $anchor_index < $anchor_count; $anchor_index++ ) {
+                    if ( $period <= (float) $trend_anchors[ $anchor_index ]['column'] ) {
+                        $left = $trend_anchors[ $anchor_index - 1 ];
+                        $right = $trend_anchors[ $anchor_index ];
+                        break;
+                    }
+                }
+            }
+
+            $span = (float) $right['column'] - (float) $left['column'];
+            if ( 0.0 === $span ) {
+                return (float) $right['value'];
+            }
+            $ratio = ( $period - (float) $left['column'] ) / $span;
+            return (float) $left['value'] + ( $ratio * ( (float) $right['value'] - (float) $left['value'] ) );
+        };
+        $trend_values = [];
+        $period_deviations = [];
+        $total_simpangan = 0.0;
+        $deviation_start = $col_count >= 5 ? 2 : 0;
+        $deviation_end = $col_count >= 5 ? $col_count - 2 : $col_count;
+        foreach ( $column_totals as $index => $period ) {
+            $trend_value = $trend_at( (float) $period['column'] );
+            $trend_values[] = [
+                'column' => (int) $period['column'],
+                'value'  => $trend_value,
+            ];
+            if ( $index >= $deviation_start && $index < $deviation_end ) {
+                $deviation = abs( (float) $worked_vals[ $index ] - $trend_value );
+                $total_simpangan += $deviation;
+                $period_deviations[] = [
+                    'column' => (int) $period['column'],
+                    'value' => $deviation,
+                ];
             }
         }
-        $simpangan = $dev_points > 0 ? round( $total_simpangan / $dev_points, 2 ) : 0.0;
+        $total_simpangan = round( $total_simpangan, 4 );
+        $simpangan = $jumlah > 0 ? ( 125 / $jumlah ) * $total_simpangan : 0.0;
 
         // Trend comparison: first half vs second half
         $half        = max( 1, (int) floor( $col_count / 2 ) );
@@ -1144,11 +1237,11 @@ class Recruitment_Psychotest_Scoring_Service {
         $second_half = array_slice( $worked_vals, $half );
         $avg_first   = ! empty( $first_half ) ? array_sum( $first_half ) / count( $first_half ) : $rata_rata;
         $avg_second  = ! empty( $second_half ) ? array_sum( $second_half ) / count( $second_half ) : $rata_rata;
-        $trend_slope = round( $avg_second - $avg_first, 2 );
+        $trend_delta = round( $avg_second - $avg_first, 2 );
 
-        if ( $trend_slope >= 2.0 ) {
+        if ( $trend_delta >= 2.0 ) {
             $trend_label = 'Meningkat (Energi Kerja Positif)';
-        } elseif ( $trend_slope <= -2.0 ) {
+        } elseif ( $trend_delta <= -2.0 ) {
             $trend_label = 'Menurun (Cenderung Mengalami Kelelahan)';
         } else {
             $trend_label = 'Stabil / Konsisten';
@@ -1167,45 +1260,48 @@ class Recruitment_Psychotest_Scoring_Service {
             ? 'Stabil'
             : ( ( $simpangan <= 6.0 && $rel_range <= 0.6 ) ? 'Cukup Stabil' : 'Fluktuatif' );
 
-        $daya_tahan = $trend_slope >= -1.5 && $col_count >= 2
-            ? ( $trend_slope >= 1.5 ? 'Tinggi' : 'Baik / Konsisten' )
+        $daya_tahan = $trend_delta >= -1.5 && $col_count >= 2
+            ? ( $trend_delta >= 1.5 ? 'Tinggi' : 'Baik / Konsisten' )
             : 'Perlu Peningkatan Daya Tahan';
 
         $summary = sprintf(
-            'Total %d item dikerjakan pada %d kolom (rata-rata %.2f/kolom, puncak kolom %d = %d, rentang tinggi = %d, simpangan = %.2f). Akurasi mencatat %d kesalahan (%.2f%%). Secara umum kecepatan tergolong %s, ketelitian %s, kestabilan emosi %s, dengan tren daya tahan %s.',
+            'Jumlah %d pada %d periode (LQ %.2f, puncak periode %d = %d, tinggi %d, total simpangan %.4f, simpangan %.7f). Terdapat %d kesalahan (%.2f%%).',
             $jumlah,
             $col_count,
             $rata_rata,
             $peak_col,
             $peak_val,
             $tinggi,
+            $total_simpangan,
             $simpangan,
             $salah_count,
-            $salah_pct,
-            strtolower( $kecepatan ),
-            strtolower( $ketelitian ),
-            strtolower( $kestabilan ),
-            strtolower( $trend_label )
+            $salah_pct
         );
 
         return [
-            'has_data'         => true,
+            'has_data'         => $jumlah > 0,
             'completed_at'     => $completed_at,
             'column_count'     => $col_count,
             'column_totals'    => $column_totals,
+            'pauli_matrix'     => $pauli_matrix,
+            'trend_values'     => $trend_values,
+            'period_deviations' => $period_deviations,
             'jumlah'           => $jumlah,
+            'raw_total'        => $raw_total,
+            'carryover_enabled' => $carry_enabled,
             'total_correct'    => $total_correct,
             'rata_rata'        => $rata_rata,
             'tinggi'           => $tinggi,
             'tempat_puncak'    => [ 'column' => $peak_col, 'value' => $peak_val ],
             'terendah'         => [ 'column' => $min_col, 'value' => $min_val ],
-            'total_simpangan'  => round( $total_simpangan, 2 ),
+            'total_simpangan'  => $total_simpangan,
             'simpangan'        => $simpangan,
             'salah_count'      => $salah_count,
             'salah_pct'        => $salah_pct,
-            'dibetulkan_count' => 0,
-            'dibetulkan_pct'   => 0.0,
-            'trend_slope'      => $trend_slope,
+            'corrections_known' => $corrections_known,
+            'dibetulkan_count' => $corrections_known ? $dibetulkan_count : 0,
+            'dibetulkan_pct'   => $dibetulkan_pct,
+            'trend_slope'      => $trend_delta,
             'trend_label'      => $trend_label,
             'categories'       => [
                 'kecepatan'  => $kecepatan,

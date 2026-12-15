@@ -65,10 +65,17 @@ body:has(.daw-admin-login) main {
 }
 .daw-auth-brand {
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 14px;
-    margin-bottom: 28px;
+    gap: 6px;
+    margin-bottom: 22px;
     text-decoration: none;
+}
+.daw-auth-brand-logo {
+    display: block;
+    height: 84px;
+    object-fit: contain;
+    width: 160px;
 }
 .daw-auth-logo {
     width: 48px;
@@ -102,6 +109,7 @@ body:has(.daw-admin-login) main {
     font-weight: 500;
     color: #64748b;
     letter-spacing: 0.02em;
+    text-align: center;
 }
 
 .daw-auth-card {
@@ -141,6 +149,14 @@ body:has(.daw-admin-login) main {
     color: #0f172a;
     margin: 0 0 8px;
     line-height: 1.25;
+}
+.daw-admin-login .daw-auth-heading {
+    margin-bottom: 24px;
+    text-align: center;
+}
+.daw-admin-login .daw-auth-heading .daw-auth-title {
+    margin: 0;
+    text-align: center;
 }
 .daw-auth-desc {
     font-size: 14px;
@@ -412,18 +428,16 @@ body:has(.daw-admin-login) main {
 
 <main class="daw-auth-page daw-admin-login daw-auth-wrapper">
     <a href="<?= esc_url( $public_url ) ?>" class="daw-auth-brand" title="Portal Rekrutmen DAW">
-        <div class="daw-auth-logo">D</div>
-        <div class="daw-auth-brand-info">
-            <span class="daw-auth-brand-name">DAW RECRUITMENT</span>
-            <span class="daw-auth-brand-sub"><?= 'reset-password' === $mode ? 'Atur Ulang Password HR' : 'Portal Administrasi' ?></span>
-        </div>
+        <img class="daw-auth-brand-logo" src="<?= esc_url( recruitment_get_plugin_url( 'assets/images/logo-wisesa.png' ) ) ?>" alt="PT. Daya Adicipta Wisesa">
+        <span class="daw-auth-brand-sub"><?= 'reset-password' === $mode ? 'Atur Ulang Password HR' : 'Portal Administrasi' ?></span>
     </a>
 
     <section class="daw-auth-card" aria-labelledby="daw-auth-title">
         <?php if ( 'login' === $mode ) : ?>
-            <span class="daw-auth-eyebrow">SELAMAT DATANG KEMBALI</span>
-            <h1 id="daw-auth-title" class="daw-auth-title">Masuk Portal DAW</h1>
-            <p class="daw-auth-desc">Silakan pilih peran dan masukkan kredensial akun Anda untuk mengakses sistem.</p>
+            <div class="daw-auth-heading">
+                <span class="daw-auth-eyebrow">SELAMAT DATANG KEMBALI</span>
+                <h1 id="daw-auth-title" class="daw-auth-title">Masuk Portal DAW</h1>
+            </div>
 
             <?php if ( '' !== $error ) : ?>
                 <div class="daw-auth-alert daw-auth-alert--error" role="alert">

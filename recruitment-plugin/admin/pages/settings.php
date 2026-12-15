@@ -125,13 +125,11 @@ $reset_diagnostic_messages = [
     'invalid_email' => 'Permintaan reset berisi format email yang tidak valid.',
 ];
 ?>
-<div class="wrap recruitment-admin daw-email-recruitment-page" style="max-width:1200px;margin:20px auto 40px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Oxygen,Ubuntu,Cantarell,sans-serif;">
+<div class="wrap recruitment-admin daw-email-recruitment-page" style="max-width:1200px;margin:0 auto 40px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Oxygen,Ubuntu,Cantarell,sans-serif;">
 
-    <!-- Top Breadcrumb & Actions -->
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;">
-        <div>
-            <p style="margin:0;font-size:13px;color:#6b7280;">DAW Admin &nbsp;/&nbsp; <span style="color:#111827;font-weight:600;">Email Recruitment</span></p>
-        </div>
+    <?php require recruitment_get_plugin_path( 'admin/components/header.php' ); ?>
+
+    <div style="display:flex;justify-content:flex-end;align-items:center;margin-bottom:20px;">
         <div>
             <button type="button" onclick="document.getElementById('daw-smtp-modal').showModal()" style="display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid #d1d5db;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;color:#374151;cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,0.05);">
                 <span class="dashicons dashicons-admin-generic" style="font-size:14px;line-height:1;margin-top:1px;"></span>
@@ -239,24 +237,22 @@ $reset_diagnostic_messages = [
 
     <?php if ( '' !== $applicant_email_result ) :
         $applicant_email_messages = [
-            'success' => [ 'class' => 'success', 'text' => 'Email login dan profil pelamar berhasil diperbarui di Oracle.' ],
-            'invalid_email_change' => [ 'class' => 'error', 'text' => 'Data tidak valid atau konfirmasi perubahan belum dicentang.' ],
-            'applicant_not_found' => [ 'class' => 'error', 'text' => 'Akun dengan nama dan email lama tersebut tidak ditemukan. Periksa kembali datanya.' ],
-            'applicant_ambiguous' => [ 'class' => 'error', 'text' => 'Ditemukan lebih dari satu akun yang cocok. Email tidak diubah; hubungi administrator database.' ],
-            'email_exists' => [ 'class' => 'error', 'text' => 'Email baru sudah digunakan akun pelamar lain.' ],
-            'service_unavailable' => [ 'class' => 'error', 'text' => 'Perubahan gagal disimpan ke Oracle. Tidak ada perubahan yang diterapkan; periksa koneksi atau log server.' ],
+            'success' => [ 'type' => 'success', 'text' => 'Email login dan profil pelamar berhasil diperbarui di Oracle.' ],
+            'invalid_email_change' => [ 'type' => 'error', 'text' => 'Data tidak valid atau konfirmasi perubahan belum dicentang.' ],
+            'applicant_not_found' => [ 'type' => 'error', 'text' => 'Akun dengan nama dan email lama tersebut tidak ditemukan. Periksa kembali datanya.' ],
+            'applicant_ambiguous' => [ 'type' => 'error', 'text' => 'Ditemukan lebih dari satu akun yang cocok. Email tidak diubah; hubungi administrator database.' ],
+            'email_exists' => [ 'type' => 'error', 'text' => 'Email baru sudah digunakan akun pelamar lain.' ],
+            'service_unavailable' => [ 'type' => 'error', 'text' => 'Perubahan gagal disimpan ke Oracle. Tidak ada perubahan yang diterapkan; periksa koneksi atau log server.' ],
         ];
-        $applicant_email_message = $applicant_email_messages[ $applicant_email_result ] ?? [ 'class' => 'error', 'text' => 'Perubahan email gagal diproses.' ];
+        $applicant_email_message = $applicant_email_messages[ $applicant_email_result ] ?? [ 'type' => 'error', 'text' => 'Perubahan email gagal diproses.' ];
         ?>
-        <div class="notice notice-<?= esc_attr( $applicant_email_message['class'] ) ?> is-dismissible" style="border-radius:8px;margin-bottom:20px;padding:12px 16px;">
-            <p style="margin:0;"><?= esc_html( $applicant_email_message['text'] ) ?></p>
-        </div>
+        <?= recruitment_render_notice_popup( [ [ 'type' => $applicant_email_message['type'], 'title' => 'Pembaruan Email Pelamar', 'message' => $applicant_email_message['text'] ] ] ) ?>
     <?php endif; ?>
 
     <!-- Applicant account email maintenance -->
     <div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:24px;margin-bottom:24px;box-shadow:0 1px 3px rgba(0,0,0,0.03);">
         <h2 style="margin:0 0 8px;font-size:16px;font-weight:700;color:#111827;">Ubah Email Akun Pelamar</h2>
-        <p style="margin:0 0 18px;font-size:13px;line-height:1.6;color:#6b7280;">Perubahan hanya dilakukan jika nama dan email lama cocok dengan tepat satu akun Oracle. Email login dan email profil diperbarui dalam satu transaksi; riwayat lamaran tidak diubah.</p>
+        <p style="margin:0 0 18px;font-size:13px;line-height:1.6;color:#6b7280;">Email hanya diperbarui jika nama dan email lama cocok.</p>
         <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" style="max-width:760px;">
             <input type="hidden" name="action" value="daw_update_applicant_email">
             <?php wp_nonce_field( 'daw_update_applicant_email' ); ?>
@@ -278,7 +274,7 @@ $reset_diagnostic_messages = [
                 <input type="checkbox" name="confirm_applicant_email_change" value="1" required style="margin-top:2px;">
                 <span>Saya sudah memastikan identitas pelamar dan memahami email baru akan digunakan untuk login akun tersebut.</span>
             </label>
-            <button type="submit" style="background:#c8102e;color:#fff;border:none;border-radius:6px;padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;">Perbarui Email di Oracle</button>
+            <button type="submit" style="background:#c8102e;color:#fff;border:none;border-radius:6px;padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;">Perbarui Email</button>
         </form>
     </div>
 

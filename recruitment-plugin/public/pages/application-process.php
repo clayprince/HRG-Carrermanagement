@@ -22,7 +22,7 @@ if ( '' === $application_token ) {
     }
 }
 if ( '' === $application_id && '' === $application_token && ! $selected_application && $applications ) {
-    $selected_application = $applications[0];
+    $selected_application = recruitment_get_default_applicant_application( $applications );
 }
 $invalid_application_selection = ( '' !== $application_id || '' !== $application_token ) && ! $selected_application;
 $selected_application_id = (string) ( $selected_application['id'] ?? '' );
@@ -31,6 +31,16 @@ $interview_booking_type = [
     'INTERVIEW_HR' => 'HR',
     'INTERVIEW_USER' => 'USER',
 ][ strtoupper( trim( (string) ( $selected_application['status'] ?? '' ) ) ) ] ?? '';
+$psychotest_completion_missing = false;
+$psychotest_verification_failed = false;
+if ( 'HR' === $interview_booking_type ) {
+    $has_completed_psychotest = $database->has_completed_psychotest_for_application( $selected_application_id );
+    $psychotest_verification_failed = $database->has_error();
+    if ( ! $has_completed_psychotest || $psychotest_verification_failed ) {
+        $interview_booking_type = '';
+        $psychotest_completion_missing = ! $psychotest_verification_failed;
+    }
+}
 if ( in_array( strtoupper( trim( (string) ( $selected_application['final_status'] ?? '' ) ) ), [ 'DITERIMA', 'ACCEPTED', 'DITOLAK', 'REJECTED' ], true ) ) {
     $interview_booking_type = '';
 }
@@ -56,10 +66,23 @@ $result_event_key = $timeline_latest && is_array( $stage_announcement )
     : '';
 $result_viewed = $selected_application && $applicant && '' !== $result_event_key
     && recruitment_has_viewed_application_result( (string) $applicant['id'], $selected_application_id, $result_event_key );
+$result_viewed_at = $selected_application && $applicant && '' !== $result_event_key
+    ? recruitment_get_application_result_viewed_at( (string) $applicant['id'], $selected_application_id, $result_event_key )
+    : 0;
+$final_notification_decision = is_array( $stage_announcement ) && 'passed' === $stage_announcement['outcome'] ? 'DITERIMA' : 'DITOLAK';
+$final_notification_sent = $is_final_application
+    && recruitment_final_decision_email_is_sent( $selected_application_id, $result_event_key, $final_notification_decision );
+$final_notification_record = $is_final_application
+    ? recruitment_get_final_decision_email_record( $selected_application_id, $final_notification_decision, $result_event_key )
+    : null;
+$final_result_viewed = $final_notification_sent
+    && is_array( $final_notification_record )
+    && 0 < absint( $final_notification_record['sent_at'] )
+    && $result_viewed_at > absint( $final_notification_record['sent_at'] );
 $reopen_psychotest_info = isset( $_GET['show_psychotest_info'] )
     && is_scalar( $_GET['show_psychotest_info'] )
     && '1' === sanitize_text_field( wp_unslash( (string) $_GET['show_psychotest_info'] ) );
-$show_final_decision = $is_final_application && $result_viewed;
+$show_final_decision = $is_final_application && $final_notification_sent && $final_result_viewed;
 $latest_final_decision_index = null;
 if ( $is_final_application ) {
     foreach ( $timeline as $event_index => $event ) {
@@ -238,7 +261,7 @@ if ( $psychotest_confirmation_deadline_configured ) {
         $psychotest_confirmation_deadline = null;
     }
 }
-$database_error = ! $preview && $database->has_error();
+$database_error = ! $preview && ( $database->has_error() || $psychotest_verification_failed );
 $tracking_stage_labels = [
     'ADMINISTRASI' => 'Seleksi Administrasi',
     'SCREENING' => 'Seleksi Administrasi',
@@ -247,6 +270,7 @@ $tracking_stage_labels = [
     'INTERVIEW_USER' => 'Wawancara Departemen',
     'WAWANCARA_USER' => 'Wawancara Departemen',
     'FINAL' => 'Keputusan Akhir',
+    'VERIFIKASI_PSIKOTES' => 'Verifikasi hasil psikotes',
 ];
 $tracking_status_labels = [
     'SUBMITTED' => 'Lamaran Diterima',
@@ -302,8 +326,10 @@ $attendance_messages = [
                 ? ( ( $selected_application['final_status'] ?? '' ) ?: ( $selected_application['status'] ?? '' ) )
                 : ( $selected_application['status'] ?? '' ) ) );
             $status_label = $tracking_status_labels[ strtoupper( $status ) ] ?? $status;
-            if ( $is_final_application && ! $show_final_decision ) {
-                $status_label = 'Hasil tersedia';
+            if ( $psychotest_completion_missing ) {
+                $status_label = 'Verifikasi psikotes';
+            } elseif ( $is_final_application && ! $show_final_decision ) {
+                $status_label = $final_notification_sent ? 'Hasil tersedia' : 'Menunggu pemberitahuan';
             } elseif ( is_array( $stage_announcement ) ) {
                 if ( ! $result_viewed && ! $reopen_psychotest_info ) {
                     $status_label = 'Pengumuman tersedia';
@@ -326,21 +352,28 @@ $attendance_messages = [
                     <span>No. Lamaran<strong><?= esc_html( $selected_application['id'] ) ?></strong></span>
                     <span>Token Tracking<strong><?= esc_html( (string) ( $selected_application['token'] ?? '' ) ?: 'Belum tersedia' ) ?></strong></span>
                     <span>Tanggal melamar<strong><?= esc_html( $timestamp ? wp_date( 'j F Y', $timestamp ) : '—' ) ?></strong></span>
-                    <span>Tahap saat ini<strong><?= esc_html( $timeline ? ( $tracking_stage_labels[ strtoupper( trim( (string) $timeline[ count( $timeline ) - 1 ]['stage'] ) ) ] ?? $timeline[ count( $timeline ) - 1 ]['stage'] ) : 'Belum ada riwayat tahap' ) ?></strong></span>
+                    <span>Tahap saat ini<strong><?= esc_html( $psychotest_completion_missing ? 'Verifikasi hasil psikotes' : ( $timeline ? ( $tracking_stage_labels[ strtoupper( trim( (string) $timeline[ count( $timeline ) - 1 ]['stage'] ) ) ] ?? $timeline[ count( $timeline ) - 1 ]['stage'] ) : 'Belum ada riwayat tahap' ) ) ?></strong></span>
                 </div>
                 <?php if ( $is_final_application ) : ?>
-                    <?php if ( ! $result_viewed ) : ?>
+                    <?php if ( $final_notification_sent && ! $final_result_viewed ) : ?>
                         <a class="daw-recruitment__button" href="<?= esc_url( recruitment_get_public_url( 'application-result', [ 'application_id' => $selected_application_id, 'show_result' => '1', 'result_event' => $result_event_key ] ) ) ?>">Lihat Hasil</a>
+                    <?php elseif ( ! $final_notification_sent ) : ?>
+                        <p class="daw-account__readonly" role="status">Keputusan akhir akan dapat dilihat setelah pemberitahuan dikirim oleh tim rekrutmen.</p>
                     <?php endif; ?>
                 <?php endif; ?>
             </section>
-            <?php if ( $is_final_application ) : ?><p class="daw-account__readonly"><span aria-hidden="true">&#128274;</span> Keputusan akhir telah ditetapkan. Tracking dan riwayat tetap dapat dilihat, tetapi lamaran tidak dapat diedit.</p><?php endif; ?>
+            <?php if ( $psychotest_completion_missing ) : ?><p class="daw-account__readonly" role="status">Jadwal Wawancara HR belum tersedia karena hasil psikotes untuk lamaran ini belum tercatat. Tim rekrutmen akan memverifikasi status Anda sebelum melanjutkan tahapan.</p><?php endif; ?>
             <section class="daw-account__card"><h2>Riwayat Status Seleksi</h2><p class="daw-account__muted">Menampilkan pembaruan yang tercatat oleh tim rekrutmen.</p>
                 <?php if ( $timeline ) : ?><div class="daw-account__timeline"><?php foreach ( $timeline as $index => $event) :
                     $event_time = strtotime( (string) ( $event['changed_at'] ?? '' ) );
                     $is_latest_event = ( $index === count( $timeline ) - 1 );
-                    $event_stage = (string) ( $event['stage'] ?? '' );
+                    $event_stage = $psychotest_completion_missing && $is_latest_event
+                        ? 'VERIFIKASI_PSIKOTES'
+                        : (string) ( $event['stage'] ?? '' );
                     $event_announcement = recruitment_get_application_stage_announcement( $event );
+                    if ( $psychotest_completion_missing && $is_latest_event ) {
+                        $event_announcement = null;
+                    }
                     $is_final_decision_event = is_array( $event_announcement ) && ! empty( $event_announcement['is_final'] );
                     if ( $is_final_decision_event && $index !== $latest_final_decision_index ) {
                         continue;
@@ -351,12 +384,16 @@ $attendance_messages = [
                         $event_state = 'done';
                         $event_marker = '&#10003;';
                         $event_status_label = 'Lulus';
+                    } elseif ( $psychotest_completion_missing ) {
+                        $event_state = 'current';
+                        $event_marker = '●';
+                        $event_status_label = 'Menunggu verifikasi';
                     } else {
                         if ( $is_final_decision_event ) {
                             if ( $mask_final_decision ) {
                                 $event_state = 'final-neutral';
                                 $event_marker = '●';
-                                $event_status_label = 'Hasil tersedia';
+                                $event_status_label = $final_notification_sent ? 'Hasil tersedia' : 'Menunggu pemberitahuan';
                             } else {
                                 $event_state = 'passed' === $event_announcement['outcome'] ? 'final-accepted' : 'final-rejected';
                                 $event_marker = 'passed' === $event_announcement['outcome'] ? '&#10003;' : '&#10005;';
@@ -384,8 +421,13 @@ $attendance_messages = [
                     }
 
                     $event_note = (string) ( $event['note'] ?? '' );
+                    if ( $psychotest_completion_missing && $is_latest_event ) {
+                        $event_note = 'Hasil psikotes untuk lamaran ini belum tercatat. Tim rekrutmen akan memverifikasi status sebelum melanjutkan.';
+                    }
                     if ( $mask_final_decision ) {
-                        $event_note = 'Pilih Lihat Hasil untuk mengetahui keputusan akhir.';
+                        $event_note = $final_notification_sent
+                            ? 'Pilih Lihat Hasil untuk mengetahui keputusan akhir.'
+                            : 'Keputusan akhir akan dapat dilihat setelah pemberitahuan dikirim oleh tim rekrutmen.';
                     }
                     ?>
                     <article class="is-<?= esc_attr( $event_state ) ?>">

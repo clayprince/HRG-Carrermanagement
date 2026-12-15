@@ -49,6 +49,10 @@ class OracleMigrationRunner {
         '021_psychotest_proctoring_application_reports.sql',
         '022_psychotest_event_client_metadata.sql',
         '023_psychotest_violation_lifecycle.sql',
+        '024_user_department_assignment_history.sql',
+        '025_interview_evaluation_form.sql',
+        '026_hr_interview_drafts.sql',
+        '027_user_interview_round_history.sql',
     ];
 
     private string $migrationsDir;
@@ -141,7 +145,7 @@ Options:
 Catatan:
 - File 001_application_token.sql dilewati (legacy, digantikan 013).
 - File 004_portal_account_status.sql dilewati (DDL awal, sudah di updated.sql).
-- Menjalankan 26 migrasi resmi berurutan secara otomatis.
+- Menjalankan 28 migrasi resmi berurutan secara otomatis.
 ======================================================================
 
 HELP;
@@ -407,19 +411,22 @@ HELP;
         $this->log("======================================================================", 'cyan');
         $this->log("           DAW RECRUITMENT - ORACLE MIGRATION RUNNER", 'cyan');
         $this->log("======================================================================", 'cyan');
-        $this->log("Urutan Migrasi: 24 file resmi (Oracle 11g / 12c / 19c Compatible)", 'white');
+        $this->log("Urutan Migrasi: 28 file resmi (Oracle 11g / 12c / 19c Compatible)", 'white');
         $this->log("File Dilewati : 001 (legacy daw_applications), 004 (updated.sql), 003 & 011 (legacy form)", 'yellow');
         $this->log("----------------------------------------------------------------------\n", 'cyan');
     }
 
     private function printFooter(int $files, int $stmts, float $duration): void {
         $this->log("\n======================================================================", 'green');
-        $this->log("                     MIGRASI BERHASIL DISELESAIKAN", 'green');
+        $this->log($this->dryRun ? "                     VALIDASI DRY-RUN SELESAI" : "                     MIGRASI BERHASIL DISELESAIKAN", $this->dryRun ? 'yellow' : 'green');
         $this->log("======================================================================", 'green');
         $this->log("Total File Migrasi  : {$files} file", 'white');
         $this->log("Total Statement DDL : {$stmts} statements", 'white');
         $this->log("Waktu Eksekusi      : {$duration} detik", 'white');
-        $this->log("Status Skema Oracle : SINKRON & SIAP DIGUNAKAN!", 'green');
+        $this->log(
+            $this->dryRun ? "Status Skema Oracle : TIDAK DIPERIKSA (dry-run)" : "Status Skema Oracle : SINKRON & SIAP DIGUNAKAN!",
+            $this->dryRun ? 'yellow' : 'green'
+        );
         $this->log("======================================================================\n", 'green');
     }
 

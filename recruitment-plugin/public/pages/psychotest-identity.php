@@ -80,7 +80,7 @@ if ( $identity_processed ) {
                 <header class="daw-identity-header">
                     <span class="daw-recruitment__eyebrow">VERIFIKASI IDENTITAS</span>
                     <h1>Foto bersama KTP</h1>
-                    <p>Pastikan wajah dan sisi depan KTP terlihat jelas di kamera.</p>
+                    <p>Posisikan wajah dan sisi depan KTP hingga terlihat jelas, lalu tekan Ambil foto saat sudah pas.</p>
                 </header>
 
                 <div class="daw-identity-grid">
@@ -89,42 +89,23 @@ if ( $identity_processed ) {
                             <video class="daw-identity-video" data-proctoring-identity-video autoplay muted playsinline hidden></video>
                             <canvas data-proctoring-identity-canvas hidden></canvas>
                             <img class="daw-identity-preview-img" data-proctoring-identity-preview style="display:none;" alt="Pratinjau foto identitas" />
-                            
-                            <!-- HUD Indikator Deteksi Real-Time -->
-                            <div class="daw-identity-hud" data-proctoring-hud style="display:none;">
-                                <div class="daw-identity-hud-badge" data-hud-face>
-                                    <span class="daw-identity-hud-dot"></span>
-                                    <span class="daw-identity-hud-text" data-hud-face-text>Wajah: Mencari...</span>
-                                </div>
-                                <div class="daw-identity-hud-badge" data-hud-card>
-                                    <span class="daw-identity-hud-dot"></span>
-                                    <span class="daw-identity-hud-text" data-hud-card-text>KTP: Mencari...</span>
-                                </div>
-                            </div>
-
                             <div class="daw-identity-frame-overlay" data-proctoring-overlay hidden>
-                                <div class="daw-identity-frame-face" data-frame-face>
-                                    <span data-label-face>Wajah</span>
+                                <div class="daw-identity-frame-face">
+                                    <span>Wajah</span>
                                 </div>
-                                <div class="daw-identity-frame-card" data-frame-card>
-                                    <span data-label-card>KTP</span>
+                                <div class="daw-identity-frame-card">
+                                    <span>KTP</span>
                                 </div>
                             </div>
 
                             <div class="daw-identity-placeholder" data-proctoring-placeholder>
                                 <div class="daw-identity-placeholder-icon" aria-hidden="true">&#128247;</div>
                                 <strong>Kamera siap digunakan</strong>
-                                <small>Posisikan wajah dan KTP di dalam bingkai panduan.</small>
+                                <small>Pastikan wajah dan sisi depan KTP terlihat jelas di dalam bingkai.</small>
                             </div>
 
                             <div class="daw-identity-preview-badge" data-proctoring-preview-badge style="display:none;">
                                 <span>📷 Pratinjau Foto Identitas</span>
-                            </div>
-
-                            <!-- Hitung Mundur Pengambilan Otomatis -->
-                            <div class="daw-identity-countdown" data-proctoring-countdown style="display:none;">
-                                <div class="daw-identity-countdown-number" data-countdown-number>2</div>
-                                <div class="daw-identity-countdown-text">Tahan posisi... Mengambil foto</div>
                             </div>
 
                             <div class="daw-identity-flash" data-proctoring-flash style="display:none;"></div>

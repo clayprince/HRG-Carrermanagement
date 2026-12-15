@@ -81,6 +81,7 @@ foreach ( $questions as $question_index => $question ) {
                             data-save-nonce="<?= esc_attr( $view['nonce'] ) ?>"
                             data-current-index="<?= esc_attr( (string) $initial_question_index ) ?>"
                         >
+                            <p class="daw-personality-assessment__validation" data-personality-validation-warning role="alert" <?= empty( $view['validation_notice'] ) ? 'hidden' : '' ?>><?= esc_html( $view['validation_notice'] ?? '' ) ?></p>
                             <div class="daw-exam-card__eyebrow">
                                 <span><i aria-hidden="true"></i> <?= esc_html( 'disc' === $view['test_key'] ? 'Tes Kepribadian' : 'Tes PAPI Kostick' ) ?></span>
                                 <p class="daw-personality-assessment__save-status" data-personality-save-status role="status">Jawaban disimpan otomatis.</p>

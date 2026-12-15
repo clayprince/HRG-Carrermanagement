@@ -136,6 +136,70 @@ if ( 'POST' === ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) && isset( $_POST['questi
         } else {
             $error = (string) ( $result['error'] ?? 'Gagal mengubah status soal.' );
         }
+    } elseif ( 'import_builtin_papi' === $action ) {
+        $test = 'papi';
+        $existing_personality_questions = array_filter(
+            $questions,
+            static fn ( array $question ): bool => in_array( $question['test'] ?? '', [ 'papi', 'papikostick' ], true )
+        );
+        $expected_question_count = 90;
+        $expected_item_count = 2;
+        if ( $database->has_error() ) {
+            $result = [ 'success' => false, 'error' => 'Bank soal Oracle belum dapat diperiksa. Coba kembali setelah koneksi pulih.' ];
+        } elseif ( $existing_personality_questions ) {
+            $result = [ 'success' => false, 'error' => 'Bank PAPI Kostick sudah berisi soal. Impor dibatalkan agar tidak terjadi duplikasi.' ];
+        } else {
+            $catalog_path = dirname( __DIR__, 2 ) . '/database/personality-assessment.json';
+            $catalog_contents = is_readable( $catalog_path ) ? file_get_contents( $catalog_path ) : false;
+            $catalog = is_string( $catalog_contents ) ? json_decode( $catalog_contents, true ) : null;
+            $test_definition = is_array( $catalog ) && is_array( $catalog[ $test ] ?? null ) ? $catalog[ $test ] : [];
+            $source_questions = $test_definition['questions'] ?? null;
+            if ( ! is_string( $test_definition['title'] ?? null ) || ! is_string( $test_definition['instructions'] ?? null )
+                || ! is_array( $source_questions ) || $expected_question_count !== count( $source_questions ) ) {
+                $result = [ 'success' => false, 'error' => 'Katalog PAPI lokal tidak valid atau tidak berisi tepat 90 pasangan soal.' ];
+            } else {
+                $questions_to_import = [];
+                foreach ( array_values( $source_questions ) as $index => $source_question ) {
+                    $items = is_array( $source_question ) ? ( $source_question['items'] ?? null ) : null;
+                    if ( ! is_array( $source_question ) || ( $index + 1 ) !== ( $source_question['number'] ?? null )
+                        || ! is_array( $items ) || $expected_item_count !== count( $items ) ) {
+                        $questions_to_import = [];
+                        break;
+                    }
+                    $items = array_values( $items );
+                    $valid_items = true;
+                    foreach ( $items as $item ) {
+                        if ( ! is_string( $item ) || '' === trim( $item ) ) {
+                            $valid_items = false;
+                            break;
+                        }
+                    }
+                    if ( ! $valid_items ) {
+                        $questions_to_import = [];
+                        break;
+                    }
+                    $questions_to_import[] = [ 'items' => $items ];
+                }
+
+                if ( $expected_question_count !== count( $questions_to_import ) ) {
+                    $result = [ 'success' => false, 'error' => 'Format katalog PAPI tidak lengkap. Tidak ada soal yang diimpor.' ];
+                } else {
+                    $test_settings = (array) get_option( 'recruitment_psychotest_tests', [] );
+                    $duration = max( 1, absint( $test_settings[ $test ]['duration'] ?? $test_definition['duration'] ?? 10 ) );
+                    $definition = $database->initialize_personality_test_definition(
+                        $test,
+                        $test_definition['title'],
+                        $test_definition['instructions'],
+                        $duration
+                    );
+                    if ( ! empty( $definition['success'] ) ) {
+                        $result = $database->create_psychotest_questions( $test, $questions_to_import );
+                    } else {
+                        $result = $definition;
+                    }
+                }
+            }
+        }
     } elseif ( in_array( $action, [ 'preview_pdf_import', 'reparse_pdf_import', 'save_pdf_import' ], true ) ) {
         $requested_pdf_test = $test;
         $pdf_preview_subtest = isset( $posted['subtest'] ) && is_scalar( $posted['subtest'] )
@@ -452,10 +516,20 @@ if ( '' === $notice && '1' === sanitize_text_field( wp_unslash( $_GET['saved'] ?
     $notice = 'Status keaktifan soal berhasil diperbarui.';
 }
 
-$filter_test = sanitize_key( $_GET['test'] ?? '' );
+$filter_test = sanitize_key( $_GET['test'] ?? 'iq' );
 $filter_subtest = sanitize_key( $_GET['subtest'] ?? '' );
 $filter_status = sanitize_key( $_GET['status'] ?? '' );
 $search = sanitize_text_field( wp_unslash( $_GET['s'] ?? '' ) );
+$canonical_filter_subtest = $subtest_alias_map[ $filter_subtest ] ?? $filter_subtest;
+$valid_subtests_by_test = [
+    'iq'   => array_keys( $cognitive_subtests ),
+    'disc' => [ 'disc' ],
+    'papi' => [ 'papi' ],
+];
+if ( '' !== $filter_subtest && isset( $valid_subtests_by_test[ $filter_test ] )
+    && ! in_array( $canonical_filter_subtest, $valid_subtests_by_test[ $filter_test ], true ) ) {
+    $filter_subtest = '';
+}
 
 $filtered_questions = array_values( array_filter( $questions, static function ( $question ) use ( $filter_test, $filter_subtest, $filter_status, $search, $subtest_alias_map ) {
     if ( 'pauli' === ( $question['test'] ?? '' ) ) {
@@ -470,6 +544,23 @@ $filtered_questions = array_values( array_filter( $questions, static function ( 
     $matches_search = '' === $search || false !== stripos( (string) ( $question['prompt'] ?? '' ), $search );
     return $matches_test && $matches_subtest && $matches_status && $matches_search;
 } ) );
+
+$question_page_size = 20;
+$total_question_count = count( $filtered_questions );
+$total_question_pages = max( 1, (int) ceil( $total_question_count / $question_page_size ) );
+$requested_question_page = isset( $_GET['question_page'] ) && is_scalar( $_GET['question_page'] )
+    ? absint( wp_unslash( $_GET['question_page'] ) )
+    : 1;
+$current_question_page = min( max( 1, $requested_question_page ), $total_question_pages );
+$question_offset = ( $current_question_page - 1 ) * $question_page_size;
+$page_questions = array_slice( $filtered_questions, $question_offset, $question_page_size );
+$pagination_args = [
+    'page'    => 'recruitment-question-bank',
+    'test'    => $filter_test,
+    'subtest' => $filter_subtest,
+    'status'  => $filter_status,
+    's'       => $search,
+];
 
 $kognitif_count = count( array_filter( $questions, static fn( $q ) => in_array( $q['test'] ?? '', [ 'iq', 'kognitif' ], true ) ) );
 $kepribadian_count = count( array_filter( $questions, static fn( $q ) => in_array( $q['test'] ?? '', [ 'disc', 'papi', 'grit', 'diversity', 'humility', 'integrity' ], true ) ) );
@@ -487,37 +578,14 @@ $test_stat_cards = [
 
 $admin_user = wp_get_current_user();
 $hr_identity = recruitment_get_current_hr_identity();
-$logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
 ?>
 <div class="wrap daw-psikotes-page daw-question-bank<?= $pdf_preview ? ' daw-question-bank--import-preview' : '' ?>" data-question-bank data-filter-test="<?= esc_attr( isset( $test_labels[ $filter_test ] ) ? $filter_test : '' ) ?>">
-    <header class="daw-psikotes-topbar">
-        <nav class="daw-psikotes-topbar__breadcrumb" aria-label="Breadcrumb">
-            <a href="<?= esc_url( recruitment_get_admin_url( 'psychotest-settings' ) ) ?>">Setting Psikotes</a>
-            <span aria-hidden="true">/</span>
-            <a href="<?= esc_url( recruitment_get_admin_url( 'question-bank' ) ) ?>">Bank Soal</a>
-            <?php if ( $pdf_preview ) : ?>
-                <span aria-hidden="true">/</span>
-                <strong>Preview Import</strong>
-            <?php endif; ?>
-        </nav>
-        <div class="daw-psikotes-topbar__account">
-            <span class="daw-psikotes-topbar__avatar" aria-hidden="true"><?= esc_html( $hr_identity['avatar'] ) ?></span>
-            <span class="daw-psikotes-topbar__user">
-                <strong><?= esc_html( $hr_identity['name'] ) ?></strong>
-                <small><?= esc_html( $hr_identity['email'] ) ?></small>
-            </span>
-            <?= $logout_form ?>
-        </div>
-    </header>
+    <?php
+    $daw_admin_topbar_label = $pdf_preview ? 'Bank Soal / Preview Import' : 'Bank Soal';
+    require recruitment_get_plugin_path( 'admin/components/header.php' );
+    ?>
 
     <main class="daw-psikotes-main">
-        <div class="daw-psikotes-page-heading">
-            <div>
-                <h1><?= $pdf_preview ? 'Preview Soal Hasil Import' : 'Bank Soal Psikotes' ?></h1>
-                <p><?= $pdf_preview ? 'Tinjau dan pilih soal dari PDF sebelum ditambahkan ke bank Oracle.' : 'Kelola bank soal TIKI/Kognitif (IQ), DISC (WPA), dan PAPI Kostick (WBA) yang terhubung langsung dengan Laporan Asesmen.' ?></p>
-            </div>
-        </div>
-
     <?php
     $qb_popups = [];
     if ( '' !== $notice ) {
@@ -541,60 +609,17 @@ $logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
 
     <section class="daw-question-bank__panel">
         <?php if ( ! $pdf_preview ) : ?>
-        <div class="daw-question-bank__panel-heading">
-            <div>
-                <h2>Daftar Soal Psikotes</h2>
-                <p><?= esc_html( (string) count( $filtered_questions ) ) ?> soal ditemukan<?php if ( isset( $test_labels[ $filter_test ] ) ) : ?> untuk kategori <?= esc_html( $test_labels[ $filter_test ] ) ?><?php endif; ?></p>
-                <small class="daw-question-bank__hint">*Kategori soal diselaraskan dengan Laporan Asesmen (TIKI/IQ 4 subtes, DISC, PAPI Kostick). Tes Pauli dibuat otomatis oleh sistem.</small>
-            </div>
-            <div class="daw-question-bank__panel-actions">
-                <form method="get" class="daw-question-bank__filters">
-                    <input type="hidden" name="page" value="recruitment-question-bank">
-                    <label class="screen-reader-text" for="question-test-filter">Filter Kategori</label>
-                    <select id="question-test-filter" name="test">
-                        <option value="">Semua Kategori Tes</option>
-                        <option value="iq" <?= selected( $filter_test, 'iq', false ) ?>>TIKI / Kognitif (IQ)</option>
-                        <option value="disc" <?= selected( $filter_test, 'disc', false ) ?>>DISC (WPA)</option>
-                        <option value="papi" <?= selected( $filter_test, 'papi', false ) ?>>PAPI Kostick (WBA)</option>
-                    </select>
-
-                    <label class="screen-reader-text" for="question-subtest-filter">Filter Sub-Kategori</label>
-                    <select id="question-subtest-filter" name="subtest">
-                        <option value="">Semua Subtes TIKI</option>
-                        <optgroup label="4 Subtes TIKI (Sesuai Laporan Hal. 9)">
-                            <option value="iq_numbers" <?= selected( $filter_subtest, 'iq_numbers', false ) ?>>Berhitung Angka</option>
-                            <option value="iq_assembly" <?= selected( $filter_subtest, 'iq_assembly', false ) ?>>Gabungan Bagian</option>
-                            <option value="iq_words" <?= selected( $filter_subtest, 'iq_words', false ) ?>>Hubungan Kata</option>
-                            <option value="iq_abstraction" <?= selected( $filter_subtest, 'iq_abstraction', false ) ?>>Abstraksi Nonverbal</option>
-                        </optgroup>
-                        <optgroup label="Tes Kepribadian">
-                            <option value="disc" <?= selected( $filter_subtest, 'disc', false ) ?>>DISC (WPA)</option>
-                            <option value="papi" <?= selected( $filter_subtest, 'papi', false ) ?>>PAPI Kostick (WBA)</option>
-                        </optgroup>
-                    </select>
-
-                    <label class="screen-reader-text" for="question-status-filter">Filter status</label>
-                    <select id="question-status-filter" name="status">
-                        <option value="">Semua Status</option>
-                        <option value="active" <?= selected( $filter_status, 'active', false ) ?>>Aktif</option>
-                        <option value="inactive" <?= selected( $filter_status, 'inactive', false ) ?>>Nonaktif</option>
-                    </select>
-
-                    <label class="screen-reader-text" for="question-search">Cari soal</label>
-                    <input id="question-search" type="search" name="s" value="<?= esc_attr( $search ) ?>" placeholder="Cari teks soal...">
-                    <button type="submit" class="button">Filter</button>
-                    <?php if ( '' !== $filter_test || '' !== $filter_subtest || '' !== $filter_status || '' !== $search ) : ?>
-                        <a class="button" href="<?= esc_url( recruitment_get_admin_url( 'question-bank' ) ) ?>">Reset</a>
-                    <?php endif; ?>
-                </form>
-                <button type="button" class="button button-primary daw-qb-btn-primary" data-new-question>+ Tambah Soal</button>
-            </div>
-        </div>
-
         <div class="daw-question-bank__pdf-import">
             <div class="daw-question-bank__pdf-import-copy">
                 <h3>Impor Soal dari PDF</h3>
-                <p>Upload naskah soal PDF berbasis teks (bukan hasil scan). Sistem mendeteksi kategori otomatis dan menampilkan pratinjau sebelum disimpan ke Oracle.</p>
+                <?php if ( 0 === $papi_count && ! $database->has_error() ) : ?>
+                    <p><small>PDF PAPI yang berupa hasil scan dapat diganti dengan katalog lokal proyek (90 pasangan soal), selama bank PAPI masih kosong.</small></p>
+                    <form method="post" action="<?= esc_url( recruitment_get_admin_url( 'question-bank' ) ) ?>" class="daw-question-bank__pdf-upload">
+                        <?php wp_nonce_field( 'recruitment_question_bank' ); ?>
+                        <input type="hidden" name="question_bank_action" value="import_builtin_papi">
+                        <button type="submit" class="button button-primary daw-qb-btn-primary">Tambahkan 90 Soal PAPI dari Katalog</button>
+                    </form>
+                <?php endif; ?>
                 <details class="daw-qb-pdf-guide">
                     <summary>Lihat Panduan Format PDF yang Diterima (TIKI/IQ, DISC, PAPI Kostick)</summary>
                     <div class="daw-qb-pdf-guide__grid">
@@ -639,6 +664,54 @@ Saya tidak suka uring-uringan.</pre>
                 <input id="pdf-import-file" type="file" name="source_pdf" accept="application/pdf,.pdf" required>
                 <button type="submit" class="button button-primary daw-qb-btn-primary">Ekstrak &amp; Tinjau PDF</button>
             </form>
+        </div>
+        <div class="daw-question-bank__panel-heading">
+            <div>
+                <h2>Daftar Soal Psikotes</h2>
+            </div>
+            <div class="daw-question-bank__panel-actions">
+                <form method="get" class="daw-question-bank__filters">
+                    <input type="hidden" name="page" value="recruitment-question-bank">
+                    <input type="hidden" name="question_page" value="1">
+                    <label class="screen-reader-text" for="question-test-filter">Filter Kategori</label>
+                    <select id="question-test-filter" name="test">
+                        <option value="">Semua Kategori Tes</option>
+                        <option value="iq" <?= selected( $filter_test, 'iq', false ) ?>>TIKI / Kognitif (IQ)</option>
+                        <option value="disc" <?= selected( $filter_test, 'disc', false ) ?>>DISC (WPA)</option>
+                        <option value="papi" <?= selected( $filter_test, 'papi', false ) ?>>PAPI Kostick (WBA)</option>
+                    </select>
+
+                    <label class="screen-reader-text" for="question-subtest-filter">Filter Sub-Kategori</label>
+                    <select id="question-subtest-filter" name="subtest">
+                        <option value="">Semua Subkategori</option>
+                        <optgroup label="4 Subtes TIKI (Sesuai Laporan Hal. 9)">
+                            <option value="iq_numbers" <?= selected( $filter_subtest, 'iq_numbers', false ) ?>>Berhitung Angka</option>
+                            <option value="iq_assembly" <?= selected( $filter_subtest, 'iq_assembly', false ) ?>>Gabungan Bagian</option>
+                            <option value="iq_words" <?= selected( $filter_subtest, 'iq_words', false ) ?>>Hubungan Kata</option>
+                            <option value="iq_abstraction" <?= selected( $filter_subtest, 'iq_abstraction', false ) ?>>Abstraksi Nonverbal</option>
+                        </optgroup>
+                        <optgroup label="Tes Kepribadian">
+                            <option value="disc" <?= selected( $filter_subtest, 'disc', false ) ?>>DISC (WPA)</option>
+                            <option value="papi" <?= selected( $filter_subtest, 'papi', false ) ?>>PAPI Kostick (WBA)</option>
+                        </optgroup>
+                    </select>
+
+                    <label class="screen-reader-text" for="question-status-filter">Filter status</label>
+                    <select id="question-status-filter" name="status">
+                        <option value="">Semua Status</option>
+                        <option value="active" <?= selected( $filter_status, 'active', false ) ?>>Aktif</option>
+                        <option value="inactive" <?= selected( $filter_status, 'inactive', false ) ?>>Nonaktif</option>
+                    </select>
+
+                    <label class="screen-reader-text" for="question-search">Cari soal</label>
+                    <input id="question-search" type="search" name="s" value="<?= esc_attr( $search ) ?>" placeholder="Cari teks soal...">
+                    <button type="submit" class="button">Filter</button>
+                    <?php if ( 'iq' !== $filter_test || '' !== $filter_subtest || '' !== $filter_status || '' !== $search ) : ?>
+                        <a class="button" href="<?= esc_url( recruitment_get_admin_url( 'question-bank' ) ) ?>">Reset</a>
+                    <?php endif; ?>
+                </form>
+                <button type="button" class="button button-primary daw-qb-btn-primary" data-new-question>+ Tambah Soal</button>
+            </div>
         </div>
         <?php endif; ?>
 
@@ -709,10 +782,10 @@ Saya tidak suka uring-uringan.</pre>
                     </tr>
                 </thead>
                 <tbody>
-                <?php if ( ! $filtered_questions ) : ?>
+                <?php if ( ! $page_questions ) : ?>
                     <tr><td colspan="7" class="daw-question-bank__empty"><?= '' !== $error ? 'Data bank soal belum tersedia karena Oracle tidak dapat dimuat.' : 'Belum ada soal yang sesuai dengan filter.' ?></td></tr>
                 <?php endif; ?>
-                <?php foreach ( $filtered_questions as $index => $question ) :
+                <?php foreach ( $page_questions as $index => $question ) :
                     $question_id = (int) ( $question['id'] ?? 0 );
                     $question_test = (string) ( $question['test'] ?? '' );
                     $question_subtest = (string) ( $question['subtest'] ?? '' );
@@ -828,6 +901,35 @@ Saya tidak suka uring-uringan.</pre>
                 </tbody>
             </table>
         </div>
+        <?php if ( $total_question_count > 0 ) : ?>
+            <nav class="daw-question-bank__pagination" aria-label="Navigasi halaman daftar soal">
+                <span class="daw-question-bank__pagination-summary">
+                    Menampilkan <?= esc_html( (string) ( $question_offset + 1 ) ) ?>–<?= esc_html( (string) min( $question_offset + $question_page_size, $total_question_count ) ) ?>
+                    dari <?= esc_html( (string) $total_question_count ) ?> soal
+                </span>
+                <div class="daw-question-bank__pagination-controls">
+                    <?php if ( $current_question_page > 1 ) : ?>
+                        <a class="daw-question-bank__pagination-step" href="<?= esc_url( add_query_arg( array_merge( $pagination_args, [ 'question_page' => $current_question_page - 1 ] ), admin_url( 'admin.php' ) ) ) ?>">‹ Sebelumnya</a>
+                    <?php else : ?>
+                        <span class="daw-question-bank__pagination-step is-disabled" aria-disabled="true">‹ Sebelumnya</span>
+                    <?php endif; ?>
+                    <div class="daw-question-bank__pagination-pages">
+                        <?php for ( $page_number = 1; $page_number <= $total_question_pages; $page_number++ ) : ?>
+                            <?php if ( $page_number === $current_question_page ) : ?>
+                                <span class="daw-question-bank__pagination-page is-current" aria-current="page"><?= esc_html( (string) $page_number ) ?></span>
+                            <?php else : ?>
+                                <a class="daw-question-bank__pagination-page" href="<?= esc_url( add_query_arg( array_merge( $pagination_args, [ 'question_page' => $page_number ] ), admin_url( 'admin.php' ) ) ) ?>" aria-label="<?= esc_attr( 'Halaman ' . $page_number ) ?>"><?= esc_html( (string) $page_number ) ?></a>
+                            <?php endif; ?>
+                        <?php endfor; ?>
+                    </div>
+                    <?php if ( $current_question_page < $total_question_pages ) : ?>
+                        <a class="daw-question-bank__pagination-step" href="<?= esc_url( add_query_arg( array_merge( $pagination_args, [ 'question_page' => $current_question_page + 1 ] ), admin_url( 'admin.php' ) ) ) ?>">Berikutnya ›</a>
+                    <?php else : ?>
+                        <span class="daw-question-bank__pagination-step is-disabled" aria-disabled="true">Berikutnya ›</span>
+                    <?php endif; ?>
+                </div>
+            </nav>
+        <?php endif; ?>
         <?php endif; ?>
     </section>
 

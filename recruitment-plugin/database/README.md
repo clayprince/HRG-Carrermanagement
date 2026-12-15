@@ -42,7 +42,7 @@ it is not a live-schema verification.
   `PERAN` must be `ADMIN_HR` or `KEPALA_DEPARTEMEN`; email and username are
   stored in the same account row.
 - The first HR account can be created from the WordPress administrator-only
-  setup form under Recruitment > Pengelolaan Akun User. The form collects a
+  setup form under Recruitment > Akun Admin User. The form collects a
   username, full name, email, department, and password; the password is hashed
   before it is written to `HRS_ROLE_AKSES`. The account schema migrations must
   be reviewed and applied by the Oracle owner before account creation; no
@@ -173,6 +173,36 @@ their SQL is compatible with the current Oracle database.
 - Existing legacy slots and bookings are retained but are not automatically
   linked to application stages. Do not backfill them without confirming the
   intended candidate/application mapping with the Oracle owner.
+- The structured HR/User interview form uses migration
+  [`migrations/025_interview_evaluation_form.sql`](migrations/025_interview_evaluation_form.sql)
+  after migrations 017 and 018. It adds per-aspect assessment JSON, the HR
+  psychotest checklist, and room for longer User interview notes. New 3-level
+  ratings are authoritative in the JSON fields; legacy numeric aspect columns
+  are not converted or relabeled. When an existing User result is updated, its
+  old numeric aspect values remain unchanged; new result rows leave those
+  legacy fields null. Review the target schema and obtain the Oracle owner's
+  approval before applying it; the plugin does not run it automatically.
+- HR interview note drafts use migration
+  [`migrations/026_hr_interview_drafts.sql`](migrations/026_hr_interview_drafts.sql)
+  after migrations 017, 018, and 025. It creates one Oracle draft row per
+  application; the draft is removed in the same transaction when HR records a
+  final pass/fail decision. The HR recommendation is derived from that
+  decision, while User Department recommendations remain advisory. Review and
+  approve the target schema before applying; the plugin does not run the
+  migration automatically.
+- HR and User interview evidence PDFs include the applicant's verified profile
+  photo when available. Photos are read from private uploads and embedded in
+  the PDF; remote image loading is disabled. A missing photo uses initials
+  instead. The HR evidence PDF is available only after an HR result is saved.
+- User-interview transfers use migration
+  [`migrations/027_user_interview_round_history.sql`](migrations/027_user_interview_round_history.sql)
+  after migrations 019 and 024. It creates an archive table for completed
+  User interview results. When HR transfers a candidate to a different
+  department, the prior result and transfer reason are retained there, the
+  active booking is released, and the candidate must book a new slot for the
+  destination department. Apply the migration only after the Oracle owner
+  reviews and approves the target schema; the plugin does not run it
+  automatically.
 
 ## Psychometric assessment linking
 
@@ -249,23 +279,26 @@ their SQL is compatible with the current Oracle database.
   historical events.
 - HR can add and edit IQ, Pauli, DISC, and PAPI questions. IQ remains divided
   into four subtests with the existing fixed time limits; additional questions
-  use those same limits. Pauli presents one vertical sum at a time for 60
-  minutes, with 20 timed lanes and an automatic lane change every three
-  minutes. Operand ranges rise by five per lane from 0–9 in the first lane
-  through 95–99 in the final lane. Applicants may enter either the ones digit
-  or the full sum (up to three digits); each lane supports up to 900 answers
-  using the on-screen keypad or keyboard. Oracle stores the generated sequence
-  and full answers in a compact encoded payload with the correct-answer score.
+  use those same limits. Pauli presents one vertical sum at a time for the
+  configured duration, with new sessions changing lanes every three minutes
+  and a shorter final lane when needed. Applicants can correct the previous
+  answer within the active lane and may enter either the ones digit or the
+  full sum (up to three digits); each lane supports up to 900 answers using
+  the on-screen keypad or keyboard. Oracle stores the generated sequence,
+  period length, and full answers in a compact encoded payload with the
+  correct-answer score.
   The question-bank admin action can create a missing active Pauli definition
   and its 20 generic lane records in one transaction; the arithmetic sequence
   itself is generated per applicant session.
   Long answer payloads are split
   into bounded CLOB binds for PDO_OCI. The Pauli bank must contain at
-  least 20 questions to provide the fixed one-hour session. The applicant
+  least 20 questions to provide a 60-minute session. The applicant
   psychotest flow has three stages: IQ, Pauli, and Personality. Personality is
   completed in order as two separately persisted subtests: DISC (24 groups of
   four statements, one "most" and one distinct "least" choice per group), then
-  PAPI Kostick (90 pairs, one required choice per pair). These question counts
+  PAPI Kostick (90 pairs, one required choice per pair). New PAPI sessions
+  always use 90 valid pairs in Oracle display order, and cannot be shortened by
+  the test settings. These question counts
   and response shapes follow the supplied company reference PDFs. Questions
   retain Oracle display order, and neither personality subtest has a hard time
   limit; the displayed elapsed-time reminders do not end a session.
@@ -273,9 +306,11 @@ their SQL is compatible with the current Oracle database.
   assessment starts. Questions HR adds before a later IQ subtest, Pauli test,
   DISC test, or PAPI test starts are included in that test; a test already in
   progress keeps its original questions and answer order.
-- Pauli remains a fixed 20-column, one-hour test. When its active bank has more
-  than 20 question templates, a new session uses the 20 most recently ordered
-  active templates, so newly added Pauli questions enter the next session.
+- Pauli duration remains configurable. New sessions use one three-minute
+  interval per lane (up to the configured duration); active sessions keep
+  their stored deadlines. Its active bank must contain at least 20 question
+  templates; when there are more, the 20 most recently ordered active
+  templates are used.
 - Psychometric routes require an authenticated applicant portal session.
 - The HR Hasil Psikotes page reads saved and completed IQ, Pauli, DISC, and PAPI
   records from Oracle, including response counts for sessions without a result
@@ -560,6 +595,12 @@ the same Oracle transaction as the reservation. Schedule edits preserve booked
 slots, lock their date and time, and reject capacity reductions below existing
 bookings. The plugin does not
 apply migration 019 automatically.
+Applicants may change an HR or User interview booking to another available
+future slot, including a different date, until the end of the calendar day on
+which the original booking was made. Changes can be repeated during that
+window; the original `BOOKED_AT` value is retained so a reschedule does not
+extend the deadline. The check and slot-capacity update run in the same Oracle
+transaction and require no additional migration.
 
 Each schedule slot also requires an interviewer name. Apply
 [`migrations/020_interview_schedule_interviewer.sql`](migrations/020_interview_schedule_interviewer.sql)

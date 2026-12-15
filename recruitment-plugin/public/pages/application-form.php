@@ -170,7 +170,11 @@ $render_question = static function ( array $question, bool $table_cell = false )
                 <?php elseif ( '' !== $document_key && ! empty( $profile_documents[ $document_key ] ) ) : ?>
                     <small class="daw-application__saved-document">Tersimpan di profil (unggah ulang jika ingin menyertakannya pada lamaran ini): <a href="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'document' => $document_key ] ) ) ?>"><?= esc_html( $profile_documents[ $document_key ]['name'] ?? 'Lihat dokumen tersimpan' ) ?></a></small>
                 <?php endif; ?>
-                <span class="daw-recruitment__upload"><input type="file" name="<?= esc_attr( $field_name ) ?>" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" <?= $accessible_label ?> <?= $required ? 'required' : '' ?>><strong><?= $has_reusable_profile_photo ? 'Ganti file (opsional)' : 'Unggah file' ?></strong><small>PDF / JPG / PNG · Maks 5 MB</small></span>
+                <?php if ( $has_reusable_profile_photo ) : ?>
+                    <small class="daw-application__saved-document">Foto tersimpan akan dipakai otomatis. Untuk menggantinya, perbarui foto di <a href="<?= esc_url( recruitment_get_public_url( 'account-profile', [ 'edit' => '1' ] ) ) ?>">Profil Akun</a>.</small>
+                <?php else : ?>
+                    <span class="daw-recruitment__upload"><input type="file" name="<?= esc_attr( $field_name ) ?>" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" <?= $accessible_label ?> <?= $required ? 'required' : '' ?>><strong>Unggah file</strong><small>PDF / JPG / PNG · Maks 5 MB</small></span>
+                <?php endif; ?>
             <?php else : ?>
                 <?php
                 $input_type = [

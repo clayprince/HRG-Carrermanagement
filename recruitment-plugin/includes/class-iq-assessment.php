@@ -77,17 +77,37 @@ class Recruitment_IQ_Assessment {
 
         $index = absint( $state['subtest_index'] ?? 0 );
         $test = $state['tests'][ $index ] ?? null;
-        if ( ! is_array( $test ) || time() >= absint( $test['deadline'] ?? 0 ) ) {
-            wp_send_json_error( [ 'message' => 'Waktu subtes sudah habis. Halaman akan melanjutkan ke subtes berikutnya.' ], 409 );
+        if ( ! is_array( $test ) ) {
+            wp_send_json_error( [ 'message' => 'Subtes aktif tidak ditemukan.' ], 409 );
         }
-
         $question_id = absint( $_POST['question_id'] ?? 0 );
         $allowed_questions = array_map( 'absint', (array) ( $test['question_order'] ?? [] ) );
         if ( ! in_array( $question_id, $allowed_questions, true ) ) {
             wp_send_json_error( [ 'message' => 'Soal tidak termasuk dalam subtes yang sedang dikerjakan.' ], 400 );
         }
+        if ( time() >= absint( $test['deadline'] ?? 0 ) ) {
+            wp_send_json_error( [ 'message' => 'Waktu subtes habis. Jawaban kosong akan dihitung sebagai tidak dijawab.' ], 409 );
+        }
         $raw_answers = wp_unslash( $_POST['selected_answers'] ?? [] );
-        $selected_answers = is_array( $raw_answers ) ? array_map( 'absint', $raw_answers ) : [];
+        if ( ! is_array( $raw_answers ) ) {
+            wp_send_json_error( [ 'message' => 'Format jawaban tes IQ tidak valid.' ], 400 );
+        }
+        $selected_answers = array_values( array_unique( array_filter( array_map( 'absint', $raw_answers ) ) ) );
+        if ( empty( $selected_answers ) ) {
+            $response_id = absint( $test['response_ids'][ $question_id ] ?? 0 );
+            if ( $response_id > 0 ) {
+                $deleted = $this->database->delete_iq_response( $candidate_id, $question_id, $response_id );
+                if ( empty( $deleted['success'] ) ) {
+                    wp_send_json_error( [ 'message' => (string) ( $deleted['error'] ?? 'Jawaban kosong gagal dihapus.' ) ], 500 );
+                }
+            }
+            unset(
+                $state['tests'][ $index ]['response_ids'][ $question_id ],
+                $state['tests'][ $index ]['answers'][ $question_id ]
+            );
+            recruitment_update_assessment_state( $user_id, self::USER_META_KEY, $state );
+            wp_send_json_success( [ 'saved' => true ] );
+        }
         $saved = $this->save_answer( $state, $index, $question_id, $selected_answers );
         if ( empty( $saved['success'] ) ) {
             wp_send_json_error( [ 'message' => (string) ( $saved['error'] ?? 'Jawaban belum tersimpan.' ) ], 400 );
@@ -133,7 +153,7 @@ class Recruitment_IQ_Assessment {
             $questions_by_id[ (int) $question['id'] ] = $question;
         }
 
-        // Ambil urutan soal dari sesi aktif atau seluruh soal bank soal yang tersedia
+        // Use only the questions assigned to this candidate's session.
         $stored_order = array_map( 'absint', (array) ( $test_state['question_order'] ?? [] ) );
         $question_order = [];
         foreach ( $stored_order as $qid ) {
@@ -141,10 +161,9 @@ class Recruitment_IQ_Assessment {
                 $question_order[] = $qid;
             }
         }
-        foreach ( array_keys( $questions_by_id ) as $available_qid ) {
-            if ( ! in_array( $available_qid, $question_order, true ) ) {
-                $question_order[] = $available_qid;
-            }
+        $question_order = array_values( array_unique( $question_order ) );
+        if ( empty( $question_order ) ) {
+            return [ 'error' => 'Soal untuk sesi IQ ini tidak lagi tersedia. Silakan hubungi tim HR.' ];
         }
 
         $questions = [];
@@ -177,6 +196,22 @@ class Recruitment_IQ_Assessment {
             $questions[] = $question;
         }
 
+        $deadline_expired = time() >= absint( $test_state['deadline'] ?? 0 );
+        $validation = $_GET['validation'] ?? '';
+        $validation_notice = '';
+        if ( $deadline_expired ) {
+            foreach ( $questions as $question ) {
+                if ( empty( $question['selected_answers'] ) ) {
+                    $validation_notice = 'Waktu subtes habis. Jawaban yang kosong dihitung sebagai tidak dijawab.';
+                    break;
+                }
+            }
+        }
+        if ( '' === $validation_notice && is_string( $validation )
+            && 'incomplete' === sanitize_key( wp_unslash( $validation ) ) ) {
+            $validation_notice = 'Masih ada soal yang belum terjawab. Lengkapi semua soal sebelum melanjutkan.';
+        }
+
         return [
             'ready' => true,
             'test' => [
@@ -185,9 +220,11 @@ class Recruitment_IQ_Assessment {
                 'deadline' => (int) $test_state['deadline'],
                 'index' => $index,
                 'count' => count( $state['tests'] ),
+                'deadline_expired' => $deadline_expired,
                 'instructions' => 'Baca setiap soal dengan teliti dan pilih jawaban sesuai petunjuk pada soal. Jawaban disimpan otomatis. Waktu subtes: ' . (int) $test['DURATION'] . ' menit.',
             ],
             'questions' => $questions,
+            'validation_notice' => $validation_notice,
             'nonce' => wp_create_nonce( 'recruitment_iq_save_answer' ),
             'ajax_url' => admin_url( 'admin-ajax.php' ),
             'advance_nonce' => wp_create_nonce( 'recruitment_iq_advance' ),
@@ -215,47 +252,35 @@ class Recruitment_IQ_Assessment {
             wp_die( esc_html__( 'Bank soal IQ belum tersedia atau belum lengkap. Silakan hubungi tim HR.', 'recruitment-plugin' ) );
         }
 
-        $total_bank_questions = 0;
+        $session_question_count = 0;
         $tests = [];
         foreach ( $catalog as $index => $test ) {
             if ( empty( $test['questions'] ) ) {
                 wp_die( esc_html__( 'Setiap subtes IQ harus memiliki bank soal yang valid. Silakan hubungi tim HR.', 'recruitment-plugin' ) );
             }
-            // Sinkronkan 100% dengan seluruh soal valid yang tersedia di bank soal subtes ini
-            $available_questions = (array) $test['questions'];
-            $question_ids = [];
-            $choice_order = [];
-            foreach ( $available_questions as $question ) {
-                $question_id = (int) $question['id'];
-                if ( count( $question['choices'] ) < 2 ) {
-                    continue;
-                }
-                $question_ids[] = $question_id;
-                $choice_order[ $question_id ] = array_map( 'intval', array_column( $question['choices'], 'id' ) );
-                shuffle( $choice_order[ $question_id ] );
-            }
-            if ( empty( $question_ids ) ) {
+            $selected_question = $this->select_random_iq_question( (array) $test['questions'] );
+            if ( null === $selected_question ) {
                 wp_die( esc_html__( 'Ada soal IQ yang belum memiliki pilihan jawaban lengkap.', 'recruitment-plugin' ) );
             }
-            shuffle( $question_ids );
-            $total_bank_questions += count( $question_ids );
+            $question_id = $selected_question['question_id'];
+            $session_question_count++;
             $tests[] = [
                 'id' => (int) $test['ID'],
                 'duration' => (int) ( $test['DURATION'] ?: 5 ),
                 'started_at' => 0,
                 'deadline' => 0,
-                'question_order' => $question_ids,
-                'choice_order' => $choice_order,
+                'question_order' => [ $question_id ],
+                'choice_order' => [ $question_id => $selected_question['choice_order'] ],
                 'answers' => [],
                 'response_ids' => [],
                 'result_id' => 0,
             ];
         }
 
-        // Sinkronkan opsi konfigurasi sistem agar konsisten dengan bank soal riil
+        // Keep the configured count aligned with the questions presented per session.
         $iq_cfg = (array) get_option( 'recruitment_psychotest_tests', [] );
         if ( isset( $iq_cfg['iq'] ) && is_array( $iq_cfg['iq'] ) ) {
-            $iq_cfg['iq']['question_count'] = $total_bank_questions;
+            $iq_cfg['iq']['question_count'] = $session_question_count;
             update_option( 'recruitment_psychotest_tests', $iq_cfg );
         }
 
@@ -299,36 +324,56 @@ class Recruitment_IQ_Assessment {
         if ( ! is_array( $test ) ) {
             wp_die( esc_html__( 'Tahap tes tidak ditemukan.', 'recruitment-plugin' ), '', [ 'response' => 409 ] );
         }
-        if ( time() >= absint( $test['deadline'] ?? 0 ) ) {
-            $this->advance_subtest( $user_id, $candidate_id, $state );
-            wp_safe_redirect( recruitment_get_public_url( 'psych-iq' ) );
-            exit;
-        }
+        $deadline_expired = time() >= absint( $test['deadline'] ?? 0 );
         $posted_answers = wp_unslash( $_POST['answers'] ?? [] );
         $answer_markers = wp_unslash( $_POST['answer_present'] ?? [] );
         if ( ! is_array( $posted_answers ) || ! is_array( $answer_markers ) ) {
             wp_die( esc_html__( 'Jawaban tes tidak valid.', 'recruitment-plugin' ), '', [ 'response' => 400 ] );
         }
+        $question_ids = array_map( 'absint', (array) ( $test['question_order'] ?? [] ) );
+        $allowed_questions = $question_ids;
         foreach ( array_keys( $answer_markers ) as $question_id ) {
-            $question_id = absint( $question_id );
-            $allowed_questions = array_map( 'absint', (array) $test['question_order'] );
-            if ( ! in_array( $question_id, $allowed_questions, true ) ) {
+            if ( ! in_array( absint( $question_id ), $allowed_questions, true ) ) {
                 wp_die( esc_html__( 'Jawaban tes tidak valid.', 'recruitment-plugin' ), '', [ 'response' => 400 ] );
             }
-            $answer_ids = $posted_answers[ $question_id ] ?? [];
-            if ( ! is_array( $answer_ids ) ) {
-                wp_die( esc_html__( 'Jawaban tes tidak valid.', 'recruitment-plugin' ), '', [ 'response' => 400 ] );
+        }
+        if ( ! $deadline_expired ) {
+            foreach ( $question_ids as $question_id ) {
+                if ( array_key_exists( $question_id, $answer_markers ) ) {
+                    $answer_ids = $posted_answers[ $question_id ] ?? [];
+                } else {
+                    $answer_ids = $test['answers'][ $question_id ] ?? [];
+                }
+                if ( ! is_array( $answer_ids ) ) {
+                    wp_die( esc_html__( 'Jawaban tes tidak valid.', 'recruitment-plugin' ), '', [ 'response' => 400 ] );
+                }
+                $answer_ids = array_values( array_filter( array_map( 'absint', $answer_ids ) ) );
+                if ( empty( $answer_ids ) ) {
+                    $redirect_args = [ 'validation' => 'incomplete' ];
+                    $application_id = absint( $state['application_id'] ?? 0 );
+                    if ( $application_id > 0 ) {
+                        $redirect_args['application_id'] = $application_id;
+                    }
+                    wp_safe_redirect( recruitment_get_public_url( 'psych-iq', $redirect_args ) );
+                    exit;
+                }
             }
-            $answer_ids = array_values( array_filter( array_map( 'absint', $answer_ids ) ) );
-            $has_saved_response = ! empty( $test['response_ids'][ $question_id ] );
-            if ( ! $answer_ids && ! $has_saved_response ) {
-                continue;
+        }
+
+        if ( ! $deadline_expired ) {
+            foreach ( array_keys( $answer_markers ) as $question_id ) {
+                $question_id = absint( $question_id );
+                $answer_ids = $posted_answers[ $question_id ] ?? [];
+                if ( ! is_array( $answer_ids ) ) {
+                    wp_die( esc_html__( 'Jawaban tes tidak valid.', 'recruitment-plugin' ), '', [ 'response' => 400 ] );
+                }
+                $answer_ids = array_values( array_filter( array_map( 'absint', $answer_ids ) ) );
+                $saved = $this->save_answer( $state, $index, $question_id, $answer_ids );
+                if ( empty( $saved['success'] ) ) {
+                    wp_die( esc_html( $saved['error'] ?? 'Jawaban belum berhasil tersimpan.' ), '', [ 'response' => 500 ] );
+                }
+                recruitment_update_assessment_state( $user_id, self::USER_META_KEY, $state );
             }
-            $saved = $this->save_answer( $state, $index, $question_id, $answer_ids );
-            if ( empty( $saved['success'] ) ) {
-                wp_die( esc_html( $saved['error'] ?? 'Jawaban belum berhasil tersimpan.' ), '', [ 'response' => 500 ] );
-            }
-            recruitment_update_assessment_state( $user_id, self::USER_META_KEY, $state );
         }
 
         $this->advance_subtest( $user_id, $candidate_id, $state );
@@ -382,16 +427,35 @@ class Recruitment_IQ_Assessment {
                 || empty( $next_test['questions'] ) ) {
                 wp_die( esc_html__( 'Bank soal subtes IQ berikutnya belum tersedia atau berubah. Silakan hubungi tim HR.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
             }
-            foreach ( $next_test['questions'] as $question ) {
-                $question_id = (int) $question['id'];
-                if ( $question_id < 1 || count( $question['choices'] ) < 2 ) {
-                    wp_die( esc_html__( 'Ada soal IQ yang belum memiliki pilihan jawaban lengkap.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
-                }
-                $next_questions[] = $question_id;
-                $next_choice_order[ $question_id ] = array_map( 'intval', array_column( $question['choices'], 'id' ) );
-                shuffle( $next_choice_order[ $question_id ] );
+            $selected_question = $this->select_random_iq_question( (array) $next_test['questions'] );
+            if ( null === $selected_question ) {
+                wp_die( esc_html__( 'Ada soal IQ yang belum memiliki pilihan jawaban lengkap.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
             }
-            shuffle( $next_questions );
+            $selected_question_id = $selected_question['question_id'];
+            $next_questions = [ $selected_question_id ];
+            $next_choice_order[ $selected_question_id ] = $selected_question['choice_order'];
+        }
+
+        $response_ids = [];
+        foreach ( (array) ( $test['response_ids'] ?? [] ) as $question_id => $response_id ) {
+            $question_id = absint( $question_id );
+            $response_id = absint( $response_id );
+            if ( empty( $test['answers'][ $question_id ] ) ) {
+                if ( $response_id > 0 ) {
+                    $deleted = $this->database->delete_iq_response( $candidate_id, $question_id, $response_id );
+                    if ( empty( $deleted['success'] ) ) {
+                        wp_die( esc_html( $deleted['error'] ?? 'Jawaban kosong gagal dibersihkan.' ), '', [ 'response' => 500 ] );
+                    }
+                }
+                unset(
+                    $state['tests'][ $index ]['response_ids'][ $question_id ],
+                    $state['tests'][ $index ]['answers'][ $question_id ]
+                );
+                continue;
+            }
+            if ( $response_id > 0 ) {
+                $response_ids[] = $response_id;
+            }
         }
 
         $result = $this->database->complete_iq_subtest(
@@ -399,7 +463,7 @@ class Recruitment_IQ_Assessment {
             absint( $state['application_id'] ?? 0 ),
             (int) $test['id'],
             gmdate( 'Y-m-d H:i:s', (int) $test['started_at'] ),
-            array_values( array_map( 'absint', (array) $test['response_ids'] ) )
+            $response_ids
         );
         if ( empty( $result['success'] ) || empty( $result['result_id'] ) ) {
             wp_die( esc_html( $result['error'] ?? 'Hasil subtes gagal disimpan.' ), '', [ 'response' => 500 ] );
@@ -427,5 +491,30 @@ class Recruitment_IQ_Assessment {
             $state['tests'][ $next_index ]['deadline'] = $now + ( (int) $state['tests'][ $next_index ]['duration'] * MINUTE_IN_SECONDS );
         }
         recruitment_update_assessment_state( $user_id, self::USER_META_KEY, $state );
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $questions
+     * @return array{question_id: int, choice_order: array<int, int>}|null
+     */
+    private function select_random_iq_question( array $questions ): ?array {
+        $valid_questions = [];
+        foreach ( $questions as $question ) {
+            $question_id = absint( $question['id'] ?? 0 );
+            $choices = (array) ( $question['choices'] ?? [] );
+            if ( $question_id > 0 && count( $choices ) >= 2 ) {
+                $valid_questions[] = [
+                    'question_id' => $question_id,
+                    'choice_order' => array_map( 'intval', array_column( $choices, 'id' ) ),
+                ];
+            }
+        }
+        if ( empty( $valid_questions ) ) {
+            return null;
+        }
+        shuffle( $valid_questions );
+        $selected = $valid_questions[0];
+        shuffle( $selected['choice_order'] );
+        return $selected;
     }
 }

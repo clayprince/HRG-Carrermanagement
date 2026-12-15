@@ -27,6 +27,7 @@ require_once __DIR__ . '/database/class-database.php';
 require_once __DIR__ . '/includes/class-applicant-profile.php';
 require_once __DIR__ . '/includes/class-psychotest-proctoring.php';
 require_once __DIR__ . '/includes/class-application.php';
+require_once __DIR__ . '/includes/class-candidate-matcher.php';
 require_once __DIR__ . '/includes/class-auth.php';
 require_once __DIR__ . '/includes/class-iq-assessment.php';
 require_once __DIR__ . '/includes/class-pauli-assessment.php';

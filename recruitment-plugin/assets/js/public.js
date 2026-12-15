@@ -6,12 +6,14 @@
   window.RecruitmentPublicScripts = true;
   document.documentElement.classList.add("js");
   setupPortalRole();
+  setupApplicantLoginPasswordToggle();
   setupApplicationWizard();
   setupApplicationHistoryControls();
   setupConsentButton();
   setupScreenExplorer();
   setupApplicantAccountMenu();
   setupAccountConfirmationRedirect();
+  setupInterviewBookingReschedule();
   setupApplicantProfileRepeater();
   setupApplicantProfilePhotoUpload();
   setupPsychotestInfo();
@@ -124,6 +126,35 @@
     if ("true" === forgotModal.dataset.autoOpen) {
       forgotModal.showModal();
     }
+  }
+
+  function setupApplicantLoginPasswordToggle() {
+    document
+      .querySelectorAll("[data-password-toggle]")
+      .forEach(function setupPasswordToggle(button) {
+        const input = document.getElementById(button.dataset.passwordToggle);
+        if (!input) {
+          return;
+        }
+
+        button.addEventListener("click", function togglePasswordVisibility() {
+          const isVisible = "password" === input.type;
+          input.type = isVisible ? "text" : "password";
+          button.setAttribute(
+            "aria-label",
+            isVisible ? "Sembunyikan kata sandi" : "Tampilkan kata sandi",
+          );
+          button.setAttribute("aria-pressed", String(isVisible));
+          button
+            .querySelector(".daw-applicant-login__eye")
+            .toggleAttribute("hidden", isVisible);
+          button
+            .querySelector(".daw-applicant-login__eye-off")
+            .toggleAttribute("hidden", !isVisible);
+        });
+
+        button.hidden = false;
+      });
   }
 
   function setupPsychotestInfo() {
@@ -382,6 +413,59 @@
     window.setTimeout(function redirectToApplicantProfile() {
       window.location.assign(notice.dataset.accountConfirmationRedirect);
     }, 1400);
+  }
+
+  function setupInterviewBookingReschedule() {
+    const form = document.querySelector("[data-interview-reschedule]");
+    const toggleButton = document.querySelector("[data-reschedule-toggle]");
+    const slotsPanel = document.querySelector("[data-reschedule-slots]");
+    const confirmation = document.querySelector(".daw-interview-reschedule-confirmation");
+    if (!toggleButton || !slotsPanel || !confirmation) {
+      return;
+    }
+
+    const selection = confirmation.querySelector("[data-reschedule-selection]");
+    const summary = confirmation.querySelector("[data-reschedule-summary]");
+    const submitButton = confirmation.querySelector("[data-reschedule-submit]");
+    const fallbackButton = form ? form.querySelector("[data-reschedule-fallback]") : null;
+    const setEditorVisibility = function setEditorVisibility(isOpen) {
+      slotsPanel.hidden = !isOpen;
+      if (selection) {
+        selection.hidden = !isOpen;
+      }
+      toggleButton.setAttribute("aria-expanded", String(isOpen));
+      toggleButton.textContent = isOpen ? "Tutup Pilihan Jadwal" : "Ubah Jadwal";
+    };
+
+    toggleButton.addEventListener("click", function toggleInterviewReschedule() {
+      setEditorVisibility("true" !== toggleButton.getAttribute("aria-expanded"));
+    });
+
+    if (!form || !summary || !submitButton) {
+      return;
+    }
+    if (fallbackButton) {
+      fallbackButton.hidden = true;
+    }
+
+    form.addEventListener("change", function updateRescheduleConfirmation(event) {
+      const input = event.target.closest('input[name="schedule_id"]');
+      if (!input || !input.checked) {
+        return;
+      }
+
+      const slot = input.closest(".daw-interview-slot");
+      const day = input.closest(".daw-interview-day");
+      const time = slot ? slot.querySelector(".daw-interview-slot__details strong") : null;
+      const details = slot ? slot.querySelector(".daw-interview-slot__details small") : null;
+      const date = day ? day.querySelector("legend") : null;
+      if (!slot || !day || !time || !details || !date) {
+        return;
+      }
+
+      summary.textContent = `${date.textContent.trim()} · ${time.textContent.trim()} · ${details.textContent.trim()}`;
+      submitButton.disabled = false;
+    });
   }
 
   function setupApplicantProfileRepeater() {
@@ -908,8 +992,9 @@
 
     const form = root.querySelector("[data-iq-form]");
     const status = root.querySelector("[data-iq-save-status]");
-    const timer = document.querySelector("[data-iq-timer]");
-    if (!form || !status || !timer) {
+    const warning = root.querySelector("[data-iq-validation-warning]");
+    const timers = [...document.querySelectorAll("[data-iq-timer]")];
+    if (!form || !status || timers.length === 0) {
       return;
     }
 
@@ -925,6 +1010,10 @@
         .filter((question) => question.querySelector("[data-iq-answer]:checked"))
         .map((question) => question.dataset.iqQuestion || ""),
     );
+    const deadline = Number(root.dataset.deadline || 0);
+    let deadlineReached = Math.floor(Date.now() / 1000) >= deadline;
+    let deadlineSubmitAttempted = false;
+    let submissionInProgress = false;
     let currentIndex = Math.min(
       Math.max(0, Number(root.dataset.currentIndex || 0)),
       Math.max(0, questions.length - 1),
@@ -968,6 +1057,26 @@
         questionCounter.textContent = `${currentIndex + 1} / ${questions.length}`;
       }
       updateProgress();
+    };
+    const focusFirstUnansweredQuestion = function focusFirstUnansweredIqQuestion() {
+      const firstUnansweredIndex = questions.findIndex(function findUnansweredQuestion(question) {
+        return !savedQuestions.has(question.dataset.iqQuestion || "");
+      });
+      if (firstUnansweredIndex < 0) {
+        if (warning) {
+          warning.hidden = true;
+        }
+        return false;
+      }
+      if (warning) {
+        warning.textContent = "Masih ada soal yang belum terjawab. Lengkapi semua soal sebelum melanjutkan.";
+        warning.hidden = false;
+      }
+      showQuestion(firstUnansweredIndex);
+      questions[firstUnansweredIndex]
+        .querySelector("[data-iq-answer]:not(:disabled)")
+        ?.focus();
+      return true;
     };
     let saveQueue = Promise.resolve();
     const saveQuestion = function saveQuestion(question) {
@@ -1028,6 +1137,9 @@
       const shouldAdvance = event.target.checked;
       saveQuestion(question)
         .then(function moveAfterSavedAnswer() {
+          if (deadlineReached) {
+            return;
+          }
           if (shouldAdvance && currentIndex === questionIndex) {
             if (questionIndex === questions.length - 1) {
               return;
@@ -1038,54 +1150,100 @@
         .catch(function keepSaveErrorVisible() {});
     });
 
+    const submitIqAnswers = async function submitIqAssessment(formData) {
+      try {
+        const actionUrl = form.action || window.location.href;
+        const response = await fetch(actionUrl, {
+          method: "POST",
+          body: formData,
+          credentials: "same-origin",
+        });
+        const html = await response.text();
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(html, "text/html");
+
+        const completeCard = doc.querySelector(".daw-psych-test-card--complete");
+        const newExamLayout = doc.querySelector(".daw-exam-layout");
+
+        if (completeCard || !newExamLayout) {
+          window.location.href = response.url || window.location.href;
+          return;
+        }
+
+        const oldBar = document.querySelector(".daw-exam-bar");
+        const newBar = doc.querySelector(".daw-exam-bar");
+        if (oldBar && newBar) {
+          oldBar.innerHTML = newBar.innerHTML;
+        }
+
+        const oldPrimary = document.querySelector(".daw-exam-primary");
+        const newPrimary = doc.querySelector(".daw-exam-primary");
+        if (oldPrimary && newPrimary) {
+          oldPrimary.innerHTML = newPrimary.innerHTML;
+        }
+
+        setupIqAssessment();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } catch (_) {
+        HTMLFormElement.prototype.submit.call(form);
+      }
+    };
+
     form.addEventListener("submit", function waitForIqSaves(event) {
       event.preventDefault();
+      const timedOut = deadlineReached || Math.floor(Date.now() / 1000) >= deadline;
+      if (!timedOut && focusFirstUnansweredQuestion()) {
+        return;
+      }
+      if (submissionInProgress) {
+        return;
+      }
+      submissionInProgress = true;
+      deadlineReached = timedOut || deadlineReached;
+      const formData = new FormData(form);
+      form.inert = true;
+      if (timedOut) {
+        deadlineSubmitAttempted = true;
+        if (warning && savedQuestions.size !== questions.length) {
+          warning.textContent = "Waktu subtes habis. Jawaban kosong dihitung sebagai tidak dijawab.";
+          warning.hidden = false;
+        }
+      } else if (warning) {
+        warning.hidden = true;
+      }
       if (finishButton) {
         finishButton.disabled = true;
         finishButton.textContent = "Memuat subtes berikutnya...";
       }
-      status.textContent = "Menyimpan jawaban subtes...";
-      saveQueue
+      status.textContent = timedOut ? "Waktu subtes habis. Menyelesaikan subtes..." : "Menyimpan jawaban subtes...";
+      const pendingSaves = timedOut
+        ? saveQueue.catch(function continueAfterExpiredSaveFailure() {})
+        : saveQueue;
+      pendingSaves
         .then(async function submitIqForm() {
-          try {
-            const formData = new FormData(form);
-            const actionUrl = form.action || window.location.href;
-            const response = await fetch(actionUrl, {
-              method: "POST",
-              body: formData,
-              credentials: "same-origin",
-            });
-            const html = await response.text();
-            const parser = new DOMParser();
-            const doc = parser.parseFromString(html, "text/html");
-
-            const completeCard = doc.querySelector(".daw-psych-test-card--complete");
-            const newExamLayout = doc.querySelector(".daw-exam-layout");
-
-            if (completeCard || !newExamLayout) {
-              window.location.href = response.url || window.location.href;
-              return;
+          const expiredNow = timedOut || deadlineReached || Math.floor(Date.now() / 1000) >= deadline;
+          if (!expiredNow && focusFirstUnansweredQuestion()) {
+            submissionInProgress = false;
+            form.inert = false;
+            if (finishButton) {
+              finishButton.disabled = false;
+              finishButton.textContent = "Selesaikan subtes \u2192";
             }
-
-            const oldBar = document.querySelector(".daw-exam-bar");
-            const newBar = doc.querySelector(".daw-exam-bar");
-            if (oldBar && newBar) {
-              oldBar.innerHTML = newBar.innerHTML;
-            }
-
-            const oldPrimary = document.querySelector(".daw-exam-primary");
-            const newPrimary = doc.querySelector(".daw-exam-primary");
-            if (oldPrimary && newPrimary) {
-              oldPrimary.innerHTML = newPrimary.innerHTML;
-            }
-
-            setupIqAssessment();
-            window.scrollTo({ top: 0, behavior: "smooth" });
-          } catch (_) {
-            HTMLFormElement.prototype.submit.call(form);
+            return;
           }
+          if (expiredNow) {
+            deadlineReached = true;
+            deadlineSubmitAttempted = true;
+          }
+          await submitIqAnswers(formData);
         })
-        .catch(function keepSubmitBlockedAfterSaveFailure() {
+        .catch(function keepSubmitAvailableAfterSaveFailure() {
+          submissionInProgress = false;
+          form.inert = false;
+          if (deadlineReached || Math.floor(Date.now() / 1000) >= deadline) {
+            form.requestSubmit();
+            return;
+          }
           if (finishButton) {
             finishButton.disabled = false;
             finishButton.textContent = "Selesaikan subtes \u2192";
@@ -1107,14 +1265,26 @@
     });
 
     showQuestion(currentIndex);
-    const deadline = Number(root.dataset.deadline || 0);
+    if (warning && !warning.hidden) {
+      questions[currentIndex]?.querySelector("[data-iq-answer]:not(:disabled)")?.focus();
+    }
     const updateTimer = function updateIqTimer() {
+      if (!document.documentElement.contains(root)) {
+        return;
+      }
       const remaining = Math.max(0, deadline - Math.floor(Date.now() / 1000));
       const minutes = Math.floor(remaining / 60);
       const seconds = remaining % 60;
-      timer.textContent = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+      const timeText = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+      timers.forEach(function updateIqTimerDisplay(timer) {
+        timer.textContent = timeText;
+      });
       if (remaining === 0) {
-        form.requestSubmit();
+        deadlineReached = true;
+        if (!deadlineSubmitAttempted) {
+          deadlineSubmitAttempted = true;
+          form.requestSubmit();
+        }
       } else {
         window.setTimeout(updateTimer, 1000);
       }
@@ -1134,19 +1304,25 @@
     const segmentTimer = root.querySelector("[data-pauli-segment-timer]");
     const totalTimer = root.querySelector("[data-pauli-total-timer]");
     const currentAnswer = root.querySelector("[data-pauli-current-answer]");
+    const previousQuestion = root.querySelector("[data-pauli-previous-question]");
     const previousAnswer = root.querySelector("[data-pauli-previous]");
     const leftNumber = root.querySelector("[data-pauli-left]");
     const rightNumber = root.querySelector("[data-pauli-right]");
     const correctCount = root.querySelector("[data-pauli-correct]");
     const incorrectCount = root.querySelector("[data-pauli-incorrect]");
     const answeredCount = root.querySelector("[data-pauli-answered]");
-    const numberSequence = (root.dataset.numberSequence || "")
-      .split(",")
-      .map(function parsePauliNumber(value) {
-        return Number(value);
-      });
     const answerWidth = Number(root.dataset.answerWidth || 1);
     const answerPlaceholder = "-".repeat(answerWidth);
+    if (!status) {
+      return;
+    }
+    let periods;
+    try {
+      periods = JSON.parse(root.dataset.periods || "[]");
+    } catch (error) {
+      status.textContent = "Data periode Pauli tidak dapat dibaca.";
+      return;
+    }
     if (
       !form ||
       !payload ||
@@ -1154,27 +1330,76 @@
       !currentAnswer ||
       !leftNumber ||
       !rightNumber ||
-      !root.dataset.numberSequence ||
+      !Array.isArray(periods) ||
       ![1, 3].includes(answerWidth) ||
       payload.value.length % answerWidth !== 0
     ) {
       return;
     }
 
-    const answers = [];
-    for (let index = 0; index < payload.value.length; index += answerWidth) {
-      answers.push(payload.value.slice(index, index + answerWidth));
+    periods = periods.map(function normalizePauliPeriod(period, index) {
+      const numbers = Array.isArray(period.numbers)
+        ? period.numbers.map(Number)
+        : [];
+      const answerText = String(period.answers || "");
+      const answers = [];
+      for (let answerIndex = 0; answerIndex < answerText.length; answerIndex += answerWidth) {
+        answers.push(answerText.slice(answerIndex, answerIndex + answerWidth));
+      }
+      return {
+        segment: Number(period.segment ?? index),
+        deadline: Number(period.deadline || 0),
+        numbers,
+        answers,
+        loaded: numbers.length > 1,
+        version: 0,
+        savedVersion: 0,
+        queuedVersion: 0,
+        saveTimer: 0,
+        extending: false,
+      };
+    });
+    let activeSegment = Number(root.dataset.segment || 0);
+    if (
+      !periods[activeSegment] ||
+      !periods[activeSegment].loaded ||
+      periods.some(function invalidPeriod(period) {
+        if (!period.loaded) {
+          return period.numbers.length !== 0 || period.answers.length !== 0;
+        }
+        return period.numbers.length < 2 ||
+          period.answers.length !== period.numbers.length - 1 ||
+          period.numbers.some(function invalidNumber(number) {
+            return !Number.isInteger(number) || number < 0 || number > 9;
+          });
+      })
+    ) {
+      status.textContent = "Data soal Pauli tidak sesuai. Muat ulang halaman atau hubungi tim HR.";
+      return;
     }
-    const answerLimit = answers.length;
-    let cursor = Number(root.dataset.cursor || 0);
+
+    const activeAnswers = [];
+    for (let index = 0; index < payload.value.length; index += answerWidth) {
+      activeAnswers.push(payload.value.slice(index, index + answerWidth));
+    }
+    if (activeAnswers.length !== periods[activeSegment].answers.length) {
+      status.textContent = "Data jawaban Pauli tidak sesuai. Muat ulang halaman.";
+      return;
+    }
+    periods[activeSegment].answers = activeAnswers;
+    let period = periods[activeSegment];
+    let answers = period.answers;
+    let numberSequence = period.numbers;
+    let answerLimit = answers.length;
+    let cursor = Math.min(Number(root.dataset.cursor || 0), answerLimit);
     let correct = Number(root.dataset.correct || 0);
     let incorrect = Number(root.dataset.incorrect || 0);
-    let saveTimer = 0;
-    let version = 0;
-    let savedVersion = 0;
-    let queuedVersion = 0;
+    let answered = correct + incorrect;
     let saveQueue = Promise.resolve();
-    let boundarySaveStarted = false;
+    let sessionFinished = false;
+    let finishInProgress = false;
+    const segmentLabel = root.querySelector("[data-pauli-period-label]");
+    const periodCount = root.querySelector("[data-pauli-period-count]");
     const setAnswerControlsDisabled = function setAnswerControlsDisabled(disabled) {
       root
         .querySelectorAll("[data-pauli-key], [data-pauli-clear], [data-pauli-confirm]")
@@ -1182,86 +1407,281 @@
           button.disabled = disabled;
         });
     };
-    const updateProblem = function updateProblem() {
-      while (cursor < answerLimit && answers[cursor] !== answerPlaceholder) {
-        cursor += 1;
+    const updatePeriodLabels = function updatePauliPeriodLabels() {
+      if (segmentLabel) {
+        segmentLabel.textContent =
+          `TES PAULI · PERIODE REKAP ${activeSegment + 1} DARI ${periods.length}`;
       }
-      root.dataset.cursor = String(cursor);
-      currentAnswer.value = "";
-      if (cursor >= answerLimit || cursor + 1 >= numberSequence.length) {
-        leftNumber.textContent = "—";
-        rightNumber.textContent = "—";
-        status.textContent = "Lajur ini selesai. Tunggu aba-aba untuk lajur berikutnya.";
-        setAnswerControlsDisabled(true);
-        return;
+      if (periodCount) {
+        periodCount.textContent = `${activeSegment + 1} / ${periods.length} periode`;
       }
-      leftNumber.textContent = String(numberSequence[cursor]);
-      rightNumber.textContent = String(numberSequence[cursor + 1]);
-      if (previousAnswer) {
-        previousAnswer.textContent = cursor > 0 ? String(Number(answers[cursor - 1])) : "—";
-      }
-      setAnswerControlsDisabled(false);
     };
-    const saveColumn = function saveColumn() {
-      const submittedVersion = version;
-      queuedVersion = Math.max(queuedVersion, submittedVersion);
+    const saveColumn = function savePauliColumn(segment) {
+      const column = periods[segment];
+      if (!column) {
+        return Promise.reject(new Error("Periode Pauli tidak ditemukan."));
+      }
+      const submittedVersion = column.version;
+      const submittedAnswers = column.answers.join("");
+      column.queuedVersion = Math.max(column.queuedVersion, submittedVersion);
       const body = new URLSearchParams({
         action: "recruitment_pauli_save_column",
         nonce: root.dataset.saveNonce || "",
-        segment: root.dataset.segment || "",
-        answers: answers.join(""),
+        segment: String(segment),
+        answers: submittedAnswers,
       });
-      status.textContent = "Menyimpan jawaban...";
+      if (segment === activeSegment && !sessionFinished) {
+        status.textContent = "Menyimpan jawaban...";
+      }
       saveQueue = saveQueue
         .catch(function continueAfterPreviousSaveFailure() {})
         .then(function sendColumn() {
           return postAssessment(root.dataset.ajaxUrl, body);
         })
         .then(function savedColumn() {
-          savedVersion = Math.max(savedVersion, submittedVersion);
-          status.textContent = "Jawaban tersimpan.";
+          column.savedVersion = Math.max(column.savedVersion, submittedVersion);
+          if (segment === activeSegment && !sessionFinished) {
+            status.textContent = "Jawaban tersimpan.";
+          }
         })
         .catch(function reportColumnError(error) {
-          queuedVersion = savedVersion;
-          status.textContent = error.message;
+          column.queuedVersion = column.savedVersion;
+          if (segment === activeSegment && !sessionFinished) {
+            status.textContent = error.message;
+          }
           throw error;
         });
       return saveQueue;
     };
-
-    const scheduleSave = function scheduleSave() {
-      window.clearTimeout(saveTimer);
-      if (version - savedVersion >= 10 && version > queuedVersion) {
-        saveColumn().catch(function keepFailureVisible() {});
+    const loadPauliPeriod = function loadPauliPeriod(segment) {
+      const body = new URLSearchParams({
+        action: "recruitment_pauli_load_column",
+        nonce: root.dataset.loadNonce || "",
+        segment: String(segment),
+      });
+      return postAssessment(root.dataset.ajaxUrl, body).then(function receivePauliPeriod(response) {
+        const data = response.data || {};
+        const target = periods[segment];
+        const numbers = Array.isArray(data.numbers) ? data.numbers.map(Number) : [];
+        const answerText = String(data.answers || "");
+        const loadedAnswers = [];
+        for (let index = 0; index < answerText.length; index += answerWidth) {
+          loadedAnswers.push(answerText.slice(index, index + answerWidth));
+        }
+        if (
+          !target ||
+          Number(data.segment) !== segment ||
+          numbers.length < 2 ||
+          loadedAnswers.length !== numbers.length - 1 ||
+          numbers.some(function invalidLoadedNumber(number) {
+            return !Number.isInteger(number) || number < 0 || number > 9;
+          })
+        ) {
+          throw new Error("Data periode Pauli tidak valid. Muat ulang halaman.");
+        }
+        target.numbers = numbers;
+        target.answers = loadedAnswers;
+        target.deadline = Number(data.deadline || target.deadline);
+        target.loaded = true;
+        target.cursor = Number(data.cursor || 0);
+        target.metrics = {
+          answered: Number(data.answered || 0),
+          correct: Number(data.correct || 0),
+          incorrect: Number(data.incorrect || 0),
+        };
+        return data;
+      });
+    };
+    const maybeExtendColumn = function maybeExtendPauliColumn() {
+      const currentPeriod = periods[activeSegment];
+      if (
+        !currentPeriod ||
+        !currentPeriod.loaded ||
+        currentPeriod.extending ||
+        sessionFinished ||
+        Date.now() >= currentPeriod.deadline * 1000 ||
+        Date.now() >= Number(root.dataset.deadline || 0) * 1000
+      ) {
         return;
       }
-      saveTimer = window.setTimeout(function persistPauliColumn() {
-        if (version > savedVersion && version > queuedVersion) {
-          saveColumn().catch(function keepFailureVisible() {});
+      const lead = Math.min(10, Math.max(3, Math.floor(answerLimit / 5)));
+      if (cursor < answerLimit - lead) {
+        return;
+      }
+
+      currentPeriod.extending = true;
+      const expectedCount = currentPeriod.numbers.length - 1;
+      const extend = function requestMorePauliPairs() {
+        const body = new URLSearchParams({
+          action: "recruitment_pauli_extend_column",
+          nonce: root.dataset.extendNonce || "",
+          segment: String(activeSegment),
+          answer_count: String(expectedCount),
+        });
+        return saveColumn(activeSegment)
+          .then(function persistCurrentColumn() {
+            return postAssessment(root.dataset.ajaxUrl, body);
+          })
+          .then(function applyPauliExtension(response) {
+            const data = response.data || {};
+            const addedNumbers = Array.isArray(data.numbers)
+              ? data.numbers.map(Number)
+              : [];
+            const addedCount = Number(data.answer_count || 0) - (currentPeriod.numbers.length - 1);
+            if (
+              addedCount < 0 ||
+              addedCount !== addedNumbers.length ||
+              addedNumbers.some(function invalidAddedNumber(number) {
+                return !Number.isInteger(number) || number < 0 || number > 9;
+              })
+            ) {
+              throw new Error("Soal Pauli tambahan tidak valid. Muat ulang halaman.");
+            }
+            currentPeriod.numbers.push(...addedNumbers);
+            for (let index = 0; index < addedCount; index += 1) {
+              currentPeriod.answers.push(answerPlaceholder);
+            }
+            currentPeriod.extending = false;
+            if (activeSegment === currentPeriod.segment) {
+              period = currentPeriod;
+              answers = period.answers;
+              numberSequence = period.numbers;
+              answerLimit = answers.length;
+              payload.value = answers.join("");
+              updateProblem();
+              if (cursor < answerLimit - 10) {
+                status.textContent = "Soal tambahan siap. Silakan lanjut.";
+              }
+              saveColumn(activeSegment).catch(function keepExtensionSaveFailureVisible() {});
+            }
+          })
+          .catch(function reportExtensionError(error) {
+            currentPeriod.extending = false;
+            if (error.status !== 409 && activeSegment === currentPeriod.segment) {
+              status.textContent = error.message;
+            }
+            if (cursor >= answerLimit && activeSegment === currentPeriod.segment && !sessionFinished) {
+              window.setTimeout(maybeExtendColumn, 2500);
+            }
+          });
+      };
+      extend();
+    };
+    const updateProblem = function updateProblem() {
+      root.dataset.cursor = String(cursor);
+      if (!period.loaded) {
+        leftNumber.textContent = "—";
+        rightNumber.textContent = "—";
+        currentAnswer.value = "";
+        status.textContent = "Memuat periode rekap berikutnya...";
+        setAnswerControlsDisabled(true);
+        if (previousQuestion) {
+          previousQuestion.disabled = true;
+        }
+        return;
+      }
+      if (cursor >= answerLimit || cursor + 1 >= numberSequence.length) {
+        leftNumber.textContent = "—";
+        rightNumber.textContent = "—";
+        currentAnswer.value = "";
+        status.textContent = period.extending
+          ? "Menyiapkan pasangan angka berikutnya..."
+          : "Menyiapkan pasangan angka berikutnya. Harap tunggu.";
+        setAnswerControlsDisabled(true);
+        maybeExtendColumn();
+      } else {
+        leftNumber.textContent = String(numberSequence[cursor]);
+        rightNumber.textContent = String(numberSequence[cursor + 1]);
+        currentAnswer.value =
+          answers[cursor] === answerPlaceholder ? "" : answers[cursor];
+        setAnswerControlsDisabled(sessionFinished);
+        maybeExtendColumn();
+      }
+      if (previousAnswer) {
+        const answer = cursor > 0 ? answers[cursor - 1] : answerPlaceholder;
+        previousAnswer.textContent =
+          answer !== answerPlaceholder ? String(Number(answer)) : "—";
+      }
+      if (previousQuestion) {
+        previousQuestion.disabled = sessionFinished || cursor <= 0;
+      }
+    };
+    const adoptLoadedPeriod = function adoptLoadedPauliPeriod(segment, data) {
+      activeSegment = segment;
+      period = periods[segment];
+      answers = period.answers;
+      numberSequence = period.numbers;
+      answerLimit = answers.length;
+      cursor = Math.min(Number(data.cursor || 0), answerLimit);
+      correct = Number(data.correct || 0);
+      incorrect = Number(data.incorrect || 0);
+      answered = Number(data.answered || 0);
+      root.dataset.segment = String(segment);
+      root.dataset.segmentDeadline = String(period.deadline);
+      root.dataset.cursor = String(cursor);
+      root.dataset.correct = String(correct);
+      root.dataset.incorrect = String(incorrect);
+      payload.value = answers.join("");
+      if (correctCount) {
+        correctCount.textContent = String(correct);
+      }
+      if (incorrectCount) {
+        incorrectCount.textContent = String(incorrect);
+      }
+      if (answeredCount) {
+        answeredCount.textContent = String(answered);
+      }
+      updatePeriodLabels();
+      updateProblem();
+    };
+    const scheduleSave = function scheduleSave() {
+      const currentPeriod = periods[activeSegment];
+      window.clearTimeout(currentPeriod.saveTimer);
+      if (
+        currentPeriod.version - currentPeriod.savedVersion >= 10 &&
+        currentPeriod.version > currentPeriod.queuedVersion
+      ) {
+        saveColumn(activeSegment).catch(function keepFailureVisible() {});
+        return;
+      }
+      currentPeriod.saveTimer = window.setTimeout(function persistPauliColumn() {
+        if (
+          currentPeriod.version > currentPeriod.savedVersion &&
+          currentPeriod.version > currentPeriod.queuedVersion
+        ) {
+          saveColumn(currentPeriod.segment).catch(function keepFailureVisible() {});
         }
       }, 2500);
     };
     const enterDigit = function enterPauliDigit(digit) {
-      if (currentAnswer.value.length < answerWidth) {
+      if (!sessionFinished && cursor < answerLimit && currentAnswer.value.length < answerWidth) {
         currentAnswer.value += digit;
       }
     };
     const acceptAnswer = function acceptAnswer() {
-      if (!/^[0-9]{1,3}$/.test(currentAnswer.value) || cursor >= answerLimit) {
+      if (sessionFinished || !/^[0-9]{1,3}$/.test(currentAnswer.value) || cursor >= answerLimit) {
         return;
       }
       const answer = currentAnswer.value.padStart(answerWidth, "0");
-      answers[cursor] = answer;
-      payload.value = answers.join("");
+      const previous = answers[cursor];
+      const previousWasAnswered = previous !== answerPlaceholder;
       const expected = numberSequence[cursor] + numberSequence[cursor + 1];
       const enteredValue = Number(currentAnswer.value);
-      if (enteredValue === expected || enteredValue === expected % 10) {
-        correct += 1;
-      } else {
-        incorrect += 1;
+      const isCorrect = enteredValue === expected || enteredValue === expected % 10;
+      const wasCorrect =
+        previousWasAnswered &&
+        (Number(previous) === expected || Number(previous) === expected % 10);
+      answers[cursor] = answer;
+      payload.value = answers.join("");
+      if (isCorrect !== wasCorrect) {
+        correct += isCorrect ? 1 : -1;
       }
+      if (!previousWasAnswered) {
+        answered += 1;
+      }
+      incorrect = answered - correct;
       cursor += 1;
-      version += 1;
+      period.version += 1;
       root.dataset.cursor = String(cursor);
       root.dataset.correct = String(correct);
       root.dataset.incorrect = String(incorrect);
@@ -1272,7 +1692,7 @@
         incorrectCount.textContent = String(incorrect);
       }
       if (answeredCount) {
-        answeredCount.textContent = String(correct + incorrect);
+        answeredCount.textContent = String(answered);
       }
       status.textContent = "Jawaban diterima.";
       updateProblem();
@@ -1288,11 +1708,21 @@
         return;
       }
       if (event.target.closest("[data-pauli-clear]")) {
-        currentAnswer.value = "";
+        if (!sessionFinished) {
+          currentAnswer.value = "";
+        }
         return;
       }
       if (event.target.closest("[data-pauli-confirm]")) {
         acceptAnswer();
+        return;
+      }
+      if (event.target.closest("[data-pauli-previous-question]")) {
+        if (!sessionFinished && cursor > 0) {
+          cursor -= 1;
+          updateProblem();
+          status.textContent = "Perbaiki jawaban ini, lalu konfirmasi untuk melanjutkan.";
+        }
       }
     });
     root.addEventListener("keydown", function handlePauliKeyboard(event) {
@@ -1301,7 +1731,9 @@
         enterDigit(event.key);
       } else if ("Backspace" === event.key) {
         event.preventDefault();
-        currentAnswer.value = currentAnswer.value.slice(0, -1);
+        if (!sessionFinished) {
+          currentAnswer.value = currentAnswer.value.slice(0, -1);
+        }
       } else if ("Enter" === event.key) {
         event.preventDefault();
         acceptAnswer();
@@ -1312,7 +1744,6 @@
       acceptAnswer();
     });
 
-    const segmentDeadline = Number(root.dataset.segmentDeadline || 0);
     const totalDeadline = Number(root.dataset.deadline || 0);
     const formatRemaining = function formatRemaining(deadline) {
       const remaining = Math.max(0, deadline - Math.floor(Date.now() / 1000));
@@ -1320,37 +1751,133 @@
       const seconds = remaining % 60;
       return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
     };
-    const refreshAtBoundary = function refreshPauliColumn() {
+    const switchPauliPeriod = function switchPauliPeriod() {
+      const previousPeriod = periods[activeSegment];
+      const previousSegment = activeSegment;
+      window.clearTimeout(previousPeriod.saveTimer);
+      if (activeSegment + 1 >= periods.length) {
+        return;
+      }
+      activeSegment += 1;
+      period = periods[activeSegment];
+      answers = period.answers;
+      numberSequence = period.numbers;
+      answerLimit = 0;
+      cursor = 0;
+      root.dataset.segment = String(activeSegment);
+      root.dataset.segmentDeadline = String(period.deadline);
+      root.dataset.cursor = "0";
+      payload.value = "";
+      currentAnswer.value = "";
+      leftNumber.textContent = "—";
+      rightNumber.textContent = "—";
+      if (previousAnswer) {
+        previousAnswer.textContent = "—";
+      }
+      if (previousQuestion) {
+        previousQuestion.disabled = true;
+      }
+      updatePeriodLabels();
+      setAnswerControlsDisabled(true);
+      status.textContent = "Periode rekap berganti. Memuat soal...";
+
+      let savePreviousPeriod = saveQueue.catch(function continueAfterPreviousSaveFailure() {});
+      if (previousPeriod.version > previousPeriod.savedVersion) {
+        savePreviousPeriod = savePreviousPeriod.then(function saveLastPeriodAnswers() {
+          return saveColumn(previousSegment);
+        });
+      }
+      let previousSaveError = "";
+      savePreviousPeriod = savePreviousPeriod.catch(function reportPreviousPeriodSaveError(error) {
+        previousSaveError = error.message;
+      });
+      const loadAndActivate = function loadAndActivatePauliPeriod() {
+        loadPauliPeriod(activeSegment)
+          .then(function activateLoadedPeriod(data) {
+            if (activeSegment !== period.segment) {
+              return;
+            }
+            adoptLoadedPeriod(activeSegment, data);
+            status.textContent = previousSaveError
+              ? `Jawaban periode sebelumnya belum tersimpan: ${previousSaveError}`
+              : "Periode rekap berganti. Silakan lanjut menjawab.";
+          })
+          .catch(function retryLoadingPauliPeriod(error) {
+            if (activeSegment !== period.segment) {
+              return;
+            }
+            status.textContent = 409 === error.status
+              ? "Menunggu periode rekap dimulai..."
+              : `${error.message} Mencoba memuat kembali...`;
+            window.setTimeout(loadAndActivate, 1000);
+          });
+      };
+      savePreviousPeriod.then(loadAndActivate);
+    };
+    const finishPauliSession = function finishPauliSession() {
+      if (finishInProgress) {
+        return;
+      }
+      finishInProgress = true;
+      sessionFinished = true;
+      setAnswerControlsDisabled(true);
+      const finalSegment = periods.length - 1;
+      if (finalSegment < 0) {
+        status.textContent = "Periode Pauli tidak tersedia. Hubungi tim HR.";
+        return;
+      }
+      activeSegment = finalSegment;
+      period = periods[activeSegment];
+      root.dataset.segment = String(activeSegment);
+      root.dataset.segmentDeadline = String(period.deadline);
+      status.textContent = "Waktu tes habis. Menyelesaikan dan menyimpan hasil...";
+      const loadFinalPeriod = period.loaded
+        ? Promise.resolve(null)
+        : loadPauliPeriod(activeSegment);
+      loadFinalPeriod
+        .then(function prepareFinalPauliColumn(data) {
+          if (data) {
+            adoptLoadedPeriod(activeSegment, data);
+          }
+          answers = period.answers;
+          numberSequence = period.numbers;
+          answerLimit = answers.length;
+          payload.value = answers.join("");
+          return saveColumn(activeSegment);
+        })
+        .then(function reloadAfterPauliCompletion() {
+          window.location.reload();
+        })
+        .catch(function retryPauliCompletion(error) {
+          if (409 === error.status) {
+            window.location.reload();
+            return;
+          }
+          status.textContent = `${error.message} Mencoba menyelesaikan kembali...`;
+          finishInProgress = false;
+          window.setTimeout(finishPauliSession, 2500);
+        });
+    };
+    const refreshPauliTimers = function refreshPauliTimers() {
       if (segmentTimer) {
-        segmentTimer.textContent = formatRemaining(segmentDeadline);
+        segmentTimer.textContent = formatRemaining(period.deadline);
       }
       if (totalTimer) {
         totalTimer.textContent = formatRemaining(totalDeadline);
       }
-      if (segmentDeadline <= Math.floor(Date.now() / 1000)) {
-        setAnswerControlsDisabled(true);
-        if (!boundarySaveStarted) {
-          boundarySaveStarted = true;
-          window.clearTimeout(saveTimer);
-          saveColumn()
-            .then(function reloadAfterSave() {
-              window.location.reload();
-            })
-            .catch(function retryBoundarySave(error) {
-              if (409 === error.status) {
-                window.location.reload();
-                return;
-              }
-              boundarySaveStarted = false;
-              window.setTimeout(refreshAtBoundary, 2500);
-            });
-        }
+      const now = Math.floor(Date.now() / 1000);
+      if (now >= totalDeadline) {
+        finishPauliSession();
         return;
       }
-      window.setTimeout(refreshAtBoundary, 1000);
+      if (now >= period.deadline && activeSegment + 1 < periods.length) {
+        switchPauliPeriod();
+      }
+      window.setTimeout(refreshPauliTimers, 1000);
     };
-    refreshAtBoundary();
+    updatePeriodLabels();
     updateProblem();
+    refreshPauliTimers();
   }
 
   function setupPersonalityAssessment() {
@@ -1361,6 +1888,7 @@
 
     const form = root.querySelector("[data-personality-form]");
     const status = root.querySelector("[data-personality-save-status]");
+    const warning = root.querySelector("[data-personality-validation-warning]");
     if (!form || !status) {
       return;
     }
@@ -1406,9 +1934,6 @@
           button.removeAttribute("aria-current");
         }
       });
-      if (finishButton) {
-        finishButton.disabled = savedQuestions.size !== questions.length;
-      }
     };
     const showQuestion = function showPersonalityQuestion(index) {
       if (index < 0 || index >= questions.length) {
@@ -1432,7 +1957,28 @@
       }
       updateNavigation();
     };
+    const focusFirstUnansweredQuestion = function focusFirstUnansweredPersonalityQuestion() {
+      const firstUnansweredIndex = questions.findIndex(function findUnansweredQuestion(question) {
+        return !savedQuestions.has(question.dataset.personalityQuestion || "");
+      });
+      if (firstUnansweredIndex < 0) {
+        if (warning) {
+          warning.hidden = true;
+        }
+        return false;
+      }
+      if (warning) {
+        warning.textContent = "Masih ada soal yang belum terjawab. Lengkapi semua soal sebelum menyelesaikan tes.";
+        warning.hidden = false;
+      }
+      showQuestion(firstUnansweredIndex);
+      questions[firstUnansweredIndex]
+        .querySelector("[data-personality-answer]:not(:disabled)")
+        ?.focus();
+      return true;
+    };
     let saveQueue = Promise.resolve();
+    let completionSubmitting = false;
     const saveQuestion = function saveQuestion(question) {
       const questionId = question.dataset.personalityQuestion || "";
       const values = new URLSearchParams({
@@ -1497,8 +2043,21 @@
           if (currentIndex !== questionIndex) {
             return;
           }
+          if (warning && !warning.hidden) {
+            if (savedQuestions.size === questions.length) {
+              warning.hidden = true;
+              form.requestSubmit();
+            } else {
+              focusFirstUnansweredQuestion();
+            }
+            return;
+          }
           if (questionIndex === questions.length - 1) {
-            form.requestSubmit();
+            if (savedQuestions.size === questions.length) {
+              form.requestSubmit();
+            } else {
+              focusFirstUnansweredQuestion();
+            }
             return;
           }
           showQuestion(questionIndex + 1);
@@ -1508,11 +2067,34 @@
 
     form.addEventListener("submit", function waitForPersonalitySaves(event) {
       event.preventDefault();
+      if (completionSubmitting) {
+        return;
+      }
+      if (focusFirstUnansweredQuestion()) {
+        return;
+      }
+      completionSubmitting = true;
+      if (finishButton) {
+        finishButton.disabled = true;
+      }
+      status.textContent = "Menyelesaikan tes...";
       saveQueue
         .then(function submitPersonalityForm() {
+          if (focusFirstUnansweredQuestion()) {
+            completionSubmitting = false;
+            if (finishButton) {
+              finishButton.disabled = false;
+            }
+            return;
+          }
           HTMLFormElement.prototype.submit.call(form);
         })
-        .catch(function keepPersonalitySubmitBlocked() {});
+        .catch(function keepPersonalitySubmitAvailableAfterSaveFailure() {
+          completionSubmitting = false;
+          if (finishButton) {
+            finishButton.disabled = false;
+          }
+        });
     });
 
     root.addEventListener("click", function navigatePersonalityQuestions(event) {
@@ -1545,6 +2127,9 @@
       updateElapsed();
     }
     showQuestion(currentIndex);
+    if (warning && !warning.hidden) {
+      questions[currentIndex]?.querySelector("[data-personality-answer]:not(:disabled)")?.focus();
+    }
   }
 
   async function postAssessment(url, body) {
@@ -1588,41 +2173,8 @@
       const overlay = identityCapture.querySelector(
         "[data-proctoring-overlay]",
       );
-      const hud = identityCapture.querySelector(
-        "[data-proctoring-hud]",
-      );
-      const hudFace = identityCapture.querySelector(
-        "[data-hud-face]",
-      );
-      const hudFaceText = identityCapture.querySelector(
-        "[data-hud-face-text]",
-      );
-      const hudCard = identityCapture.querySelector(
-        "[data-hud-card]",
-      );
-      const hudCardText = identityCapture.querySelector(
-        "[data-hud-card-text]",
-      );
-      const frameFace = identityCapture.querySelector(
-        "[data-frame-face]",
-      );
-      const labelFace = identityCapture.querySelector(
-        "[data-label-face]",
-      );
-      const frameCard = identityCapture.querySelector(
-        "[data-frame-card]",
-      );
-      const labelCard = identityCapture.querySelector(
-        "[data-label-card]",
-      );
       const previewBadge = identityCapture.querySelector(
         "[data-proctoring-preview-badge]",
-      );
-      const countdownEl = identityCapture.querySelector(
-        "[data-proctoring-countdown]",
-      );
-      const countdownNumberEl = identityCapture.querySelector(
-        "[data-countdown-number]",
       );
       const flashEl = identityCapture.querySelector(
         "[data-proctoring-flash]",
@@ -1655,27 +2207,13 @@
       const error = form?.querySelector("[data-proctoring-identity-error]");
       let stream = null;
       let capturedBlob = null;
-      let detectionTimer = null;
-      let faceDetected = false;
-      let cardDetected = false;
-      let steadyDetectionFrames = 0;
       let isCapturing = false;
-      const REQUIRED_STEADY_FRAMES = 3;
-
-      // Offscreen canvas untuk analisa deteksi realtime
-      const analyzeCanvas = document.createElement("canvas");
-      analyzeCanvas.width = 320;
-      analyzeCanvas.height = 240;
-      const analyzeCtx = analyzeCanvas.getContext("2d", { willReadFrequently: true });
 
       async function takePhoto() {
         if (isCapturing || !stream || !video || !video.videoWidth || !video.videoHeight) {
           return;
         }
         isCapturing = true;
-        stopDetectionLoop();
-
-        if (countdownEl) countdownEl.style.display = "none";
         if (flashEl) {
           flashEl.style.display = "block";
           window.setTimeout(() => {
@@ -1700,7 +2238,6 @@
           isCapturing = false;
           if (captureButton) captureButton.disabled = false;
           if (status) status.textContent = "Foto gagal dibuat. Silakan coba kembali.";
-          startDetectionLoop();
           return;
         }
 
@@ -1720,9 +2257,6 @@
           overlay.hidden = true;
           overlay.style.display = "none";
         }
-        if (hud) {
-          hud.style.display = "none";
-        }
         if (captureButton) captureButton.style.display = "none";
         if (confirmGroup) confirmGroup.style.display = "flex";
         if (confirmSubmitButton) confirmSubmitButton.disabled = false;
@@ -1730,189 +2264,6 @@
         if (status) {
           status.textContent =
             "Foto berhasil diambil! Periksa kejelasan foto di atas, lalu tekan konfirmasi untuk lanjut ke tes.";
-        }
-      }
-
-      async function runRealtimeDetection() {
-        if (isCapturing || !stream || !video || video.hidden || !video.videoWidth || !video.videoHeight) {
-          return;
-        }
-
-        try {
-          // Mirror gambar saat analisis agar koordinat kiri & kanan 100% cocok dengan tampilan webcam mirrored pengguna
-          analyzeCtx.save();
-          analyzeCtx.translate(320, 0);
-          analyzeCtx.scale(-1, 1);
-          analyzeCtx.drawImage(video, 0, 0, 320, 240);
-          analyzeCtx.restore();
-
-          // 1. Deteksi Wajah (Area Kiri Layar Pengguna: x: 15..155, y: 25..215)
-          let isFaceFound = false;
-          if ("FaceDetector" in window) {
-            try {
-              const fd = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 3 });
-              const detectedFaces = await fd.detect(analyzeCanvas);
-              if (detectedFaces && detectedFaces.length > 0) {
-                for (const f of detectedFaces) {
-                  const cx = f.boundingBox.x + f.boundingBox.width / 2;
-                  if (cx >= 10 && cx <= 165 && f.boundingBox.width >= 35 && f.boundingBox.height >= 35) {
-                    isFaceFound = true;
-                    break;
-                  }
-                }
-              }
-            } catch (_) {}
-          }
-
-          if (!isFaceFound) {
-            const faceW = 120;
-            const faceH = 160;
-            const faceData = analyzeCtx.getImageData(25, 35, faceW, faceH).data;
-            let skinPixels = 0;
-            let sampledFace = 0;
-            for (let i = 0; i < faceData.length; i += 16) {
-              const r = faceData[i];
-              const g = faceData[i + 1];
-              const b = faceData[i + 2];
-              const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-              const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-              if (cb >= 77 && cb <= 130 && cr >= 130 && cr <= 175) {
-                skinPixels++;
-              }
-              sampledFace++;
-            }
-            if (sampledFace > 0 && (skinPixels / sampledFace) >= 0.14) {
-              isFaceFound = true;
-            }
-          }
-
-          // 2. Deteksi Kartu KTP (Area Kanan Layar Pengguna: x: 165..305, y: 45..195)
-          let isCardFound = false;
-          const cardW = 135;
-          const cardH = 135;
-          const cardImg = analyzeCtx.getImageData(168, 50, cardW, cardH);
-          const cardData = cardImg.data;
-          let cardSkinCount = 0;
-          let cardEdges = 0;
-          let cardLumSum = 0;
-          let cardSampled = 0;
-
-          for (let y = 2; y < cardH - 2; y += 2) {
-            for (let x = 2; x < cardW - 2; x += 2) {
-              const idx = (y * cardW + x) * 4;
-              const r = cardData[idx];
-              const g = cardData[idx + 1];
-              const b = cardData[idx + 2];
-              const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-              cardLumSum += lum;
-              cardSampled++;
-
-              const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-              const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-              if (cb >= 77 && cb <= 130 && cr >= 130 && cr <= 175) {
-                cardSkinCount++;
-              }
-
-              const idxR = (y * cardW + (x + 2)) * 4;
-              const lumR = 0.299 * cardData[idxR] + 0.587 * cardData[idxR + 1] + 0.114 * cardData[idxR + 2];
-              const idxD = ((y + 2) * cardW + x) * 4;
-              const lumD = 0.299 * cardData[idxD] + 0.587 * cardData[idxD + 1] + 0.114 * cardData[idxD + 2];
-
-              const diff = Math.abs(lum - lumR) + Math.abs(lum - lumD);
-              if (diff > 25) {
-                cardEdges++;
-              }
-            }
-          }
-
-          const cardSkinRatio = cardSampled > 0 ? cardSkinCount / cardSampled : 0;
-          const cardEdgeRatio = cardSampled > 0 ? cardEdges / cardSampled : 0;
-          const cardAvgLum = cardSampled > 0 ? cardLumSum / cardSampled : 0;
-
-          // KTP memiliki kontras teks/tepi tinggi, bukan didominasi kulit wajah (skin < 45%)
-          if (cardEdgeRatio >= 0.075 && cardAvgLum >= 35 && cardAvgLum <= 245 && cardSkinRatio < 0.45) {
-            isCardFound = true;
-          }
-
-          faceDetected = isFaceFound;
-          cardDetected = isCardFound;
-
-          // Update HUD & Overlay Classes
-          if (hudFace && hudFaceText) {
-            hudFace.classList.toggle("is-detected", faceDetected);
-            hudFaceText.textContent = faceDetected ? "✓ Wajah Pas" : "Wajah: Arahkan ke kiri";
-          }
-          if (frameFace && labelFace) {
-            frameFace.classList.toggle("is-detected", faceDetected);
-            labelFace.textContent = faceDetected ? "✓ Wajah Pas" : "Wajah";
-          }
-
-          if (hudCard && hudCardText) {
-            hudCard.classList.toggle("is-detected", cardDetected);
-            hudCardText.textContent = cardDetected ? "✓ KTP Pas" : "KTP: Dekatkan ke kanan";
-          }
-          if (frameCard && labelCard) {
-            frameCard.classList.toggle("is-detected", cardDetected);
-            labelCard.textContent = cardDetected ? "✓ KTP Pas" : "KTP";
-          }
-
-          // Auto-capture saat keduanya terdeteksi
-          if (faceDetected && cardDetected) {
-            steadyDetectionFrames++;
-            if (captureButton) {
-              captureButton.disabled = false;
-              captureButton.classList.add("is-ready");
-              captureButton.innerHTML = "📸 Ambil Foto";
-            }
-
-            const remaining = Math.max(1, REQUIRED_STEADY_FRAMES - steadyDetectionFrames + 1);
-            if (countdownEl && countdownNumberEl) {
-              countdownNumberEl.textContent = String(remaining);
-              countdownEl.style.display = "block";
-            }
-
-            if (status) {
-              status.textContent = `📸 Wajah & KTP terdeteksi! Tahan posisi... (${remaining})`;
-            }
-
-            if (steadyDetectionFrames >= REQUIRED_STEADY_FRAMES) {
-              if (countdownEl) countdownEl.style.display = "none";
-              takePhoto();
-              return;
-            }
-          } else {
-            steadyDetectionFrames = 0;
-            if (countdownEl) {
-              countdownEl.style.display = "none";
-            }
-            if (captureButton) {
-              captureButton.disabled = true;
-              captureButton.classList.remove("is-ready");
-              captureButton.innerHTML = "📷 Arahkan Wajah &amp; KTP";
-            }
-
-            if (status) {
-              if (faceDetected && !cardDetected) {
-                status.textContent = "Wajah sudah terdeteksi di kiri. Silakan posisikan kartu KTP di kotak kanan.";
-              } else if (!faceDetected && cardDetected) {
-                status.textContent = "Kartu KTP terdeteksi di kanan. Silakan posisikan wajah Anda di lingkaran kiri.";
-              } else {
-                status.textContent = "Pegang fisik KTP di samping wajah (kiri: Wajah, kanan: KTP). Foto akan diambil otomatis.";
-              }
-            }
-          }
-        } catch (_) {}
-      }
-
-      function startDetectionLoop() {
-        stopDetectionLoop();
-        detectionTimer = window.setInterval(runRealtimeDetection, 280);
-      }
-
-      function stopDetectionLoop() {
-        if (detectionTimer) {
-          window.clearInterval(detectionTimer);
-          detectionTimer = null;
         }
       }
 
@@ -1950,9 +2301,6 @@
               overlay.hidden = false;
               overlay.style.display = "flex";
             }
-            if (hud) {
-              hud.style.display = "flex";
-            }
             if (previewImg) {
               previewImg.hidden = true;
               previewImg.style.display = "none";
@@ -1965,15 +2313,15 @@
             if (startButton) startButton.style.display = "none";
             if (captureButton) {
               captureButton.style.display = "block";
-              captureButton.disabled = true;
-              captureButton.classList.remove("is-ready");
-              captureButton.innerHTML = "📷 Arahkan Wajah &amp; KTP";
+              captureButton.disabled = false;
+              captureButton.classList.add("is-ready");
+              captureButton.textContent = "📸 Ambil Foto";
             }
             if (confirmGroup) confirmGroup.style.display = "none";
 
             isCapturing = false;
-            steadyDetectionFrames = 0;
-            startDetectionLoop();
+            status.textContent =
+              "Kamera aktif. Posisikan wajah dan sisi depan KTP, lalu tekan Ambil Foto saat sudah pas.";
           } catch (cameraError) {
             if (startButton) {
               startButton.disabled = false;
@@ -1994,11 +2342,8 @@
         }
 
         function retakePhoto() {
-          stopDetectionLoop();
           isCapturing = false;
-          steadyDetectionFrames = 0;
           capturedBlob = null;
-          if (countdownEl) countdownEl.style.display = "none";
           if (previewImg) {
             previewImg.hidden = true;
             previewImg.style.display = "none";
@@ -2011,16 +2356,13 @@
           if (confirmGroup) confirmGroup.style.display = "none";
           if (captureButton) {
             captureButton.style.display = "block";
-            captureButton.disabled = true;
-            captureButton.classList.remove("is-ready");
-            captureButton.innerHTML = "📷 Arahkan Wajah &amp; KTP";
+            captureButton.disabled = false;
+            captureButton.classList.add("is-ready");
+            captureButton.textContent = "📸 Ambil Foto";
           }
           if (overlay) {
             overlay.hidden = false;
             overlay.style.display = "flex";
-          }
-          if (hud) {
-            hud.style.display = "flex";
           }
           if (video) {
             video.hidden = false;
@@ -2028,22 +2370,15 @@
           }
           if (error) error.hidden = true;
 
-          faceDetected = false;
-          cardDetected = false;
-          if (hudFace) hudFace.classList.remove("is-detected");
-          if (frameFace) frameFace.classList.remove("is-detected");
-          if (hudCard) hudCard.classList.remove("is-detected");
-          if (frameCard) frameCard.classList.remove("is-detected");
-
           if (!stream || !stream.active) {
             startCamera();
           } else {
-            startDetectionLoop();
+            status.textContent =
+              "Kamera aktif. Posisikan wajah dan sisi depan KTP, lalu tekan Ambil Foto saat sudah pas.";
           }
         }
 
         function proceedToSubtest(redirectUrl = "") {
-          stopDetectionLoop();
           const nextUrl =
             redirectUrl ||
             confirmSubmitButton?.dataset?.nextUrl ||
@@ -2057,7 +2392,6 @@
         }
 
         async function uploadIdentityPhoto(image) {
-          stopDetectionLoop();
           status.textContent = "Menyimpan foto identitas...";
           if (confirmSubmitButton) confirmSubmitButton.disabled = true;
           if (retakeButton) retakeButton.disabled = true;
@@ -2160,7 +2494,6 @@
         }
 
         window.addEventListener("pagehide", function stopIdentityCamera() {
-          stopDetectionLoop();
           stream?.getTracks().forEach((track) => track.stop());
         });
       }

@@ -6,7 +6,7 @@ $confirmation_key = $applicant && ! empty( $applicant['session_token'] )
     : '';
 $confirmation_pending = $preview || ( '' !== $confirmation_key && false !== get_transient( $confirmation_key ) );
 if ( ! $preview && ! $confirmation_pending ) {
-    wp_safe_redirect( recruitment_get_public_url( 'applicant-dashboard' ) );
+    wp_safe_redirect( recruitment_get_public_url( 'account-profile' ) );
     exit;
 }
 $confirmation_data = $preview ? [] : get_transient( $confirmation_key );

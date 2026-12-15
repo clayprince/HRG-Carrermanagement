@@ -25,11 +25,11 @@ SET SERVEROUTPUT ON SIZE UNLIMITED;
 WHENEVER SQLERROR CONTINUE;
 
 PROMPT ============================================================================
-PROMPT MEMULAI EKSEKUSI 24 MIGRASI ORACLE DAW RECRUITMENT...
+PROMPT MEMULAI EKSEKUSI 28 MIGRASI ORACLE DAW RECRUITMENT...
 PROMPT ============================================================================
 
 -- ============================================================================
-PROMPT [01/25] Menjalankan Migrasi: 002_applicant_accounts.sql
+PROMPT [01/28] Menjalankan Migrasi: 002_applicant_accounts.sql
 -- ============================================================================
 -- Run only after the Oracle owner approves this schema change.
 BEGIN
@@ -53,7 +53,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [02/25] Menjalankan Migrasi: 005_unified_portal_accounts.sql
+PROMPT [02/28] Menjalankan Migrasi: 005_unified_portal_accounts.sql
 -- ============================================================================
 -- Run only after review and approval by the Oracle owner.
 -- Unifies Admin HR and department accounts in HRS_ROLE_AKSES.
@@ -114,7 +114,7 @@ WHERE PERAN IS NULL;
 COMMIT;
 
 -- ============================================================================
-PROMPT [03/25] Menjalankan Migrasi: 006_safe_account_status_migration.sql
+PROMPT [03/28] Menjalankan Migrasi: 006_safe_account_status_migration.sql
 -- ============================================================================
 -- REVIEW ONLY: do not run until the Oracle owner approves the initial status
 -- policy for existing HRS_ROLE_AKSES rows.
@@ -275,7 +275,7 @@ ORDER BY ROLE_AKSES_ID;
 /
 
 -- ============================================================================
-PROMPT [04/25] Menjalankan Migrasi: 007_department_account_management.sql
+PROMPT [04/28] Menjalankan Migrasi: 007_department_account_management.sql
 -- ============================================================================
 -- Department account profile and feature permissions.
 -- Execute only against the approved DAW_RECRUITMENT schema.
@@ -335,7 +335,7 @@ WHEN NOT MATCHED THEN
 COMMIT;
 
 -- ============================================================================
-PROMPT [05/25] Menjalankan Migrasi: 008_dynamic_application_forms_hrs.sql
+PROMPT [05/28] Menjalankan Migrasi: 008_dynamic_application_forms_hrs.sql
 -- ============================================================================
 -- Run only after review and approval by the Oracle owner.
 -- Adds dynamic application-form storage for the current HRS_* schema.
@@ -528,7 +528,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [06/25] Menjalankan Migrasi: 008_full_account_management.sql
+PROMPT [06/28] Menjalankan Migrasi: 008_full_account_management.sql
 -- ============================================================================
 -- DAW Recruitment - Full Oracle account-management schema
 -- Target schema: DAW_RECRUITMENT
@@ -719,7 +719,7 @@ WHERE UPPER(NAMA_DEPARTEMEN) IN (
 );
 
 -- ============================================================================
-PROMPT [07/25] Menjalankan Migrasi: 009_candidate_account_auth.sql
+PROMPT [07/28] Menjalankan Migrasi: 009_candidate_account_auth.sql
 -- ============================================================================
 -- DAW Recruitment - Candidate Authentication & Account Management Schema
 -- Target Schema: DAW_RECRUITMENT
@@ -1014,7 +1014,7 @@ WHERE TABLE_NAME = 'HRS_PROFILE_KANDIDAT_LOGIN'
   AND CONSTRAINT_NAME IN ('CK_HRS_PKL_STATUS_AKUN', 'UK_HRS_PKL_EMAIL');
 
 -- ============================================================================
-PROMPT [08/25] Menjalankan Migrasi: 009_hr_vacancy_form_details.sql
+PROMPT [08/28] Menjalankan Migrasi: 009_hr_vacancy_form_details.sql
 -- ============================================================================
 -- Run only after review and approval by the Oracle owner.
 -- Stores HR vacancy-form fields that do not have dedicated ERD columns.
@@ -1033,7 +1033,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [09/25] Menjalankan Migrasi: 010_applicant_profile_details.sql
+PROMPT [09/28] Menjalankan Migrasi: 010_applicant_profile_details.sql
 -- ============================================================================
 -- Applicant registration and edit-profile data not represented by the
 -- existing HRS_PROFIL_KANDIDAT columns is stored in this linked JSON document.
@@ -1058,7 +1058,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [10/25] Menjalankan Migrasi: 012_psychotest_candidate_results.sql
+PROMPT [10/28] Menjalankan Migrasi: 012_psychotest_candidate_results.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Links assessment results and responses to the applicant who completed them.
@@ -1158,7 +1158,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [11/25] Menjalankan Migrasi: 013_application_tracking_tokens.sql
+PROMPT [11/28] Menjalankan Migrasi: 013_application_tracking_tokens.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Adds a unique public reference to each HRS application and links dynamic
@@ -1233,7 +1233,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [12/25] Menjalankan Migrasi: 014_psychotest_attendance_confirmation.sql
+PROMPT [12/28] Menjalankan Migrasi: 014_psychotest_attendance_confirmation.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 DECLARE
@@ -1262,7 +1262,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [13/25] Menjalankan Migrasi: 015_psychotest_proctoring.sql
+PROMPT [13/28] Menjalankan Migrasi: 015_psychotest_proctoring.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Evidence files stay in the private WordPress storage directory; Oracle
@@ -1346,7 +1346,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [14/25] Menjalankan Migrasi: 016_interview_scheduler.sql
+PROMPT [14/28] Menjalankan Migrasi: 016_interview_scheduler.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 DECLARE
@@ -1454,7 +1454,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [15/25] Menjalankan Migrasi: 017_hr_interview_department_assignment.sql
+PROMPT [15/28] Menjalankan Migrasi: 017_hr_interview_department_assignment.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Stores HR interview results per application and grants access to one
@@ -1534,7 +1534,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [16/25] Menjalankan Migrasi: 018_interview_schedule_slots.sql
+PROMPT [16/28] Menjalankan Migrasi: 018_interview_schedule_slots.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Stores independently configured HR and User interview slots.
@@ -1595,7 +1595,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [17/25] Menjalankan Migrasi: 018_hr_interview_rating_date.sql
+PROMPT [17/28] Menjalankan Migrasi: 018_hr_interview_rating_date.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Requires migration 017_hr_interview_department_assignment.sql.
@@ -1720,7 +1720,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [18/25] Menjalankan Migrasi: 018_psychotest_question_metadata.sql
+PROMPT [18/28] Menjalankan Migrasi: 018_psychotest_question_metadata.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Adds per-question explanations and active status for the psychotest bank.
@@ -1797,7 +1797,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [19/25] Menjalankan Migrasi: 019_interview_slot_bookings.sql
+PROMPT [19/28] Menjalankan Migrasi: 019_interview_slot_bookings.sql
 -- ============================================================================
 -- Run only after the Oracle owner verifies migrations 018 and the target schema.
 -- Reservations are bound to an application and one HR/User schedule slot.
@@ -1875,7 +1875,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [20/25] Menjalankan Migrasi: 019_application_scoped_records.sql
+PROMPT [20/28] Menjalankan Migrasi: 019_application_scoped_records.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Adds application links to candidate-level schedules, psychometric results,
@@ -2092,7 +2092,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [21/25] Menjalankan Migrasi: 020_interview_schedule_interviewer.sql
+PROMPT [21/28] Menjalankan Migrasi: 020_interview_schedule_interviewer.sql
 -- ============================================================================
 -- Run only after the Oracle owner verifies migrations 018 and 019.
 -- Adds the required interviewer name to each HR/User schedule slot.
@@ -2117,7 +2117,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [22/25] Menjalankan Migrasi: 021_psychotest_proctoring_application_reports.sql
+PROMPT [22/28] Menjalankan Migrasi: 021_psychotest_proctoring_application_reports.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Existing proctoring sessions cannot be mapped back to an application from
@@ -2185,7 +2185,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [23/25] Menjalankan Migrasi: 022_psychotest_event_client_metadata.sql
+PROMPT [23/28] Menjalankan Migrasi: 022_psychotest_event_client_metadata.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Existing events remain NULL because their original client metadata is unknown.
@@ -2213,7 +2213,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [24/25] Menjalankan Migrasi: 023_psychotest_violation_lifecycle.sql
+PROMPT [24/28] Menjalankan Migrasi: 023_psychotest_violation_lifecycle.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Migrations 021 and 022 must be applied before this file.
@@ -2332,7 +2332,7 @@ END;
 /
 
 -- ============================================================================
-PROMPT [25/25] Menjalankan Migrasi: 024_user_department_assignment_history.sql
+PROMPT [25/28] Menjalankan Migrasi: 024_user_department_assignment_history.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Requires HRS_LAMARAN, HRS_ROLE_AKSES, HRS_DEPARTEMEN, and migration 017.
@@ -2397,10 +2397,235 @@ END;
 /
 
 -- ============================================================================
+PROMPT [26/28] Menjalankan Migrasi: 025_interview_evaluation_form.sql
+-- ============================================================================
+-- Run only after the Oracle owner reviews and approves the target schema.
+-- Requires interview tables from migrations 017 and 018.
+DECLARE
+    object_count NUMBER;
+    column_length NUMBER;
+    column_type VARCHAR2(128);
+BEGIN
+    SELECT COUNT(*) INTO object_count
+    FROM USER_TABLES
+    WHERE TABLE_NAME IN (
+        'HRS_HASIL_WAWANCARA_HR',
+        'HRS_RIWAYAT_WAWANCARA_HR',
+        'HRS_HASIL_WAWANCARA_USER'
+    );
+    IF object_count <> 3 THEN
+        RAISE_APPLICATION_ERROR(-20081, 'Apply interview migrations 017 and 018 before migration 025.');
+    END IF;
+
+    SELECT COUNT(*) INTO object_count
+    FROM USER_TAB_COLUMNS
+    WHERE TABLE_NAME = 'HRS_HASIL_WAWANCARA_HR'
+      AND COLUMN_NAME = 'PENILAIAN_ASPEK_JSON';
+    IF object_count = 0 THEN
+        EXECUTE IMMEDIATE 'ALTER TABLE HRS_HASIL_WAWANCARA_HR ADD (PENILAIAN_ASPEK_JSON VARCHAR2(1000 CHAR))';
+    END IF;
+
+    SELECT COUNT(*) INTO object_count
+    FROM USER_TAB_COLUMNS
+    WHERE TABLE_NAME = 'HRS_HASIL_WAWANCARA_HR'
+      AND COLUMN_NAME = 'CHECKLIST_PSIKOTES_JSON';
+    IF object_count = 0 THEN
+        EXECUTE IMMEDIATE 'ALTER TABLE HRS_HASIL_WAWANCARA_HR ADD (CHECKLIST_PSIKOTES_JSON VARCHAR2(1000 CHAR))';
+    END IF;
+
+    SELECT COUNT(*) INTO object_count
+    FROM USER_TAB_COLUMNS
+    WHERE TABLE_NAME = 'HRS_RIWAYAT_WAWANCARA_HR'
+      AND COLUMN_NAME = 'PENILAIAN_ASPEK_JSON';
+    IF object_count = 0 THEN
+        EXECUTE IMMEDIATE 'ALTER TABLE HRS_RIWAYAT_WAWANCARA_HR ADD (PENILAIAN_ASPEK_JSON VARCHAR2(1000 CHAR))';
+    END IF;
+
+    SELECT COUNT(*) INTO object_count
+    FROM USER_TAB_COLUMNS
+    WHERE TABLE_NAME = 'HRS_RIWAYAT_WAWANCARA_HR'
+      AND COLUMN_NAME = 'CHECKLIST_PSIKOTES_JSON';
+    IF object_count = 0 THEN
+        EXECUTE IMMEDIATE 'ALTER TABLE HRS_RIWAYAT_WAWANCARA_HR ADD (CHECKLIST_PSIKOTES_JSON VARCHAR2(1000 CHAR))';
+    END IF;
+
+    SELECT COUNT(*) INTO object_count
+    FROM USER_TAB_COLUMNS
+    WHERE TABLE_NAME = 'HRS_HASIL_WAWANCARA_USER'
+      AND COLUMN_NAME = 'PENILAIAN_ASPEK_JSON';
+    IF object_count = 0 THEN
+        EXECUTE IMMEDIATE 'ALTER TABLE HRS_HASIL_WAWANCARA_USER ADD (PENILAIAN_ASPEK_JSON VARCHAR2(1000 CHAR))';
+    END IF;
+
+    SELECT DATA_TYPE, CHAR_LENGTH INTO column_type, column_length
+    FROM USER_TAB_COLUMNS
+    WHERE TABLE_NAME = 'HRS_HASIL_WAWANCARA_USER'
+      AND COLUMN_NAME = 'CATATAN_WAWANCARA';
+    IF 'VARCHAR2' = column_type AND column_length < 2000 THEN
+        EXECUTE IMMEDIATE 'ALTER TABLE HRS_HASIL_WAWANCARA_USER MODIFY (CATATAN_WAWANCARA VARCHAR2(2000 CHAR))';
+    ELSIF 'NVARCHAR2' = column_type AND column_length < 2000 THEN
+        EXECUTE IMMEDIATE 'ALTER TABLE HRS_HASIL_WAWANCARA_USER MODIFY (CATATAN_WAWANCARA NVARCHAR2(2000))';
+    END IF;
+END;
+/
+
+-- ============================================================================
+PROMPT [27/28] Menjalankan Migrasi: 026_hr_interview_drafts.sql
+-- ============================================================================
+-- Run only after the Oracle owner reviews and approves the target schema.
+-- Requires HRS_LAMARAN and the HR interview flow from migrations 017, 018, and 025.
+DECLARE
+    object_count NUMBER;
+BEGIN
+    SELECT COUNT(*) INTO object_count
+    FROM USER_TABLES
+    WHERE TABLE_NAME IN (
+        'HRS_LAMARAN',
+        'HRS_HASIL_WAWANCARA_HR',
+        'HRS_RIWAYAT_WAWANCARA_HR',
+        'HRS_HASIL_WAWANCARA_USER'
+    );
+    IF object_count <> 4 THEN
+        RAISE_APPLICATION_ERROR(-20102, 'Apply HR interview migrations 017 and 018 before migration 026.');
+    END IF;
+
+    SELECT COUNT(*) INTO object_count
+    FROM USER_TAB_COLUMNS
+    WHERE (TABLE_NAME = 'HRS_HASIL_WAWANCARA_HR' AND COLUMN_NAME IN ('PENILAIAN_ASPEK_JSON', 'CHECKLIST_PSIKOTES_JSON'))
+       OR (TABLE_NAME = 'HRS_RIWAYAT_WAWANCARA_HR' AND COLUMN_NAME IN ('PENILAIAN_ASPEK_JSON', 'CHECKLIST_PSIKOTES_JSON'))
+       OR (TABLE_NAME = 'HRS_HASIL_WAWANCARA_USER' AND COLUMN_NAME = 'PENILAIAN_ASPEK_JSON');
+    IF object_count <> 5 THEN
+        RAISE_APPLICATION_ERROR(-20103, 'Apply migration 025 before migration 026.');
+    END IF;
+
+    SELECT COUNT(*) INTO object_count
+    FROM USER_TABLES
+    WHERE TABLE_NAME = 'HRS_DRAFT_WAWANCARA_HR';
+    IF object_count = 0 THEN
+        EXECUTE IMMEDIATE '
+            CREATE TABLE HRS_DRAFT_WAWANCARA_HR (
+                LAMARAN_ID NUMBER(19,0) NOT NULL,
+                CATATAN_WAWANCARA CLOB,
+                DIPERBARUI_OLEH VARCHAR2(100 CHAR) NOT NULL,
+                DIPERBARUI_PADA TIMESTAMP(6) DEFAULT CURRENT_TIMESTAMP NOT NULL,
+                CONSTRAINT PK_HRS_DRAFT_WAWANCARA_HR PRIMARY KEY (LAMARAN_ID),
+                CONSTRAINT FK_HRS_DRAFT_WAWANCARA_HR_LAMARAN
+                    FOREIGN KEY (LAMARAN_ID) REFERENCES HRS_LAMARAN (LAMARAN_ID)
+            )';
+    ELSE
+        SELECT COUNT(*) INTO object_count
+        FROM USER_TAB_COLUMNS
+        WHERE TABLE_NAME = 'HRS_DRAFT_WAWANCARA_HR'
+          AND COLUMN_NAME IN ('LAMARAN_ID', 'CATATAN_WAWANCARA', 'DIPERBARUI_OLEH', 'DIPERBARUI_PADA');
+        IF object_count <> 4 THEN
+            RAISE_APPLICATION_ERROR(-20104, 'HRS_DRAFT_WAWANCARA_HR exists with an incompatible definition.');
+        END IF;
+    END IF;
+
+    SELECT COUNT(*) INTO object_count
+    FROM USER_CONSTRAINTS
+    WHERE TABLE_NAME = 'HRS_DRAFT_WAWANCARA_HR'
+      AND CONSTRAINT_TYPE = 'P'
+      AND STATUS = 'ENABLED';
+    IF object_count = 0 THEN
+        EXECUTE IMMEDIATE '
+            ALTER TABLE HRS_DRAFT_WAWANCARA_HR
+            ADD CONSTRAINT PK_HRS_DRAFT_WAWANCARA_HR PRIMARY KEY (LAMARAN_ID)';
+    END IF;
+
+    SELECT COUNT(*) INTO object_count
+    FROM USER_CONSTRAINTS
+    WHERE TABLE_NAME = 'HRS_DRAFT_WAWANCARA_HR'
+      AND CONSTRAINT_NAME = 'FK_HRS_DRAFT_WAWANCARA_HR_LAMARAN';
+    IF object_count = 0 THEN
+        EXECUTE IMMEDIATE '
+            ALTER TABLE HRS_DRAFT_WAWANCARA_HR
+            ADD CONSTRAINT FK_HRS_DRAFT_WAWANCARA_HR_LAMARAN
+                FOREIGN KEY (LAMARAN_ID) REFERENCES HRS_LAMARAN (LAMARAN_ID)';
+    END IF;
+END;
+/
+
+-- ============================================================================
+PROMPT [28/28] Menjalankan Migrasi: 027_user_interview_round_history.sql
+-- ============================================================================
+-- Run only after the Oracle owner approves this schema change.
+-- Keeps completed User interview results when a candidate is transferred.
+DECLARE
+    object_count NUMBER;
+BEGIN
+    SELECT COUNT(*) INTO object_count
+    FROM USER_TABLES
+    WHERE TABLE_NAME IN (
+        'HRS_LAMARAN',
+        'HRS_HASIL_WAWANCARA_USER',
+        'HRS_RIWAYAT_PENUGASAN_USER',
+        'HRS_INTERVIEW_BOOKING'
+    );
+    IF object_count <> 4 THEN
+        RAISE_APPLICATION_ERROR(-20111, 'Apply migrations 019, 024, and the User interview schema before migration 027.');
+    END IF;
+
+    SELECT COUNT(*) INTO object_count
+    FROM USER_TAB_COLUMNS
+    WHERE TABLE_NAME = 'HRS_HASIL_WAWANCARA_USER'
+      AND COLUMN_NAME IN ('HASIL_USER', 'LAMARAN_ID', 'NAMA_DEPARTEMEN');
+    IF object_count <> 3 THEN
+        RAISE_APPLICATION_ERROR(-20113, 'HRS_HASIL_WAWANCARA_USER is missing columns required to archive interview results.');
+    END IF;
+
+    SELECT COUNT(*) INTO object_count
+    FROM USER_TABLES
+    WHERE TABLE_NAME = 'HRS_RIWAYAT_WAWANCARA_USER';
+    IF object_count = 0 THEN
+        EXECUTE IMMEDIATE '
+            CREATE TABLE HRS_RIWAYAT_WAWANCARA_USER AS
+            SELECT w.*,
+                   CAST(NULL AS TIMESTAMP(6)) AS DIPINDAHKAN_PADA,
+                   CAST(NULL AS VARCHAR2(100 CHAR)) AS DIPINDAHKAN_OLEH,
+                   CAST(NULL AS VARCHAR2(1000 CHAR)) AS ALASAN_PEMINDAHAN
+            FROM HRS_HASIL_WAWANCARA_USER w
+            WHERE 1 = 0';
+    END IF;
+
+    SELECT COUNT(*) INTO object_count
+    FROM USER_TAB_COLUMNS
+    WHERE TABLE_NAME = 'HRS_RIWAYAT_WAWANCARA_USER'
+      AND COLUMN_NAME IN (
+          'HASIL_USER',
+          'LAMARAN_ID',
+          'NAMA_DEPARTEMEN',
+          'DIPINDAHKAN_PADA',
+          'DIPINDAHKAN_OLEH',
+          'ALASAN_PEMINDAHAN'
+      );
+    IF object_count <> 6 THEN
+        RAISE_APPLICATION_ERROR(-20112, 'HRS_RIWAYAT_WAWANCARA_USER exists with an incompatible schema.');
+    END IF;
+
+    SELECT COUNT(*) INTO object_count
+    FROM USER_INDEXES
+    WHERE INDEX_NAME = 'UX_HR_RWU_RESULT';
+    IF object_count = 0 THEN
+        EXECUTE IMMEDIATE
+            'CREATE UNIQUE INDEX UX_HR_RWU_RESULT ON HRS_RIWAYAT_WAWANCARA_USER (HASIL_USER)';
+    END IF;
+
+    SELECT COUNT(*) INTO object_count
+    FROM USER_INDEXES
+    WHERE INDEX_NAME = 'IX_HR_RWU_LAMARAN';
+    IF object_count = 0 THEN
+        EXECUTE IMMEDIATE
+            'CREATE INDEX IX_HR_RWU_LAMARAN ON HRS_RIWAYAT_WAWANCARA_USER (LAMARAN_ID, HASIL_USER)';
+    END IF;
+END;
+/
+
+-- ============================================================================
 -- FINALISASI TRANSAKSI
 -- ============================================================================
 COMMIT;
 
 PROMPT ============================================================================
-PROMPT SUKSES: SELURUH 25 MIGRASI ORACLE TELAH SELESAI DIEKSEKUSI LENGKAP!
+PROMPT SUKSES: SELURUH 28 MIGRASI ORACLE TELAH SELESAI DIEKSEKUSI LENGKAP!
 PROMPT ============================================================================

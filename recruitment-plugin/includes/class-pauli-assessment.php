@@ -10,7 +10,12 @@ if ( ! function_exists( 'recruitment_get_pauli_config' ) ) {
             'randomize' => true,
         ];
         $saved = (array) get_option( 'recruitment_psychotest_pauli_config', [] );
-        return wp_parse_args( $saved, $defaults );
+        $config = wp_parse_args( $saved, $defaults );
+        $config['duration_minutes'] = max( 5, absint( $config['duration_minutes'] ) );
+        $config['columns'] = intdiv( $config['duration_minutes'] + 2, 3 );
+        $config['numbers_per_column'] = min( 60, max( 10, absint( $config['numbers_per_column'] ) ) );
+        $config['interval_seconds'] = 180;
+        return $config;
     }
 }
 
@@ -23,8 +28,6 @@ class Recruitment_Pauli_Assessment {
     private const IQ_USER_META_KEY = 'recruitment_iq_assessment';
     private const COLUMN_DURATION = 180;
     private const SEGMENT_COUNT = 20;
-    private const ANSWER_COUNT = 900;
-    private const NUMBER_COUNT = self::ANSWER_COUNT + 1;
     private const ANSWER_WIDTH = 3;
 
     private Recruitment_Database $database;
@@ -104,25 +107,181 @@ class Recruitment_Pauli_Assessment {
 
         $segment = absint( wp_unslash( $_POST['segment'] ?? 0 ) );
         $current_segment = absint( $state['current_segment'] ?? 0 );
-        if ( $segment !== $current_segment || $current_segment >= count( (array) ( $state['columns'] ?? [] ) ) ) {
+        $column_count = count( (array) ( $state['columns'] ?? [] ) );
+        $session_deadline = absint( $state['deadline'] ?? 0 );
+        $session_expired = $session_deadline > 0 && time() >= $session_deadline;
+        if ( $segment >= $column_count || ( $session_expired && $segment !== $column_count - 1 ) ) {
             wp_send_json_error( [ 'message' => 'Kolom ini sudah berakhir. Halaman akan beralih ke kolom berikutnya.' ], 409 );
+        }
+        if ( $segment > $current_segment && ! $session_expired ) {
+            $this->sync_elapsed_columns( $user_id, $candidate_id, $state );
+            if ( 'active' !== ( $state['status'] ?? '' ) ) {
+                wp_send_json_error( [ 'message' => 'Sesi tes Pauli tidak aktif.' ], 409 );
+            }
+            if ( $segment > absint( $state['current_segment'] ?? 0 ) ) {
+                wp_send_json_error( [ 'message' => 'Periode berikutnya belum dimulai.' ], 409 );
+            }
         }
 
         $answers = wp_unslash( $_POST['answers'] ?? '' );
-        $column = $state['columns'][ $current_segment ] ?? [];
+        $column = $state['columns'][ $segment ] ?? [];
         $answer_count = max( 0, count( (array) ( $column['numbers'] ?? [] ) ) - 1 );
         $answer_width = absint( $state['answer_width'] ?? 1 );
-        if ( self::ANSWER_COUNT !== $answer_count || ! is_string( $answers ) || ! $this->is_valid_answers( $answers, $answer_width ) ) {
+        if ( ! is_string( $answers ) || ! $this->is_valid_answers( $answers, $answer_width, $answer_count ) ) {
             wp_send_json_error( [ 'message' => 'Jawaban kolom Pauli tidak valid.' ], 400 );
         }
 
-        $saved = $this->save_column( $state, $current_segment, $answers );
+        $saved = $this->save_column( $state, $segment, $answers );
         if ( empty( $saved['success'] ) ) {
             wp_send_json_error( [ 'message' => (string) ( $saved['error'] ?? 'Jawaban belum tersimpan.' ) ], 500 );
         }
-        recruitment_update_assessment_state( $user_id, self::USER_META_KEY, $state );
-        $this->sync_elapsed_columns( $user_id, $candidate_id, $state );
+        if ( $session_expired ) {
+            $this->sync_elapsed_columns( $user_id, $candidate_id, $state );
+        } else {
+            recruitment_update_assessment_state( $user_id, self::USER_META_KEY, $state );
+        }
         wp_send_json_success( [ 'saved' => true ] );
+    }
+
+    public function extend_column_ajax(): void {
+        check_ajax_referer( 'recruitment_pauli_extend_column', 'nonce' );
+        $candidate_id = $this->get_current_candidate_id();
+        if ( $candidate_id < 1 ) {
+            $database_error = $this->database->has_error();
+            wp_send_json_error(
+                [ 'message' => $database_error ? 'Koneksi Oracle belum tersedia.' : 'Profil kandidat tidak valid.' ],
+                $database_error ? 503 : 403
+            );
+        }
+
+        $user_id = recruitment_get_assessment_user_id();
+        $state = recruitment_get_assessment_state( $user_id, self::USER_META_KEY );
+        if ( ! is_array( $state ) || 'active' !== ( $state['status'] ?? '' ) || (int) ( $state['candidate_id'] ?? 0 ) !== $candidate_id ) {
+            wp_send_json_error( [ 'message' => 'Sesi tes Pauli tidak aktif.' ], 409 );
+        }
+
+        $segment = absint( wp_unslash( $_POST['segment'] ?? 0 ) );
+        $columns = (array) ( $state['columns'] ?? [] );
+        if ( ! isset( $columns[ $segment ] ) ) {
+            wp_send_json_error( [ 'message' => 'Periode Pauli tidak ditemukan.' ], 400 );
+        }
+
+        $current_segment = absint( $state['current_segment'] ?? 0 );
+        if ( $segment > $current_segment || time() >= $this->get_segment_deadline( $state, $segment ) ) {
+            $this->sync_elapsed_columns( $user_id, $candidate_id, $state );
+            if ( 'active' !== ( $state['status'] ?? '' ) || $segment !== absint( $state['current_segment'] ?? 0 ) ) {
+                wp_send_json_error( [ 'message' => 'Periode Pauli sudah berganti.' ], 409 );
+            }
+        }
+        if ( $segment !== absint( $state['current_segment'] ?? 0 )
+            || time() >= absint( $state['deadline'] ?? 0 ) ) {
+            wp_send_json_error( [ 'message' => 'Periode Pauli sudah berakhir.' ], 409 );
+        }
+
+        $expected_count = absint( wp_unslash( $_POST['answer_count'] ?? 0 ) );
+        $column = $state['columns'][ $segment ];
+        $answer_count = max( 0, count( (array) ( $column['numbers'] ?? [] ) ) - 1 );
+        if ( $expected_count > $answer_count ) {
+            wp_send_json_error( [ 'message' => 'Jumlah soal Pauli tidak sesuai dengan sesi.' ], 409 );
+        }
+        if ( $expected_count < $answer_count ) {
+            wp_send_json_success(
+                [
+                    'numbers' => array_slice( (array) $column['numbers'], $expected_count + 1 ),
+                    'answer_count' => $answer_count,
+                ]
+            );
+        }
+
+        $extension = $this->extend_column( $state, $segment );
+        if ( empty( $extension['success'] ) ) {
+            wp_send_json_error( [ 'message' => (string) ( $extension['error'] ?? 'Soal Pauli gagal ditambahkan.' ) ], 500 );
+        }
+        recruitment_update_assessment_state( $user_id, self::USER_META_KEY, $state );
+        wp_send_json_success(
+            [
+                'numbers' => $extension['numbers'],
+                'answer_count' => $extension['answer_count'],
+            ]
+        );
+    }
+
+    public function load_column_ajax(): void {
+        check_ajax_referer( 'recruitment_pauli_load_column', 'nonce' );
+        $candidate_id = $this->get_current_candidate_id();
+        if ( $candidate_id < 1 ) {
+            $database_error = $this->database->has_error();
+            wp_send_json_error(
+                [ 'message' => $database_error ? 'Koneksi Oracle belum tersedia.' : 'Profil kandidat tidak valid.' ],
+                $database_error ? 503 : 403
+            );
+        }
+
+        $user_id = recruitment_get_assessment_user_id();
+        $state = recruitment_get_assessment_state( $user_id, self::USER_META_KEY );
+        if ( ! is_array( $state ) || 'active' !== ( $state['status'] ?? '' ) || (int) ( $state['candidate_id'] ?? 0 ) !== $candidate_id ) {
+            wp_send_json_error( [ 'message' => 'Sesi tes Pauli tidak aktif.' ], 409 );
+        }
+
+        $segment = absint( wp_unslash( $_POST['segment'] ?? 0 ) );
+        $columns = (array) ( $state['columns'] ?? [] );
+        $column_count = count( $columns );
+        if ( ! isset( $columns[ $segment ] ) ) {
+            wp_send_json_error( [ 'message' => 'Periode Pauli tidak ditemukan.' ], 400 );
+        }
+
+        $session_deadline = absint( $state['deadline'] ?? 0 );
+        $session_expired = $session_deadline > 0 && time() >= $session_deadline;
+        if ( $session_expired ) {
+            if ( $segment !== $column_count - 1 ) {
+                wp_send_json_error( [ 'message' => 'Waktu tes Pauli telah habis.' ], 409 );
+            }
+        } else {
+            if ( $segment > absint( $state['current_segment'] ?? 0 ) ) {
+                $this->sync_elapsed_columns( $user_id, $candidate_id, $state );
+            }
+            if ( 'active' !== ( $state['status'] ?? '' )
+                || $segment !== absint( $state['current_segment'] ?? 0 ) ) {
+                wp_send_json_error( [ 'message' => 'Periode Pauli belum dimulai atau sudah berganti.' ], 409 );
+            }
+        }
+
+        $column = $state['columns'][ $segment ];
+        $numbers = array_map( 'absint', (array) ( $column['numbers'] ?? [] ) );
+        $answer_count = count( $numbers ) - 1;
+        $answers = (string) ( $column['answers'] ?? '' );
+        $answer_width = absint( $state['answer_width'] ?? 1 );
+        if ( 1 > $answer_count || ! $this->is_valid_answers( $answers, $answer_width, $answer_count ) ) {
+            wp_send_json_error( [ 'message' => 'Data periode Pauli tidak valid.' ], 500 );
+        }
+
+        $cursor_offset = strpos( $answers, str_repeat( '-', $answer_width ) );
+        $cursor = false === $cursor_offset ? $answer_count : intdiv( $cursor_offset, $answer_width );
+        $answered_total = 0;
+        $correct_count = 0;
+        foreach ( $columns as $column_index => $session_column ) {
+            if ( $column_index > $segment ) {
+                break;
+            }
+            $answered_total += $this->count_answered_answers(
+                (string) ( $session_column['answers'] ?? '' ),
+                absint( $session_column['answer_width'] ?? $answer_width )
+            );
+            $correct_count += $this->count_correct_answers( $session_column );
+        }
+
+        wp_send_json_success(
+            [
+                'segment' => $segment,
+                'deadline' => $this->get_segment_deadline( $state, $segment ),
+                'numbers' => $numbers,
+                'answers' => $answers,
+                'cursor' => $cursor,
+                'answered' => $answered_total,
+                'correct' => $correct_count,
+                'incorrect' => $answered_total - $correct_count,
+            ]
+        );
     }
 
     /**
@@ -157,6 +316,7 @@ class Recruitment_Pauli_Assessment {
                 'score' => absint( $state['score'] ?? 0 ),
                 'column_count' => count( (array) ( $state['columns'] ?? [] ) ),
                 'total_answered' => $total_answered,
+                'duration_minutes' => $this->get_session_duration_minutes( $state ),
             ];
         }
         if ( 'active' !== ( $state['status'] ?? '' ) ) {
@@ -171,7 +331,7 @@ class Recruitment_Pauli_Assessment {
         }
         $test = $catalog[0] ?? [ 'ID' => (int) ( $state['test_id'] ?? 1 ), 'TITLE' => 'Tes Pauli' ];
         $column_count = count( (array) ( $state['columns'] ?? [] ) );
-        $total_duration = absint( $state['deadline'] ?? 0 ) - absint( $state['started_at'] ?? 0 );
+        $total_duration = $this->get_session_duration_seconds( $state );
         if ( ! is_array( $column ) || $segment >= $column_count ) {
             return [ 'error' => 'Konfigurasi tes Pauli tidak lengkap. Silakan hubungi tim HR.' ];
         }
@@ -182,11 +342,23 @@ class Recruitment_Pauli_Assessment {
 
         $started_at = absint( $state['started_at'] ?? 0 );
         $deadline = $started_at + $total_duration;
-        $interval_sec = absint( $state['interval_seconds'] ?? ( ( $total_duration > 0 && $column_count > 0 ) ? intdiv( $total_duration, $column_count ) : 60 ) );
-        $column_deadline = min( $started_at + ( ( $segment + 1 ) * $interval_sec ), $deadline );
+        $column_deadline = $this->get_segment_deadline( $state, $segment );
         $answers = (string) ( $column['answers'] ?? str_repeat( '-', $answer_count * $answer_width ) );
         $cursor_offset = strpos( $answers, str_repeat( '-', $answer_width ) );
         $cursor = false === $cursor_offset ? $answer_count : intdiv( $cursor_offset, $answer_width );
+        $periods = [];
+        foreach ( (array) ( $state['columns'] ?? [] ) as $period_index => $period ) {
+            if ( ! is_array( $period ) ) {
+                continue;
+            }
+            $is_current_period = (int) $period_index === $segment;
+            $periods[] = [
+                'segment' => (int) $period_index,
+                'deadline' => $this->get_segment_deadline( $state, (int) $period_index ),
+                'numbers' => $is_current_period ? array_map( 'absint', (array) ( $period['numbers'] ?? [] ) ) : [],
+                'answers' => $is_current_period ? (string) ( $period['answers'] ?? '' ) : '',
+            ];
+        }
         $answered_total = 0;
         $correct_count = 0;
         foreach ( (array) $state['columns'] as $column_index => $session_column ) {
@@ -204,7 +376,7 @@ class Recruitment_Pauli_Assessment {
                 'title' => (string) $test['TITLE'],
                 'segment' => $segment,
                 'segment_count' => $column_count,
-                'duration_minutes' => $column_count * 3,
+                'duration_minutes' => $this->get_session_duration_minutes( $state ),
                 'segment_deadline' => $column_deadline,
                 'deadline' => $deadline,
                 'numbers' => $numbers,
@@ -217,7 +389,10 @@ class Recruitment_Pauli_Assessment {
                 'correct' => $correct_count,
                 'incorrect' => $answered_total - $correct_count,
             ],
+            'periods' => $periods,
             'nonce' => wp_create_nonce( 'recruitment_pauli_save_column' ),
+            'extend_nonce' => wp_create_nonce( 'recruitment_pauli_extend_column' ),
+            'load_nonce' => wp_create_nonce( 'recruitment_pauli_load_column' ),
             'advance_nonce' => wp_create_nonce( 'recruitment_pauli_advance' ),
             'ajax_url' => admin_url( 'admin-ajax.php' ),
         ];
@@ -248,9 +423,11 @@ class Recruitment_Pauli_Assessment {
         }
 
         $pauli_cfg = recruitment_get_pauli_config();
-        $column_count = max( 1, absint( $pauli_cfg['columns'] ?? 10 ) );
-        $numbers_per_col = max( 2, absint( $pauli_cfg['numbers_per_column'] ?? 50 ) );
-        $interval_sec = max( 5, absint( $pauli_cfg['interval_seconds'] ?? 60 ) );
+        $duration_minutes = max( 5, absint( $pauli_cfg['duration_minutes'] ?? 60 ) );
+        $column_count = intdiv( $duration_minutes + 2, 3 );
+        $numbers_per_col = max( 10, min( 60, absint( $pauli_cfg['numbers_per_column'] ?? 50 ) ) );
+        $total_duration = $duration_minutes * 60;
+        $interval_sec = self::COLUMN_DURATION;
         $should_randomize = ! empty( $pauli_cfg['randomize'] );
 
         $catalog = $this->database->get_pauli_assessment();
@@ -260,11 +437,8 @@ class Recruitment_Pauli_Assessment {
         $columns = [];
         for ( $seg = 0; $seg < $column_count; $seg++ ) {
             $q_id = isset( $raw_questions[ $seg ]['id'] ) ? (int) $raw_questions[ $seg ]['id'] : ( $seg + 1 );
-            $numbers = [];
-            for ( $n = 0; $n < $numbers_per_col; $n++ ) {
-                $numbers[] = $should_randomize ? random_int( 0, 9 ) : ( ( $seg + $n ) % 10 );
-            }
-            $ans_count = $numbers_per_col - 1;
+            $numbers = $this->generate_number_sequence( $numbers_per_col, $should_randomize, $seg );
+            $ans_count = count( $numbers ) - 1;
             $columns[] = [
                 'question_id' => $q_id,
                 'numbers' => $numbers,
@@ -278,12 +452,11 @@ class Recruitment_Pauli_Assessment {
         }
 
         $now = time();
-        $total_duration = $column_count * $interval_sec;
         recruitment_update_assessment_state(
             $user_id,
             self::USER_META_KEY,
             [
-                'version' => 2,
+                'version' => 6,
                 'interface' => 'sequential',
                 'candidate_id' => $candidate_id,
                 'application_id' => $application_id,
@@ -292,6 +465,9 @@ class Recruitment_Pauli_Assessment {
                 'status' => 'active',
                 'started_at' => $now,
                 'deadline' => $now + $total_duration,
+                'duration_minutes' => $duration_minutes,
+                'initial_pairs' => $numbers_per_col,
+                'randomize' => $should_randomize,
                 'current_segment' => 0,
                 'column_count' => $column_count,
                 'interval_seconds' => $interval_sec,
@@ -300,6 +476,76 @@ class Recruitment_Pauli_Assessment {
                 'score' => 0,
             ]
         );
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private function generate_number_sequence( int $answer_count, bool $randomize, int $segment ): array {
+        $numbers = [];
+        for ( $index = 0; $index <= $answer_count; $index++ ) {
+            $numbers[] = $randomize ? random_int( 0, 9 ) : ( ( $segment + $index ) % 10 );
+        }
+        return $numbers;
+    }
+
+    /**
+     * Infer the legacy session's sequence mode before generating more pairs.
+     *
+     * @param array<int, array<string, mixed>> $columns
+     */
+    private function infer_sequence_randomization( array $columns, int $pair_count ): bool {
+        foreach ( $columns as $segment => $column ) {
+            $numbers = array_values( array_map( 'absint', (array) ( $column['numbers'] ?? [] ) ) );
+            $sample_count = min( max( 1, $pair_count - 1 ), count( $numbers ) - 1 );
+            if ( $sample_count < 1 ) {
+                continue;
+            }
+            if ( array_slice( $numbers, 0, $sample_count + 1 ) !== $this->generate_number_sequence( $sample_count, false, (int) $segment ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Append another batch of answer pairs to an active period.
+     *
+     * @param array<string, mixed> $state
+     * @return array{success: bool, numbers?: array<int, int>, answer_count?: int, error?: string}
+     */
+    private function extend_column( array &$state, int $segment ): array {
+        $column = $state['columns'][ $segment ] ?? null;
+        $answer_width = absint( $state['answer_width'] ?? self::ANSWER_WIDTH );
+        if ( ! is_array( $column ) || self::ANSWER_WIDTH !== $answer_width ) {
+            return [ 'success' => false, 'error' => 'Periode Pauli tidak dapat ditambah.' ];
+        }
+
+        $numbers = array_values( array_map( 'absint', (array) ( $column['numbers'] ?? [] ) ) );
+        $answers = (string) ( $column['answers'] ?? '' );
+        $answer_count = count( $numbers ) - 1;
+        if ( 1 > $answer_count || ! $this->is_valid_answers( $answers, $answer_width, $answer_count ) ) {
+            return [ 'success' => false, 'error' => 'Data soal Pauli pada periode ini tidak valid.' ];
+        }
+
+        $pair_count = max( 10, min( 60, absint( $state['initial_pairs'] ?? 50 ) ) );
+        $new_numbers = [];
+        for ( $index = 0; $index < $pair_count; $index++ ) {
+            $sequence_index = count( $numbers ) + $index;
+            $new_numbers[] = ! empty( $state['randomize'] )
+                ? random_int( 0, 9 )
+                : ( ( $segment + $sequence_index ) % 10 );
+        }
+
+        $state['columns'][ $segment ]['numbers'] = array_merge( $numbers, $new_numbers );
+        $state['columns'][ $segment ]['answers'] = $answers . str_repeat( str_repeat( '-', $answer_width ), $pair_count );
+        $state['columns'][ $segment ]['answer_width'] = $answer_width;
+
+        return [
+            'success' => true,
+            'numbers' => $new_numbers,
+            'answer_count' => $answer_count + $pair_count,
+        ];
     }
 
     /**
@@ -313,6 +559,8 @@ class Recruitment_Pauli_Assessment {
     /** @param array<string, mixed> $state */
     private function upgrade_session( int $user_id, array &$state ): void {
         $changed = false;
+        $original_version = absint( $state['version'] ?? 0 );
+        $fixed_length_legacy = $original_version < 5;
         $columns = $state['columns'] ?? [];
         if ( ! is_array( $columns ) ) {
             return;
@@ -323,26 +571,32 @@ class Recruitment_Pauli_Assessment {
             }
             $numbers = array_map( 'absint', (array) ( $column['numbers'] ?? [] ) );
             $answers = (string) ( $column['answers'] ?? '' );
-            if ( count( $numbers ) < self::NUMBER_COUNT ) {
-                for ( $index = count( $numbers ); $index < self::NUMBER_COUNT; $index++ ) {
+            $answer_width = absint( $column['answer_width'] ?? $state['answer_width'] ?? 1 );
+            if ( $fixed_length_legacy && count( $numbers ) < 901 ) {
+                for ( $index = count( $numbers ); $index < 901; $index++ ) {
                     $numbers[] = random_int( 0, 9 );
                 }
                 $column['numbers'] = $numbers;
-                $answer_width = absint( $state['answer_width'] ?? 1 );
-                $column['answers'] = str_pad(
-                    substr( $answers, 0, self::ANSWER_COUNT * $answer_width ),
-                    self::ANSWER_COUNT * $answer_width,
-                    '-'
-                );
-                $column['answer_width'] = $answer_width;
                 $changed = true;
             }
-            $answer_width = absint( $column['answer_width'] ?? $state['answer_width'] ?? 1 );
             if ( 1 === $answer_width ) {
-                $column['answers'] = self::expand_legacy_answers( $answers );
+                $column['answers'] = self::expand_legacy_answers( $answers, max( 0, count( $numbers ) - 1 ) );
                 $column['answer_width'] = self::ANSWER_WIDTH;
                 $changed = true;
+            } elseif ( self::ANSWER_WIDTH === $answer_width ) {
+                $answer_count = max( 0, count( $numbers ) - 1 );
+                $expected_length = $answer_count * self::ANSWER_WIDTH;
+                $normalized_answers = substr( $answers, 0, $expected_length );
+                $missing_answers = $answer_count - intdiv( strlen( $normalized_answers ), self::ANSWER_WIDTH );
+                if ( 0 < $missing_answers ) {
+                    $normalized_answers .= str_repeat( str_repeat( '-', self::ANSWER_WIDTH ), $missing_answers );
+                }
+                if ( $normalized_answers !== $answers ) {
+                    $column['answers'] = $normalized_answers;
+                    $changed = true;
+                }
             }
+            $column['answer_width'] = self::ANSWER_WIDTH;
             $column['score'] = $this->count_correct_answers( $column );
         }
         unset( $column );
@@ -355,16 +609,33 @@ class Recruitment_Pauli_Assessment {
             $state['interface'] = 'sequential';
             $changed = true;
         }
+        if ( ! isset( $state['initial_pairs'] ) ) {
+            $pauli_config = recruitment_get_pauli_config();
+            $configured_batch = max( 10, min( 60, absint( $pauli_config['numbers_per_column'] ?? 50 ) ) );
+            $existing_pairs = max( 0, count( (array) ( $columns[0]['numbers'] ?? [] ) ) - 1 );
+            $state['initial_pairs'] = ! $fixed_length_legacy && $existing_pairs >= 10 && $existing_pairs <= 60
+                ? $existing_pairs
+                : $configured_batch;
+            $changed = true;
+        }
+        if ( ! array_key_exists( 'randomize', $state ) ) {
+            $state['randomize'] = $this->infer_sequence_randomization( $columns, absint( $state['initial_pairs'] ?? 50 ) );
+            $changed = true;
+        }
+        if ( $original_version >= 4 && $original_version < 6 ) {
+            $state['version'] = 6;
+            $changed = true;
+        }
         if ( $changed ) {
             $state['columns'] = $columns;
             recruitment_update_assessment_state( $user_id, self::USER_META_KEY, $state );
         }
     }
 
-    private static function expand_legacy_answers( string $answers ): string {
-        $legacy_answers = str_pad( substr( $answers, 0, self::ANSWER_COUNT ), self::ANSWER_COUNT, '-' );
+    private static function expand_legacy_answers( string $answers, int $answer_count ): string {
+        $legacy_answers = str_pad( substr( $answers, 0, $answer_count ), $answer_count, '-' );
         $expanded_answers = [];
-        for ( $index = 0; $index < self::ANSWER_COUNT; $index++ ) {
+        for ( $index = 0; $index < $answer_count; $index++ ) {
             $answer = $legacy_answers[ $index ];
             $expanded_answers[] = ctype_digit( $answer )
                 ? str_pad( $answer, self::ANSWER_WIDTH, '0', STR_PAD_LEFT )
@@ -387,8 +658,24 @@ class Recruitment_Pauli_Assessment {
         if ( ! is_array( $columns ) ) {
             return true;
         }
+        $version = absint( $state['version'] ?? 0 );
         foreach ( $columns as $column ) {
-            if ( ! is_array( $column ) || count( (array) ( $column['numbers'] ?? [] ) ) < self::NUMBER_COUNT ) {
+            if ( ! is_array( $column ) ) {
+                return true;
+            }
+            $numbers = (array) ( $column['numbers'] ?? [] );
+            if ( $version < 5 ) {
+                if ( count( $numbers ) < 901 ) {
+                    return true;
+                }
+                continue;
+            }
+            $answer_width = absint( $column['answer_width'] ?? $state['answer_width'] ?? 0 );
+            if (
+                2 > count( $numbers )
+                || ! in_array( $answer_width, [ 1, self::ANSWER_WIDTH ], true )
+                || ( count( $numbers ) - 1 ) * $answer_width !== strlen( (string) ( $column['answers'] ?? '' ) )
+            ) {
                 return true;
             }
         }
@@ -411,9 +698,8 @@ class Recruitment_Pauli_Assessment {
 
         $segment = absint( wp_unslash( $_POST['segment'] ?? 0 ) );
         $current_segment = absint( $state['current_segment'] ?? 0 );
-        $interval_sec = absint( $state['interval_seconds'] ?? self::COLUMN_DURATION );
         if ( $segment !== $current_segment || $current_segment >= count( (array) ( $state['columns'] ?? [] ) )
-            || time() < ( absint( $state['started_at'] ?? 0 ) + ( ( $current_segment + 1 ) * $interval_sec ) ) ) {
+            || time() < $this->get_segment_deadline( $state, $current_segment ) ) {
             wp_die( esc_html__( 'Kolom Pauli hanya dapat ditutup setelah aba-aba selesai interval.', 'recruitment-plugin' ), '', [ 'response' => 409 ] );
         }
 
@@ -421,7 +707,7 @@ class Recruitment_Pauli_Assessment {
         $column = $state['columns'][ $current_segment ] ?? [];
         $answer_count = max( 0, count( (array) ( $column['numbers'] ?? [] ) ) - 1 );
         $answer_width = absint( $state['answer_width'] ?? 1 );
-        if ( ! is_string( $answers ) || ! $this->is_valid_answers( $answers, $answer_width ) ) {
+        if ( ! is_string( $answers ) || ! $this->is_valid_answers( $answers, $answer_width, $answer_count ) ) {
             wp_die( esc_html__( 'Jawaban kolom Pauli tidak valid.', 'recruitment-plugin' ), '', [ 'response' => 400 ] );
         }
         $saved = $this->save_column( $state, $current_segment, $answers );
@@ -444,10 +730,8 @@ class Recruitment_Pauli_Assessment {
             return;
         }
 
-        $started_at = absint( $state['started_at'] ?? 0 );
         $column_count = count( (array) ( $state['columns'] ?? [] ) );
-        $interval_sec = absint( $state['interval_seconds'] ?? self::COLUMN_DURATION );
-        $target_segment = min( intdiv( max( 0, time() - $started_at ), $interval_sec ), $column_count );
+        $target_segment = $this->get_target_segment( $state, time() );
         while ( absint( $state['current_segment'] ?? 0 ) < $target_segment ) {
             $segment = absint( $state['current_segment'] );
             $column = $state['columns'][ $segment ] ?? [];
@@ -475,8 +759,8 @@ class Recruitment_Pauli_Assessment {
         $numbers = is_array( $column ) ? array_map( 'absint', (array) ( $column['numbers'] ?? [] ) ) : [];
         $answer_count = count( $numbers ) - 1;
         $answer_width = absint( $state['answer_width'] ?? 1 );
-        if ( ! is_array( $column ) || self::ANSWER_COUNT !== $answer_count
-            || ! $this->is_valid_answers( $answers, $answer_width ) ) {
+        if ( ! is_array( $column ) || 1 > $answer_count
+            || ! $this->is_valid_answers( $answers, $answer_width, $answer_count ) ) {
             return [ 'success' => false, 'error' => 'Kolom Pauli tidak ditemukan.' ];
         }
 
@@ -487,7 +771,8 @@ class Recruitment_Pauli_Assessment {
             absint( $column['response_id'] ?? 0 ),
             $answers,
             $numbers,
-            $answer_width
+            $answer_width,
+            4 <= absint( $state['version'] ?? 0 ) ? self::COLUMN_DURATION : 0
         );
         if ( empty( $saved['success'] ) || empty( $saved['response_id'] ) ) {
             return [ 'success' => false, 'error' => (string) ( $saved['error'] ?? 'Jawaban kolom Pauli gagal disimpan.' ) ];
@@ -496,6 +781,86 @@ class Recruitment_Pauli_Assessment {
         $state['columns'][ $segment ]['response_id'] = (int) $saved['response_id'];
         $state['columns'][ $segment ]['score'] = $this->count_correct_answers( $state['columns'][ $segment ] );
         return [ 'success' => true ];
+    }
+
+    /**
+     * @param array<string, mixed> $state
+     */
+    private function get_session_duration_seconds( array $state ): int {
+        $started_at = absint( $state['started_at'] ?? 0 );
+        $deadline = absint( $state['deadline'] ?? 0 );
+        $duration = $deadline - $started_at;
+        if ( $duration > 0 ) {
+            return $duration;
+        }
+
+        return max( 1, absint( $state['duration_minutes'] ?? 60 ) ) * 60;
+    }
+
+    /**
+     * @param array<string, mixed> $state
+     */
+    private function get_session_duration_minutes( array $state ): int {
+        $configured_duration = absint( $state['duration_minutes'] ?? 0 );
+        if ( $configured_duration > 0 ) {
+            return $configured_duration;
+        }
+
+        return max( 1, intdiv( $this->get_session_duration_seconds( $state ) + 59, 60 ) );
+    }
+
+    /**
+     * @param array<string, mixed> $state
+     */
+    private function get_segment_deadline( array $state, int $segment ): int {
+        $started_at = absint( $state['started_at'] ?? 0 );
+        $column_count = count( (array) ( $state['columns'] ?? [] ) );
+        $deadline = absint( $state['deadline'] ?? 0 );
+        if ( $column_count < 1 ) {
+            return $deadline;
+        }
+
+        if ( 4 <= absint( $state['version'] ?? 0 ) ) {
+            return min( $deadline, $started_at + ( ( $segment + 1 ) * self::COLUMN_DURATION ) );
+        }
+
+        if ( 3 === absint( $state['version'] ?? 0 ) ) {
+            $duration = $this->get_session_duration_seconds( $state );
+            $offset = intdiv( ( ( $segment + 1 ) * $duration ) + $column_count - 1, $column_count );
+            return min( $deadline, $started_at + $offset );
+        }
+
+        $interval = max( 1, absint( $state['interval_seconds'] ?? self::COLUMN_DURATION ) );
+        return min( $deadline, $started_at + ( ( $segment + 1 ) * $interval ) );
+    }
+
+    /**
+     * @param array<string, mixed> $state
+     */
+    private function get_target_segment( array $state, int $now ): int {
+        $started_at = absint( $state['started_at'] ?? 0 );
+        $column_count = count( (array) ( $state['columns'] ?? [] ) );
+        if ( $column_count < 1 ) {
+            return 0;
+        }
+
+        if ( 4 <= absint( $state['version'] ?? 0 ) ) {
+            $duration = $this->get_session_duration_seconds( $state );
+            $elapsed = min( max( 0, $now - $started_at ), $duration );
+            if ( $elapsed >= $duration ) {
+                return $column_count;
+            }
+            return min( $column_count, intdiv( $elapsed, self::COLUMN_DURATION ) );
+        }
+
+        if ( 3 === absint( $state['version'] ?? 0 ) ) {
+            $duration = $this->get_session_duration_seconds( $state );
+            $elapsed = min( max( 0, $now - $started_at ), $duration );
+            return min( intdiv( $elapsed * $column_count, $duration ), $column_count );
+        }
+
+        $interval = max( 1, absint( $state['interval_seconds'] ?? self::COLUMN_DURATION ) );
+        return min( intdiv( max( 0, $now - $started_at ), $interval ), $column_count );
     }
 
     /**
@@ -525,13 +890,14 @@ class Recruitment_Pauli_Assessment {
         return $correct;
     }
 
-    private function is_valid_answers( string $answers, int $answer_width ): bool {
+    private function is_valid_answers( string $answers, int $answer_width, int $answer_count ): bool {
         if ( ! in_array( $answer_width, [ 1, self::ANSWER_WIDTH ], true )
-            || self::ANSWER_COUNT * $answer_width !== strlen( $answers )
+            || 1 > $answer_count
+            || $answer_count * $answer_width !== strlen( $answers )
             || 1 !== preg_match( '/\A[0-9-]+\z/', $answers ) ) {
             return false;
         }
-        for ( $index = 0; $index < self::ANSWER_COUNT; $index++ ) {
+        for ( $index = 0; $index < $answer_count; $index++ ) {
             $answer = substr( $answers, $index * $answer_width, $answer_width );
             if ( str_repeat( '-', $answer_width ) !== $answer && ! ctype_digit( $answer ) ) {
                 return false;

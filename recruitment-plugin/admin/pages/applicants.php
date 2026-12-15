@@ -279,7 +279,6 @@ foreach ( $applications as $application ) {
         'has_active_psychotest' => $has_active_psychotest,
         'created_at' => $created_at,
         'search' => $search_text,
-        'notes' => '',
         'social' => [
             'instagram' => '',
             'linkedin' => '',
@@ -325,7 +324,6 @@ foreach ( $applicants_without_applications as $applicant_id => $candidate ) {
         'status_label' => $application_status_unknown ? $all_statuses['data_lamaran_tidak_tersedia'] : $all_statuses['belum_melamar'],
         'created_at' => $created_at,
         'search' => strtolower( trim( $applicant_name . ' ' . $code . ' ' . (string) ( $candidate['email'] ?? '' ) ) ),
-        'notes' => '',
         'social' => [
             'instagram' => '',
             'linkedin' => '',
@@ -419,7 +417,7 @@ foreach ( $filtered_candidates as $candidate ) {
     }
 }
 
-$summary_total = count( $all_candidates );
+
 $selected_candidate = null;
 if ( $selected_candidate_id > 0 ) {
     foreach ( $all_candidates as $candidate ) {
@@ -555,10 +553,46 @@ if ( $selected_candidate ) {
         $has_offline_psychotest || $has_offline_attendance
     );
 }
-$selected_documents = is_array( $selected_profile['profile_details']['documents'] ?? null ) ? $selected_profile['profile_details']['documents'] : [];
-$profile_photo_url = ! empty( $selected_documents['profile_photo'] )
-    ? recruitment_get_public_url( 'applicant-file', [ 'candidate_id' => $selected_candidate['id'], 'document' => 'profile_photo' ] )
+$offline_scores_complete = $has_offline_psychotest
+    && ! empty( $selected_offline_psychotest['score_total'] )
+    && '' !== (string) ( $selected_offline_psychotest['score_iq'] ?? '' )
+    && '' !== (string) ( $selected_offline_psychotest['score_pauli'] ?? '' )
+    && '' !== (string) ( $selected_offline_psychotest['score_disc'] ?? '' )
+    && '' !== (string) ( $selected_offline_psychotest['recommendation'] ?? '' );
+$assessment_candidate_id = (int) ( $selected_profile['profile_id'] ?? $selected_candidate['id'] ?? 0 );
+$assessment_application_id = absint( $selected_candidate['application_id'] ?? 0 );
+$assessment_pdf_url = $assessment_candidate_id > 0 && $assessment_application_id > 0
+    ? wp_nonce_url(
+        admin_url( 'admin-post.php?action=daw_download_assessment_report&candidate_id=' . $assessment_candidate_id . '&application_id=' . $assessment_application_id ),
+        'daw_download_assessment_report_' . $assessment_candidate_id
+    )
     : '';
+$selected_documents = is_array( $selected_profile['profile_details']['documents'] ?? null ) ? $selected_profile['profile_details']['documents'] : [];
+$has_selected_applicant_document = static function ( string $document_key ) use ( $selected_documents ): bool {
+    $document = $selected_documents[ $document_key ] ?? null;
+    return is_array( $document )
+        && is_scalar( $document['key'] ?? null )
+        && '' !== trim( (string) $document['key'] );
+};
+$selected_photo_url = '';
+$selected_profile_photo = $selected_documents['profile_photo'] ?? null;
+$selected_application_id = absint( $selected_candidate['application_id'] ?? 0 );
+if (
+    $selected_profile_id > 0
+    && $selected_application_id > 0
+    && is_array( $selected_profile_photo )
+    && '' !== trim( (string) ( $selected_profile_photo['key'] ?? '' ) )
+) {
+    $selected_photo_url = recruitment_get_public_url(
+        'applicant-file',
+        [
+            'candidate_id' => $selected_profile_id,
+            'application_id' => $selected_application_id,
+            'document' => 'profile_photo',
+            'v' => substr( (string) $selected_profile_photo['key'], 0, 8 ),
+        ]
+    );
+}
 $email_preview_html = '';
 $email_recipient = (string) ( $selected_candidate['email'] ?? '' );
 $pending_email_status = $selected_candidate
@@ -640,14 +674,13 @@ $back_url = $is_active_candidate_detail
 
 $detail_tabs = [
     [ 'id' => 'data-diri', 'label' => 'Data Diri' ],
-    [ 'id' => 'psikotes', 'label' => 'Hasil Psikotes' ],
     [ 'id' => 'pendidikan', 'label' => 'Pendidikan' ],
     [ 'id' => 'pengalaman', 'label' => 'Pengalaman' ],
     [ 'id' => 'dokumen', 'label' => 'Dokumen' ],
     [ 'id' => 'riwayat-seleksi', 'label' => 'Riwayat Seleksi' ],
 ];
 if ( ! $is_active_candidate_detail ) {
-    array_splice( $detail_tabs, 4, 0, [ [ 'id' => 'administrasi', 'label' => 'Form Administrasi' ] ] );
+    array_splice( $detail_tabs, 3, 0, [ [ 'id' => 'administrasi', 'label' => 'Form Administrasi' ] ] );
 }
 
 $detail_fields = [
@@ -776,7 +809,7 @@ if ( 'diterima' === ( $selected_candidate['status_key'] ?? '' ) ) {
 }
 
 $view_mode = $selected_candidate ? 'detail' : 'list';
-$current_admin = 'detail' === $view_mode ? wp_get_current_user() : null;
+$current_admin = wp_get_current_user();
 $current_admin_name = $current_admin && $current_admin->exists()
     ? (string) $current_admin->display_name
     : 'Admin HR';
@@ -831,35 +864,28 @@ $current_admin_initial = function_exists( 'mb_substr' )
         echo recruitment_render_notice_popup( $app_popups );
     }
     ?>
+    <?php
+    $daw_admin_topbar_label = 'detail' === $view_mode ? 'Profil Kandidat' : 'Database Pelamar';
+    $daw_admin_topbar_identity = [
+        'name' => $current_admin_name,
+        'email' => $current_admin_email,
+        'avatar' => strtoupper( $current_admin_initial ),
+    ];
+    require recruitment_get_plugin_path( 'admin/components/header.php' );
+    ?>
     <?php if ( 'detail' === $view_mode && $selected_candidate ) : ?>
-        <header class="daw-applicants__topbar">
-            <p class="daw-applicants__topbar-breadcrumb">DAW Admin <span>/</span> Recruitment</p>
-            <div class="daw-applicants__admin-account">
-                <span class="daw-applicants__admin-avatar" aria-hidden="true"><?= esc_html( strtoupper( $current_admin_initial ) ) ?></span>
-                <span class="daw-applicants__admin-identity">
-                    <strong><?= esc_html( $current_admin_name ) ?></strong>
-                    <?php if ( '' !== $current_admin_email ) : ?><small><?= esc_html( $current_admin_email ) ?></small><?php endif; ?>
-                </span>
-                <?= recruitment_logout_form( 'Keluar', home_url( '/' ), 'daw-applicants__logout' ) ?>
-            </div>
-        </header>
-        <div class="daw-applicants__header">
-            <div>
-                <p class="daw-applicants__breadcrumb">Profil Kandidat</p>
-                <h1>Detail Kandidat</h1>
-                <p class="daw-applicants__subtitle">Profil lengkap dan riwayat seleksi <?= esc_html( $selected_candidate['name'] ) ?></p>
-            </div>
+        <div class="daw-applicants__header daw-applicants__header--back-only">
             <a class="daw-applicants__back" href="<?= esc_url( $back_url ) ?>">← Kembali ke Daftar Pelamar</a>
         </div>
 
         <?php if ( $is_active_candidate_detail ) : ?><div class="daw-active-candidate-overview"><?php endif; ?>
         <section class="daw-applicant-profile-card">
-            <?php if ( '' !== $profile_photo_url ) : ?>
-                <img class="daw-applicant-profile-card__avatar daw-applicant-profile-card__photo" src="<?= esc_url( $profile_photo_url ) ?>" alt="Foto <?= esc_attr( $selected_candidate['name'] ) ?>" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';">
-                <div class="daw-applicant-profile-card__avatar" style="display:none;"><?= esc_html( strtoupper( $profile_avatar_text ) ) ?></div>
-            <?php else : ?>
-                <div class="daw-applicant-profile-card__avatar"><?= esc_html( strtoupper( $profile_avatar_text ) ) ?></div>
-            <?php endif; ?>
+            <div class="daw-applicant-profile-card__avatar" aria-hidden="true">
+                <?php if ( '' !== $selected_photo_url ) : ?>
+                    <img class="daw-applicant-profile-card__photo" src="<?= esc_url( $selected_photo_url ) ?>" alt="" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';">
+                <?php endif; ?>
+                <span <?= '' !== $selected_photo_url ? 'style="display:none;"' : '' ?>><?= esc_html( strtoupper( $profile_avatar_text ) ) ?></span>
+            </div>
             <div class="daw-applicant-profile-card__identity">
                 <h1><?= esc_html( $selected_candidate['name'] ) ?></h1>
                 <p class="daw-applicant-profile-card__code"><?= esc_html( $selected_candidate['code'] ) ?></p>
@@ -870,10 +896,7 @@ $current_admin_initial = function_exists( 'mb_substr' )
                 </div>
             </div>
             <div class="daw-applicant-profile-card__stage">
-                <span class="daw-stage-badge daw-stage-badge--<?= esc_attr( strtolower( str_replace( [ ' ', '/' ], '-', $selected_candidate['stage'] ) ) ) ?>"><?= esc_html( $selected_candidate['stage'] ) ?></span>
-                <?php if ( ! empty( $selected_candidate['psychotest_score'] ) ) : ?>
-                    <span class="daw-stage-badge" style="background:#059669;color:#fff;margin-left:8px;" title="Nilai Psikotes">&#128221; Psikotes: <?= esc_html( $selected_candidate['psychotest_score'] ) ?></span>
-                <?php endif; ?>
+                <span class="daw-stage-badge daw-stage-badge--<?= esc_attr( strtolower( str_replace( [ ' ', '/' ], '-', $selected_candidate['stage'] ) ) ) ?> daw-stage-badge--status-<?= esc_attr( $selected_candidate['status_key'] ) ?>"><?= esc_html( $selected_candidate['stage'] ) ?></span>
             </div>
         </section>
 
@@ -895,8 +918,8 @@ $current_admin_initial = function_exists( 'mb_substr' )
         </section>
 
         <?php if ( $is_active_candidate_detail ) : ?>
-            <section class="daw-documents-panel daw-applicant-downloads daw-active-candidate-downloads">
-                <h2>Unduh Dokumen</h2>
+            <section class="daw-applicant-downloads daw-applicant-downloads--compact" aria-label="Unduh dokumen pelamar">
+                <h2 class="daw-applicant-downloads__title">Unduh Dokumen</h2>
                 <div class="daw-documents-panel__actions">
                     <?php if ( $selected_profile ) : ?>
                         <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>">
@@ -904,10 +927,29 @@ $current_admin_initial = function_exists( 'mb_substr' )
                             <input type="hidden" name="candidate_id" value="<?= esc_attr( (int) $selected_candidate['id'] ) ?>">
                             <input type="hidden" name="application_id" value="<?= esc_attr( (int) $selected_candidate['application_id'] ) ?>">
                             <?php wp_nonce_field( 'daw_download_applicant_profile_' . (int) $selected_candidate['id'] ); ?>
-                            <button type="submit" class="button daw-document-btn daw-document-btn--light" title="Unduh profil pelamar">Profil Pelamar</button>
+                            <button type="submit" class="button daw-document-btn daw-document-btn--available" title="Download Profil Pelamar"><span class="dashicons dashicons-admin-users" aria-hidden="true"></span>Download Profil Pelamar</button>
+                        </form>
+                    <?php else : ?>
+                        <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true"><span class="dashicons dashicons-admin-users" aria-hidden="true"></span>Download Profil Pelamar · Belum tersedia</span>
+                    <?php endif; ?>
+                    <?php foreach ( [ 'resume' => 'CV', 'portfolio' => 'Portofolio' ] as $document_key => $document_label ) : ?>
+                        <?php if ( $has_selected_applicant_document( $document_key ) ) : ?>
+                            <a class="button daw-document-btn daw-document-btn--available" href="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'candidate_id' => $selected_candidate['id'], 'document' => $document_key ] ) ) ?>" title="Download <?= esc_attr( strtolower( $document_label ) ) ?>"><span class="dashicons <?= 'resume' === $document_key ? 'dashicons-media-document' : 'dashicons-portfolio' ?>" aria-hidden="true"></span>Download <?= esc_html( $document_label ) ?></a>
+                        <?php else : ?>
+                            <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true" <?= 'portfolio' !== $document_key ? 'title="' . esc_attr( $document_label . ' belum tersedia' ) . '"' : '' ?>><span class="dashicons <?= 'resume' === $document_key ? 'dashicons-media-document' : 'dashicons-portfolio' ?>" aria-hidden="true"></span>Download <?= esc_html( $document_label ) ?><?= 'portfolio' === $document_key ? '' : ' · Belum tersedia' ?></span>
+                        <?php endif; ?>
+                    <?php endforeach; ?>
+                    <?php if ( 'online' === $psychotest_mode && $has_online_psychotest_data && '' !== $assessment_pdf_url ) : ?>
+                        <a class="button daw-document-btn daw-document-btn--available" href="<?= esc_url( $assessment_pdf_url ) ?>" title="Download Laporan Psikotes"><span class="dashicons dashicons-pdf" aria-hidden="true"></span>Download Laporan Psikotes</a>
+                    <?php elseif ( 'offline' === $psychotest_mode && $offline_scores_complete ) : ?>
+                        <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>">
+                            <input type="hidden" name="action" value="daw_download_offline_psychotest_analysis">
+                            <input type="hidden" name="candidate_id" value="<?= esc_attr( (int) $selected_candidate['id'] ) ?>">
+                            <input type="hidden" name="application_id" value="<?= esc_attr( (int) $selected_candidate['application_id'] ) ?>">
+                            <?php wp_nonce_field( 'daw_download_offline_psychotest_analysis_' . (int) $selected_candidate['id'] ); ?>
+                            <button type="submit" class="button daw-document-btn daw-document-btn--available" title="Download Laporan Psikotes"><span class="dashicons dashicons-pdf" aria-hidden="true"></span>Download Laporan Psikotes</button>
                         </form>
                     <?php endif; ?>
-                    <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true" title="Laporan tersedia setelah tes pertama selesai">Psikotes PDF · Belum tersedia</span>
                 </div>
             </section>
         </div><?php endif; ?>
@@ -1011,12 +1053,6 @@ $current_admin_initial = function_exists( 'mb_substr' )
             ];
 
             $cfg = $stage_configs[ $current_stage_key ] ?? $stage_configs['ADMINISTRASI'];
-            $offline_scores_complete = $has_offline_psychotest
-                && ! empty( $selected_offline_psychotest['score_total'] )
-                && '' !== (string) ( $selected_offline_psychotest['score_iq'] ?? '' )
-                && '' !== (string) ( $selected_offline_psychotest['score_pauli'] ?? '' )
-                && '' !== (string) ( $selected_offline_psychotest['score_disc'] ?? '' )
-                && '' !== (string) ( $selected_offline_psychotest['recommendation'] ?? '' );
             ?>
             <?php if ( 'offline' === $psychotest_mode && ( 'PSIKOTES' === $current_stage_key || $has_offline_psychotest ) ) : ?>
             <section class="daw-documents-panel daw-offline-psychotest-section" style="margin-bottom:20px;border-top:3px solid #c8102e;">
@@ -1030,21 +1066,6 @@ $current_admin_initial = function_exists( 'mb_substr' )
                         <?php endif; ?>
                     </div>
                     <div style="display:flex;align-items:center;gap:8px;">
-                        <?php if ( $offline_scores_complete ) : ?>
-                            <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" style="display:inline-block;margin:0;">
-                                <input type="hidden" name="action" value="daw_download_offline_psychotest_analysis">
-                                <input type="hidden" name="candidate_id" value="<?= esc_attr( (int) $selected_candidate['id'] ) ?>">
-                                <input type="hidden" name="application_id" value="<?= esc_attr( (int) $selected_candidate['application_id'] ) ?>">
-                                <?php wp_nonce_field( 'daw_download_offline_psychotest_analysis_' . (int) $selected_candidate['id'] ); ?>
-                                <button type="submit" class="button" style="background:#0284c7;border-color:#0369a1;color:#fff;font-weight:600;">
-                                    <span class="dashicons dashicons-pdf" style="font-size:15px;line-height:1.4;vertical-align:text-bottom;margin-right:2px;"></span> Unduh Hasil Analisa Psikotes (PDF)
-                                </button>
-                            </form>
-                        <?php elseif ( $has_offline_psychotest ) : ?>
-                            <span class="button" disabled style="opacity:0.6;cursor:not-allowed;" title="Lengkapi Skor Total, IQ, Pauli, DISC, dan Rekomendasi untuk mengunduh dokumen analisa">
-                                Unduh Analisa (Lengkapi Nilai Dahulu)
-                            </span>
-                        <?php endif; ?>
                         <?php if ( $has_offline_psychotest ) : ?>
                             <button type="button" class="button" onclick="const f = document.getElementById('daw-offline-psychotest-form-box'); f.hidden = !f.hidden; this.textContent = f.hidden ? 'Edit / Perbarui Nilai' : 'Tutup Form Edit';">
                                 Edit / Perbarui Nilai
@@ -1104,7 +1125,7 @@ $current_admin_initial = function_exists( 'mb_substr' )
                         <input type="hidden" name="application_id" value="<?= esc_attr( (int) $selected_candidate['application_id'] ) ?>">
                         <?php wp_nonce_field( 'daw_save_offline_psychotest_' . (int) $selected_candidate['id'] ); ?>
 
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;">
+                        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:14px;">
                             <div>
                                 <label style="display:block;font-size:12px;font-weight:700;color:#374151;margin-bottom:4px;">
                                     Skor Total / Nilai Akhir Psikotes <span style="color:#dc2626;">*</span>
@@ -1120,7 +1141,7 @@ $current_admin_initial = function_exists( 'mb_substr' )
                             </div>
                         </div>
 
-                        <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:12px;margin-bottom:14px;">
+                        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:14px;">
                             <div>
                                 <label style="display:block;font-size:12px;font-weight:600;color:#374151;margin-bottom:4px;">Nilai IQ</label>
                                 <input type="text" name="score_iq" value="<?= esc_attr( (string) ( $selected_offline_psychotest['score_iq'] ?? '' ) ) ?>" placeholder="Contoh: 110" style="width:100%;height:36px;padding:4px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;">
@@ -1167,16 +1188,6 @@ $current_admin_initial = function_exists( 'mb_substr' )
             </section>
             <?php elseif ( 'conflict' === $psychotest_mode ) : ?>
                 <div class="notice notice-error inline" role="alert"><p>Data psikotes online dan offline terdeteksi bersamaan untuk lamaran ini. Input nilai manual dinonaktifkan sampai data diperiksa.</p></div>
-            <?php elseif ( 'online' === $psychotest_mode && ( 'PSIKOTES' === $current_stage_key || $has_online_psychotest ) ) : ?>
-                <section class="daw-documents-panel daw-offline-psychotest-section" style="margin-bottom:20px;border-top:3px solid #0284c7;">
-                    <h2 style="margin:0 0 8px;font-size:16px;color:#075985;">Psikotes Online</h2>
-                    <p style="margin:0;font-size:13px;color:#334155;">
-                        <?= $has_online_psychotest ? 'Pelamar terdeteksi mengikuti psikotes online. Nilai dihitung otomatis dan formulir input manual tidak diperlukan.' : 'Pengaturan psikotes saat ini menggunakan metode online. Nilai akan dihitung otomatis setelah pelamar menyelesaikan ujian.' ?>
-                    </p>
-                    <?php if ( ! $has_online_psychotest ) : ?>
-                        <p style="margin:8px 0 0;font-size:12px;color:#64748b;">Hasil online belum tersedia untuk lamaran ini.</p>
-                    <?php endif; ?>
-                </section>
             <?php elseif ( 'unknown' === $psychotest_mode && 'PSIKOTES' === $current_stage_key ) : ?>
                 <div class="notice notice-warning inline" role="status"><p>Metode psikotes belum dapat dipastikan. Periksa pengaturan psikotes dan data kehadiran sebelum memasukkan nilai manual.</p></div>
             <?php endif; ?>
@@ -1291,7 +1302,7 @@ $current_admin_initial = function_exists( 'mb_substr' )
                     </div>
                 </div>
 
-                <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" class="daw-application-decision__form" data-administrative-decision-form>
+                <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" class="daw-application-decision__form" data-administrative-decision-form data-action-confirm data-confirm-candidate="<?= esc_attr( $selected_candidate['name'] ) ?>" data-confirm-vacancy="<?= esc_attr( $selected_candidate['position'] ) ?>" data-confirm-stage="<?= esc_attr( $selected_candidate['stage'] ?? $current_stage_key ) ?>" data-confirm-pass-label="<?= esc_attr( $cfg['pass_label'] ) ?>" data-confirm-fail-label="<?= esc_attr( $cfg['fail_label'] ) ?>">
                     <input type="hidden" name="action" value="daw_update_application_status">
                     <input type="hidden" name="application_id" value="<?= esc_attr( (int) $selected_candidate['application_id'] ) ?>">
                     <input type="hidden" name="candidate_id" value="<?= esc_attr( (int) $selected_candidate['id'] ) ?>">
@@ -1465,8 +1476,8 @@ $current_admin_initial = function_exists( 'mb_substr' )
         <?php endif; ?>
 
         <?php if ( ! $is_active_candidate_detail ) : ?>
-        <section class="daw-documents-panel daw-applicant-downloads">
-            <h2>Dokumen</h2>
+        <section class="daw-applicant-downloads daw-applicant-downloads--compact" aria-label="Unduh dokumen pelamar">
+            <h2 class="daw-applicant-downloads__title">Unduh Dokumen</h2>
             <div class="daw-documents-panel__actions">
                 <?php if ( $selected_profile ) : ?>
                     <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>">
@@ -1474,43 +1485,30 @@ $current_admin_initial = function_exists( 'mb_substr' )
                         <input type="hidden" name="candidate_id" value="<?= esc_attr( (int) $selected_candidate['id'] ) ?>">
                         <input type="hidden" name="application_id" value="<?= esc_attr( (int) $selected_candidate['application_id'] ) ?>">
                         <?php wp_nonce_field( 'daw_download_applicant_profile_' . (int) $selected_candidate['id'] ); ?>
-                        <button type="submit" class="button button-primary daw-document-btn" title="Unduh profil pelamar">Profil Pelamar</button>
+                        <button type="submit" class="button daw-document-btn daw-document-btn--available" title="Download Profil Pelamar"><span class="dashicons dashicons-admin-users" aria-hidden="true"></span>Download Profil Pelamar</button>
                     </form>
-                <?php endif; ?>
-                <?php if ( $selected_profile && ! empty( $cand_kandidat_id ) && absint( $selected_candidate['application_id'] ?? 0 ) > 0 ) :
-                    $assessment_download_url = wp_nonce_url(
-                        admin_url( 'admin-post.php?action=daw_download_assessment_report&candidate_id=' . $cand_kandidat_id . '&application_id=' . absint( $selected_candidate['application_id'] ?? 0 ) ),
-                        'daw_download_assessment_report_' . $cand_kandidat_id
-                    );
-                    ?>
-                    <a class="button button-primary daw-document-btn daw-document-btn--assessment" href="<?= esc_url( $assessment_download_url ) ?>" title="Unduh laporan asesmen lengkap (PDF)">Laporan Asesmen</a>
+                <?php else : ?>
+                    <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true"><span class="dashicons dashicons-admin-users" aria-hidden="true"></span>Download Profil Pelamar · Belum tersedia</span>
                 <?php endif; ?>
                 <?php foreach ( [ 'resume' => 'CV', 'portfolio' => 'Portofolio' ] as $document_key => $document_label ) : ?>
-                    <?php if ( ! empty( $selected_documents[ $document_key ] ) ) : ?>
-                        <a class="button daw-document-btn daw-document-btn--light" href="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'candidate_id' => $selected_candidate['id'], 'document' => $document_key ] ) ) ?>" title="Unduh <?= esc_attr( strtolower( $document_label ) ) ?>"><?= esc_html( $document_label ) ?></a>
+                    <?php if ( $has_selected_applicant_document( $document_key ) ) : ?>
+                        <a class="button daw-document-btn daw-document-btn--available" href="<?= esc_url( recruitment_get_public_url( 'applicant-file', [ 'candidate_id' => $selected_candidate['id'], 'document' => $document_key ] ) ) ?>" title="Download <?= esc_attr( strtolower( $document_label ) ) ?>"><span class="dashicons <?= 'resume' === $document_key ? 'dashicons-media-document' : 'dashicons-portfolio' ?>" aria-hidden="true"></span>Download <?= esc_html( $document_label ) ?></a>
                     <?php else : ?>
-                        <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true" title="<?= esc_attr( $document_label . ' belum tersedia' ) ?>"><?= esc_html( $document_label ) ?> · Belum tersedia</span>
+                        <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true" <?= 'portfolio' !== $document_key ? 'title="' . esc_attr( $document_label . ' belum tersedia' ) . '"' : '' ?>><span class="dashicons <?= 'resume' === $document_key ? 'dashicons-media-document' : 'dashicons-portfolio' ?>" aria-hidden="true"></span>Download <?= esc_html( $document_label ) ?><?= 'portfolio' === $document_key ? '' : ' · Belum tersedia' ?></span>
                     <?php endif; ?>
                 <?php endforeach; ?>
-                <?php if ( $selected_report_available && $selected_profile_id > 0 ) :
-                    $report_args = [
-                        'action' => 'daw_proctoring_report',
-                        'candidate_id' => $selected_profile_id,
-                        'application_id' => absint( $selected_candidate['application_id'] ),
-                    ];
-                    $report_url = wp_nonce_url(
-                        add_query_arg( $report_args, admin_url( 'admin-post.php' ) ),
-                        'daw_proctoring_report_' . absint( $selected_candidate['application_id'] ) . '_' . $selected_profile_id
-                    );
-                    ?>
-                    <a class="button daw-document-btn daw-document-btn--light" href="<?= esc_url( $report_url ) ?>" title="Unduh laporan psikotes">Psikotes PDF</a>
-                <?php elseif ( ! $selected_report_available ) : ?>
-                    <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true" title="Tersedia setelah tes pertama selesai">Psikotes PDF · Belum tersedia</span>
-                <?php else : ?>
-                    <span class="button daw-document-btn daw-document-btn--disabled" aria-disabled="true" title="Profil kandidat tidak tersedia">Psikotes PDF · Tidak tersedia</span>
+                <?php if ( 'online' === $psychotest_mode && $has_online_psychotest_data && '' !== $assessment_pdf_url ) : ?>
+                    <a class="button daw-document-btn daw-document-btn--available" href="<?= esc_url( $assessment_pdf_url ) ?>" title="Download Laporan Psikotes"><span class="dashicons dashicons-pdf" aria-hidden="true"></span>Download Laporan Psikotes</a>
+                <?php elseif ( 'offline' === $psychotest_mode && $offline_scores_complete ) : ?>
+                    <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>">
+                        <input type="hidden" name="action" value="daw_download_offline_psychotest_analysis">
+                        <input type="hidden" name="candidate_id" value="<?= esc_attr( (int) $selected_candidate['id'] ) ?>">
+                        <input type="hidden" name="application_id" value="<?= esc_attr( (int) $selected_candidate['application_id'] ) ?>">
+                        <?php wp_nonce_field( 'daw_download_offline_psychotest_analysis_' . (int) $selected_candidate['id'] ); ?>
+                        <button type="submit" class="button daw-document-btn daw-document-btn--available" title="Download Laporan Psikotes"><span class="dashicons dashicons-pdf" aria-hidden="true"></span>Download Laporan Psikotes</button>
+                    </form>
                 <?php endif; ?>
             </div>
-            <p class="daw-documents-panel__hint">Profil diunduh dalam HTML. Laporan PDF tersedia setelah tes selesai dan memuat bukti pengawasan jika tertaut ke lamaran.</p>
         </section>
         <?php endif; ?>
 
@@ -1541,15 +1539,10 @@ $current_admin_initial = function_exists( 'mb_substr' )
                     </div>
                 </div>
 
+                <?php if ( in_array( 'psikotes', array_column( $detail_tabs, 'id' ), true ) ) : ?>
                 <div class="daw-applicant-detail-panel" data-applicant-panel="psikotes" role="tabpanel" hidden>
                     <?php
                     $has_online_data = $has_online_psychotest_data;
-                    $assessment_pdf_url = ! empty( $cand_kandidat_id ) && absint( $selected_candidate['application_id'] ?? 0 ) > 0
-                        ? wp_nonce_url(
-                            admin_url( 'admin-post.php?action=daw_download_assessment_report&candidate_id=' . $cand_kandidat_id . '&application_id=' . absint( $selected_candidate['application_id'] ?? 0 ) ),
-                            'daw_download_assessment_report_' . $cand_kandidat_id
-                        )
-                        : '';
                     ?>
                     <?php if ( 'conflict' === $psychotest_mode ) : ?>
                         <div class="notice notice-error inline" role="alert"><p>Data online dan offline tercatat pada lamaran yang sama. Nilai tidak ditampilkan sebagai satu metode; periksa sumber data sebelum mengambil keputusan.</p></div>
@@ -1564,7 +1557,7 @@ $current_admin_initial = function_exists( 'mb_substr' )
                                     </div>
                                     <?php if ( '' !== $assessment_pdf_url ) : ?>
                                         <a href="<?= esc_url( $assessment_pdf_url ) ?>" class="button button-primary" style="background:#059669;border-color:#047857;padding:6px 14px;font-weight:600;font-size:12px;">
-                                            📄 Unduh Laporan Asesmen (19 Halaman PDF)
+                                            Unduh Laporan Assesment
                                         </a>
                                     <?php endif; ?>
                                 </div>
@@ -1691,6 +1684,7 @@ $current_admin_initial = function_exists( 'mb_substr' )
                         </div>
                     <?php endif; ?>
                 </div>
+                <?php endif; ?>
 
                 <div class="daw-applicant-detail-panel" data-applicant-panel="pendidikan" role="tabpanel" hidden>
                     <?php
@@ -1871,11 +1865,6 @@ $current_admin_initial = function_exists( 'mb_substr' )
                                             <tr>
                                                 <td>
                                                     <strong><?= esc_html( $doc_labels[ $doc_key ] ?? ucwords( str_replace( '_', ' ', (string) $doc_key ) ) ) ?></strong>
-                                                    <?php if ( 'profile_photo' === $doc_key && '' !== $profile_photo_url ) : ?>
-                                                        <div style="margin-top:8px;">
-                                                            <img src="<?= esc_url( $profile_photo_url ) ?>" alt="Preview Foto" style="width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid #d1d5db;display:block;">
-                                                        </div>
-                                                    <?php endif; ?>
                                                 </td>
                                                 <td><?= esc_html( $doc_item['name'] ) ?></td>
                                                 <td>
@@ -1993,50 +1982,57 @@ $current_admin_initial = function_exists( 'mb_substr' )
             </div>
         </section>
     <?php else : ?>
-        <div class="daw-applicants__header">
-            <div>
-                <p class="daw-applicants__breadcrumb">DAW Admin / Database Pelamar</p>
-                <h1>Database Pelamar</h1>
-                <p class="daw-applicants__subtitle">Arsip kandidat lintas tahun rekrutmen DAW Group</p>
-            </div>
-        </div>
-
         <form method="get" class="daw-applicant-filter-panel" action="<?= esc_url( admin_url( 'admin.php' ) ) ?>">
             <input type="hidden" name="page" value="recruitment-applicants" />
 
             <div class="daw-applicant-filter-panel__row">
-                <label class="daw-applicant-search">
-                    <span class="dashicons dashicons-search" aria-hidden="true"></span>
-                    <input type="search" name="search" value="<?= esc_attr( $search ) ?>" placeholder="Cari nama atau kode..." />
+                <label class="daw-applicant-filter-field daw-applicant-search">
+                    <span>Cari Pelamar</span>
+                    <span class="daw-applicant-search__control">
+                        <span class="dashicons dashicons-search" aria-hidden="true"></span>
+                        <input type="search" name="search" value="<?= esc_attr( $search ) ?>" placeholder="Nama atau kode..." />
+                    </span>
                 </label>
 
-                <select name="year">
-                    <option value="">Tahun</option>
+                <label class="daw-applicant-filter-field">
+                    <span>Tahun</span>
+                    <select name="year">
+                    <option value="">Semua Tahun</option>
                     <?php foreach ( $years as $year ) : ?>
                         <option value="<?= esc_attr( $year ) ?>" <?= selected( $year_filter, $year, false ) ?>><?= esc_html( $year ) ?></option>
                     <?php endforeach; ?>
-                </select>
+                    </select>
+                </label>
 
-                <select name="position">
-                    <option value="">Posisi</option>
+                <label class="daw-applicant-filter-field">
+                    <span>Posisi</span>
+                    <select name="position">
+                    <option value="">Semua Posisi</option>
                     <?php foreach ( $positions as $position ) : ?>
                         <option value="<?= esc_attr( $position ) ?>" <?= selected( $position_filter, $position, false ) ?>><?= esc_html( $position ) ?></option>
                     <?php endforeach; ?>
-                </select>
+                    </select>
+                </label>
 
-                <select name="dealer">
-                    <option value="">Dealer / Cabang</option>
+                <label class="daw-applicant-filter-field">
+                    <span>Dealer / Cabang</span>
+                    <select name="dealer">
+                    <option value="">Semua Dealer / Cabang</option>
                     <?php foreach ( $dealers as $dealer ) : ?>
                         <option value="<?= esc_attr( $dealer ) ?>" <?= selected( $dealer_filter, $dealer, false ) ?>><?= esc_html( $dealer ) ?></option>
                     <?php endforeach; ?>
-                </select>
+                    </select>
+                </label>
 
-                <select name="status">
-                    <option value="">Status</option>
+                <label class="daw-applicant-filter-field">
+                    <span>Status Lamaran</span>
+                    <select name="status">
+                    <option value="">Pilih status</option>
                     <?php foreach ( $all_statuses as $status_key => $status_label ) : ?>
                         <option value="<?= esc_attr( $status_key ) ?>" <?= selected( $status_filter, $status_key, false ) ?>><?= esc_html( $status_label ) ?></option>
                     <?php endforeach; ?>
-                </select>
+                    </select>
+                </label>
 
                 <button type="submit" class="daw-applicant-filter-panel__submit">Terapkan</button>
                 <a href="<?= esc_url( admin_url( 'admin.php?page=recruitment-applicants' ) ) ?>" class="daw-applicant-filter-panel__reset">Reset</a>
@@ -2063,11 +2059,8 @@ $current_admin_initial = function_exists( 'mb_substr' )
         </section>
 
         <section class="daw-applicant-table-card">
-            <div class="daw-applicant-table-card__top" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
-                <div>
-                    <span class="daw-applicant-table-card__label">Jumlah Data</span>
-                    <strong><?= esc_html( number_format_i18n( count( $filtered_candidates ) ) ) ?> dari <?= esc_html( number_format_i18n( $summary_total ) ) ?></strong>
-                </div>
+            <?php if ( $offline_count_scored + $offline_count_unscored > 0 || '' !== $offline_filter ) : ?>
+            <div class="daw-applicant-table-card__top" style="display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:12px;">
                 <div class="daw-offline-filter-pills" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                     <span style="font-size:12px;font-weight:600;color:#64748b;margin-right:2px;">Psikotes Offline:</span>
                     <a href="<?= esc_url( add_query_arg( array_merge( $filter_query, [ 'offline_filter' => '' ] ), admin_url( 'admin.php' ) ) ) ?>" class="button <?= '' === $offline_filter ? 'button-primary' : '' ?>" style="border-radius:16px;font-size:12px;padding:1px 12px;min-height:28px;line-height:26px;">Semua (<?= esc_html( $offline_count_scored + $offline_count_unscored ) ?>)</a>
@@ -2075,6 +2068,7 @@ $current_admin_initial = function_exists( 'mb_substr' )
                     <a href="<?= esc_url( add_query_arg( array_merge( $filter_query, [ 'offline_filter' => 'unscored' ] ), admin_url( 'admin.php' ) ) ) ?>" class="button <?= 'unscored' === $offline_filter ? 'button-primary' : '' ?>" style="border-radius:16px;font-size:12px;padding:1px 12px;min-height:28px;line-height:26px;background:<?= 'unscored' === $offline_filter ? '#d97706' : '#fffbeb' ?>;border-color:<?= 'unscored' === $offline_filter ? '#b45309' : '#fde68a' ?>;color:<?= 'unscored' === $offline_filter ? '#fff' : '#92400e' ?>;font-weight:600;">⏳ Belum Diinput (<?= esc_html( $offline_count_unscored ) ?>)</a>
                 </div>
             </div>
+            <?php endif; ?>
 
             <?php if ( empty( $filtered_candidates ) ) : ?>
                 <div class="daw-empty-state">Kandidat tidak ditemukan.</div>
@@ -2088,7 +2082,6 @@ $current_admin_initial = function_exists( 'mb_substr' )
                                 <th>Tahun</th>
                                 <th>Tahap Terakhir</th>
                                 <th>Status</th>
-                                <th>Catatan</th>
                                 <th>Sosmed</th>
                                 <th>Aksi</th>
                             </tr>
@@ -2114,21 +2107,18 @@ $current_admin_initial = function_exists( 'mb_substr' )
                                     </td>
                                     <td><span class="daw-year-badge"><?= esc_html( $candidate['year'] ) ?></span></td>
                                     <td>
-                                        <span class="daw-stage-badge daw-stage-badge--<?= esc_attr( strtolower( str_replace( ' ', '-', $candidate['stage'] ) ) ) ?>"><?= esc_html( $candidate['stage'] ) ?></span>
-                                        <?php if ( ! empty( $candidate['has_psychotest_score'] ) ) : ?>
-                                            <div style="margin-top:4px;"><span style="background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;font-size:10px;font-weight:700;padding:2px 8px;border-radius:10px;display:inline-block;">✓ Nilai: <?= esc_html( $candidate['psychotest_score'] ) ?><?= 'offline' === $candidate['psychotest_mode'] ? ' (Offline)' : ( 'online' === $candidate['psychotest_mode'] ? ' (Online)' : '' ) ?></span></div>
-                                        <?php elseif ( ! empty( $candidate['has_active_psychotest'] ) && 'offline' === $candidate['psychotest_mode'] ) : ?>
+                                        <span class="daw-stage-badge daw-stage-badge--<?= esc_attr( strtolower( str_replace( ' ', '-', $candidate['stage'] ) ) ) ?> daw-stage-badge--status-<?= esc_attr( $candidate['status_key'] ) ?>"><?= esc_html( $candidate['stage'] ) ?></span>
+                                        <?php if ( empty( $candidate['has_psychotest_score'] ) && ! empty( $candidate['has_active_psychotest'] ) && 'offline' === $candidate['psychotest_mode'] ) : ?>
                                             <div style="margin-top:4px;"><span style="background:#fef3c7;color:#92400e;border:1px solid #fde68a;font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;display:inline-block;">⏳ Belum Input Nilai</span></div>
-                                        <?php elseif ( ! empty( $candidate['has_active_psychotest'] ) && 'online' === $candidate['psychotest_mode'] ) : ?>
+                                        <?php elseif ( empty( $candidate['has_psychotest_score'] ) && ! empty( $candidate['has_active_psychotest'] ) && 'online' === $candidate['psychotest_mode'] ) : ?>
                                             <div style="margin-top:4px;"><span style="background:#e0f2fe;color:#075985;border:1px solid #bae6fd;font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;display:inline-block;">Psikotes Online</span></div>
-                                        <?php elseif ( ! empty( $candidate['has_active_psychotest'] ) && 'conflict' === $candidate['psychotest_mode'] ) : ?>
+                                        <?php elseif ( empty( $candidate['has_psychotest_score'] ) && ! empty( $candidate['has_active_psychotest'] ) && 'conflict' === $candidate['psychotest_mode'] ) : ?>
                                             <div style="margin-top:4px;"><span style="background:#fee2e2;color:#991b1b;border:1px solid #fecaca;font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;display:inline-block;">Periksa Metode Psikotes</span></div>
-                                        <?php elseif ( ! empty( $candidate['has_active_psychotest'] ) && 'unknown' === $candidate['psychotest_mode'] ) : ?>
+                                        <?php elseif ( empty( $candidate['has_psychotest_score'] ) && ! empty( $candidate['has_active_psychotest'] ) && 'unknown' === $candidate['psychotest_mode'] ) : ?>
                                             <div style="margin-top:4px;"><span style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;display:inline-block;">Metode Belum Terverifikasi</span></div>
                                         <?php endif; ?>
                                     </td>
                                     <td><span class="daw-status-badge daw-status-badge--<?= esc_attr( $candidate['status_key'] ) ?>"><?= esc_html( $candidate['status_label'] ) ?></span></td>
-                                    <td class="daw-note-cell"><?= esc_html( $candidate['notes'] ) ?></td>
                                     <td class="daw-social-cell">
                                         <?php if ( ! empty( $candidate['social']['instagram'] ) ) : ?>
                                             <a href="<?= esc_url( $candidate['social']['instagram'] ) ?>" target="_blank" rel="noopener noreferrer" aria-label="Instagram">📷</a>
@@ -2152,3 +2142,4 @@ $current_admin_initial = function_exists( 'mb_substr' )
         </section>
     <?php endif; ?>
 </div>
+<?php require recruitment_get_plugin_path( 'admin/components/action-confirmation-dialog.php' ); ?>

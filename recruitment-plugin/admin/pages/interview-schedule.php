@@ -3,9 +3,6 @@ $schedule_type = 'interview-schedule-user' === ( $page ?? '' ) ? 'USER' : 'HR';
 $schedule_title = 'USER' === $schedule_type ? 'Jadwal Wawancara User' : 'Jadwal Wawancara HR';
 $schedule_page = 'USER' === $schedule_type ? 'interview-schedule-user' : 'interview-schedule';
 $hr_identity = recruitment_get_current_hr_identity();
-$display_name = $hr_identity['name'];
-$user_email = $hr_identity['email'] ?: 'hr@daw.co.id';
-$logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ), 'daw-user-interview__logout' );
 $requested_month = isset( $_GET['month'] ) && is_string( $_GET['month'] )
 	? sanitize_text_field( wp_unslash( $_GET['month'] ) )
 	: '';
@@ -56,18 +53,10 @@ $schedule_url = static function ( DateTimeImmutable $month ) use ( $schedule_pag
 };
 ?>
 <div class="daw-user-interview daw-interview-schedule" data-schedule-type="<?= esc_attr( $schedule_type ) ?>" data-ajax-url="<?= esc_url( admin_url( 'admin-ajax.php' ) ) ?>" data-schedule-nonce="<?= esc_attr( wp_create_nonce( 'daw_save_interview_schedule' ) ) ?>" data-month-year="<?= esc_attr( $month_start->format( 'Y' ) ) ?>" data-month-number="<?= esc_attr( $month_start->format( 'n' ) ) ?>">
-	<header class="daw-user-interview__header">
-		<nav class="daw-user-interview__breadcrumb" aria-label="Breadcrumb">
-			<span class="daw-user-interview__breadcrumb-root">DAW Admin</span>
-			<span aria-hidden="true">/</span>
-			<strong><?= esc_html( $schedule_title ) ?></strong>
-		</nav>
-		<div class="daw-user-interview__account">
-			<span class="daw-user-interview__avatar" aria-hidden="true"><?= esc_html( $hr_identity['avatar'] ) ?></span>
-			<span class="daw-user-interview__account-name"><strong><?= esc_html( $display_name ) ?></strong><small><?= esc_html( $user_email ) ?></small></span>
-			<?= $logout_form ?>
-		</div>
-	</header>
+	<?php
+	$daw_admin_topbar_label = $schedule_title;
+	require recruitment_get_plugin_path( 'admin/components/header.php' );
+	?>
 
 	<main class="daw-schedule__main">
 		<nav class="daw-schedule__type-switch" aria-label="Jenis jadwal wawancara">
@@ -242,7 +231,7 @@ $schedule_url = static function ( DateTimeImmutable $month ) use ( $schedule_pag
 								</div>
 							</details>
 						<?php endforeach; ?>
-						<?php if ( empty( $schedules_by_date ) && ! $schedule_error ) : ?><p>Belum ada jadwal untuk bulan ini.</p><?php endif; ?>
+						<?php if ( empty( $schedules_by_date ) && ! $schedule_error ) : ?><p class="daw-schedule__empty" role="status">Belum ada jadwal untuk bulan ini.</p><?php endif; ?>
 					</div>
 				</section>
 			</aside>

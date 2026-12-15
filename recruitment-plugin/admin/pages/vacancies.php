@@ -1,9 +1,5 @@
 <?php
-$user = function_exists( 'wp_get_current_user' ) ? wp_get_current_user() : null;
 $hr_identity = recruitment_get_current_hr_identity();
-$display_name = $hr_identity['name'];
-$user_email = $hr_identity['email'] ?: 'hr@daw.co.id';
-$logout_form = recruitment_logout_form( 'Keluar', home_url( '/' ) );
 $list_url = recruitment_get_admin_url( 'vacancies' );
 $create_url = add_query_arg( 'view', 'create', $list_url );
 $view = sanitize_key( $_GET['view'] ?? 'list' );
@@ -44,25 +40,11 @@ $vacancy_posts = get_posts(
 );
 $vacancies = [];
 foreach ( $vacancy_posts as $vacancy_post ) {
-    $status = (string) get_post_meta( $vacancy_post->ID, '_daw_vacancy_status', true );
-    if ( ! in_array( $status, [ 'published', 'draft', 'closed', 'filled', 'archived' ], true ) ) {
-        $status = 'publish' === $vacancy_post->post_status ? 'published' : ( 'private' === $vacancy_post->post_status ? 'archived' : 'draft' );
-    }
+    $status = recruitment_get_vacancy_effective_status( (int) $vacancy_post->ID );
     $deadline = (string) get_post_meta( $vacancy_post->ID, '_daw_deadline', true );
-    if ( 'published' === $status && '' !== $deadline && $deadline < current_time( 'Y-m-d' ) ) {
-        $status = 'closed';
-    }
     $deadline_timestamp = ! empty( $deadline ) ? strtotime( $deadline ) : 0;
     $stored_headcount = filter_var( get_post_meta( $vacancy_post->ID, '_daw_headcount', true ), FILTER_VALIDATE_INT );
     $requested_headcount = recruitment_get_vacancy_requested_headcount( (int) $vacancy_post->ID );
-    $has_approved_request = recruitment_has_approved_vacancy_request( (int) $vacancy_post->ID );
-    $has_consistent_headcount = $has_approved_request
-        && is_int( $stored_headcount )
-        && 1 <= $stored_headcount
-        && ( ! is_int( $requested_headcount ) || $requested_headcount === $stored_headcount );
-    if ( ! $has_consistent_headcount && in_array( $status, [ 'published', 'closed' ], true ) ) {
-        $status = 'archived';
-    }
     $display_headcount = is_int( $stored_headcount ) && 1 <= $stored_headcount
         ? ( is_int( $requested_headcount ) && $requested_headcount !== $stored_headcount ? 'Tidak sesuai FPTK' : (string) $stored_headcount )
         : (string) ( $requested_headcount ?? '' );
@@ -89,7 +71,7 @@ foreach ( $vacancy_posts as $vacancy_post ) {
     $kpi_text = '—';
     $kpi_detail = '';
 
-    if ( $is_filled ) {
+    if ( $is_filled && 'archived' !== $status ) {
         $status = 'filled';
         $decision_dates = [];
         foreach ( $matched_accepted as $ma ) {
@@ -175,22 +157,16 @@ $editing_has_approved_request = $edit_id && recruitment_has_approved_vacancy_req
     </aside>
 
     <div class="daw-vacancies__workspace">
-        <header class="daw-vacancies__header">
-            <nav aria-label="Breadcrumb"><a href="<?= esc_url( $list_url ) ?>">Lowongan</a><i aria-hidden="true">/</i><strong><?= $is_create_view ? ( $editing_vacancy ? 'Edit' : 'Tambah' ) : 'Semua Lowongan' ?></strong></nav>
-            <div class="daw-vacancies__account">
-                <span class="daw-vacancies__avatar" aria-hidden="true"><?= esc_html( $hr_identity['avatar'] ) ?></span>
-                <span><strong><?= esc_html( $display_name ) ?></strong><small><?= esc_html( $user_email ) ?></small></span>
-                <?= $logout_form ?>
-            </div>
-        </header>
+        <?php
+        $daw_admin_topbar_label = $is_create_view ? ( $editing_vacancy ? 'Edit Lowongan' : 'Tambah Lowongan' ) : 'Semua Lowongan';
+        require recruitment_get_plugin_path( 'admin/components/header.php' );
+        ?>
 
         <main class="daw-vacancies__main <?= $is_create_view ? 'daw-vacancies__main--create' : '' ?>">
             <?php if ( $is_create_view ) : ?>
                 <a class="daw-vacancies__back" href="<?= esc_url( $list_url ) ?>">&#8592; Semua Lowongan</a>
-                <div class="daw-vacancies__page-heading"><h1><?= $editing_vacancy ? 'Edit Lowongan' : 'Tambah Lowongan' ?></h1><p>Isi detail lowongan. Lowongan berstatus Published akan tampil di portal karier DAW.</p></div>
                 <?php if ( isset( $notice_messages[ $notice ] ) ) : ?><p class="daw-vacancies__feedback daw-vacancies__feedback--error" role="alert"><?= esc_html( $notice_messages[ $notice ] ) ?></p><?php endif; ?>
                 <?php if ( $department_lookup_error ) : ?><p class="daw-vacancies__feedback daw-vacancies__feedback--error" role="alert"><?= esc_html( $notice_messages['department_unavailable'] ) ?></p><?php endif; ?>
-                <?php if ( ! $editing_has_approved_request ) : ?><p class="daw-vacancies__feedback daw-vacancies__feedback--error" role="alert"><?= esc_html( $notice_messages['request_required'] ) ?></p><?php endif; ?>
                 <form class="daw-vacancies__create-form" data-vacancy-create-form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>">
                     <input type="hidden" name="action" value="daw_save_vacancy">
                     <input type="hidden" name="vacancy_id" value="<?= esc_attr( (string) $edit_id ) ?>">
@@ -206,29 +182,18 @@ $editing_has_approved_request = $edit_id && recruitment_has_approved_vacancy_req
                     <div class="daw-vacancies__form-actions"><a href="<?= esc_url( $list_url ) ?>">Batal</a><button type="submit" name="status" value="draft">Simpan Draft</button><button type="submit" name="status" value="published" <?= $editing_has_approved_request ? '' : 'disabled' ?>>Publish Lowongan</button></div>
                 </form>
             <?php else : ?>
-                <div class="daw-vacancies__list-heading"><div><h1>Semua Lowongan</h1><p>Kelola lowongan pekerjaan yang dipublikasikan di portal karier DAW.</p></div><a class="daw-vacancies__create" href="<?= esc_url( $create_url ) ?>"><span aria-hidden="true">+</span> Tambah Lowongan</a></div>
+                <div class="daw-vacancies__list-actions"><a class="daw-vacancies__create" href="<?= esc_url( $create_url ) ?>"><span aria-hidden="true">+</span> Tambah Lowongan</a></div>
                 <?php
                 $vacancy_popups = [];
+                $published_count = count( array_filter( $vacancies, static fn( $item ) => 'published' === $item['status'] ) );
+                $closed_count    = count( array_filter( $vacancies, static fn( $item ) => 'closed' === $item['status'] ) );
+                $archived_count  = count( array_filter( $vacancies, static fn( $item ) => 'archived' === $item['status'] ) );
                 if ( isset( $notice_messages[ $notice ] ) ) {
                     $is_err_notice = ! in_array( $notice, [ 'saved', 'status_updated' ], true );
                     $vacancy_popups[] = [
                         'type'    => $is_err_notice ? 'error' : 'success',
                         'title'   => $is_err_notice ? 'Perhatian Lowongan' : 'Lowongan Diperbarui',
                         'message' => $notice_messages[ $notice ],
-                    ];
-                }
-                $published_count = count( array_filter( $vacancies, static fn( $item ) => 'published' === $item['status'] ) );
-                $closed_count    = count( array_filter( $vacancies, static fn( $item ) => 'closed' === $item['status'] ) );
-                $archived_count  = count( array_filter( $vacancies, static fn( $item ) => 'archived' === $item['status'] ) );
-                if ( 0 === $published_count && ( $closed_count > 0 || $archived_count > 0 ) ) {
-                    $vacancy_popups[] = [
-                        'type'    => 'warning',
-                        'title'   => 'Tidak Ada Lowongan Publik Aktif',
-                        'message' => sprintf(
-                            'Tidak ada lowongan berstatus Published yang tampil di beranda publik (%d Closed karena melewati deadline, %d Archived karena belum tertaut/sesuai FPTK). Klik Edit pada tab Closed untuk memperpanjang deadline.',
-                            $closed_count,
-                            $archived_count
-                        ),
                     ];
                 }
                 if ( ! empty( $vacancy_popups ) ) {

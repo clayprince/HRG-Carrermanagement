@@ -33,13 +33,15 @@ $redirect_args = 'application-form' === $redirect_to && $redirect_job_id
     ? [ 'redirect_to' => $redirect_to, 'job_id' => $redirect_job_id ]
     : [];
 ?>
-<div class="daw-recruitment daw-account-auth">
+<div class="daw-recruitment daw-account-auth daw-account-auth--login">
     <?php require recruitment_get_plugin_path( 'public/components/header.php' ); ?>
     <main class="daw-account-auth__main daw-account-auth__main--center">
         <section class="daw-account-auth__card">
-            <span class="daw-recruitment__eyebrow">SELAMAT DATANG KEMBALI</span>
-            <h2>Masuk ke akun pelamar</h2>
-            <p><?= 'application-form' === $redirect_to ? 'Masuk terlebih dahulu untuk melanjutkan lamaran. Setelah berhasil, Anda akan kembali ke formulir lowongan yang dipilih.' : 'Gunakan email dan kata sandi akun Anda.' ?></p>
+            <div class="daw-applicant-login__heading">
+                <span class="daw-recruitment__eyebrow">SELAMAT DATANG KEMBALI</span>
+                <h2>Masuk ke akun pelamar</h2>
+                <?php if ( 'application-form' === $redirect_to ) : ?><p>Masuk untuk melanjutkan lamaran. Anda akan kembali ke formulir lowongan setelah berhasil.</p><?php endif; ?>
+            </div>
 
             <?php if ( $preview ) : ?><div class="daw-account__preview-note">Mode preview: pengiriman formulir dinonaktifkan.</div><?php endif; ?>
             <?php
@@ -77,7 +79,7 @@ $redirect_args = 'application-form' === $redirect_to && $redirect_job_id
                 </div>
             <?php endif; ?>
 
-            <form method="post" action="<?= esc_url( recruitment_get_public_url( 'applicant-login', $redirect_args ) ) ?>">
+            <form class="daw-applicant-login__form" method="post" action="<?= esc_url( recruitment_get_public_url( 'applicant-login', $redirect_args ) ) ?>">
                 <?php wp_nonce_field( 'applicant_account_applicant-login', 'applicant_account_nonce' ); ?>
                 <input type="hidden" name="applicant_auth_action" value="login">
                 <?php if ( $redirect_args ) : ?>
@@ -85,11 +87,22 @@ $redirect_args = 'application-form' === $redirect_to && $redirect_job_id
                     <?php if ( $redirect_job_id ) : ?><input type="hidden" name="job_id" value="<?= esc_attr( $redirect_job_id ) ?>"><?php endif; ?>
                 <?php endif; ?>
                 <?php if ( $preview ) : ?><input type="hidden" name="daw_ui_preview" value="1"><?php endif; ?>
-                <label>Email<input type="email" name="email" autocomplete="username" required></label>
-                <label>Kata sandi<input type="password" name="password" autocomplete="current-password" required></label>
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:-4px;margin-bottom:8px;">
-                    <label class="daw-account-auth__remember" style="margin:0;"><input type="checkbox" name="remember" value="1"> Tetap masuk</label>
-                    <a href="#daw-forgot-modal" id="daw-open-forgot-modal" class="daw-account-auth__lost-password" style="margin:0;cursor:pointer;">Lupa kata sandi?</a>
+                <label for="daw-applicant-login-email">Email
+                    <input id="daw-applicant-login-email" type="email" name="email" autocomplete="username" placeholder="nama@email.com" required>
+                </label>
+                <div class="daw-applicant-login__password-field">
+                    <label for="daw-applicant-login-password">Kata sandi</label>
+                    <span class="daw-applicant-login__password-wrap">
+                        <input id="daw-applicant-login-password" type="password" name="password" autocomplete="current-password" placeholder="Masukkan kata sandi" required>
+                        <button class="daw-applicant-login__toggle" type="button" data-password-toggle="daw-applicant-login-password" aria-label="Tampilkan kata sandi" aria-pressed="false" hidden>
+                            <svg class="daw-applicant-login__eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                            <svg class="daw-applicant-login__eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" hidden><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8"></path><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a15.7 15.7 0 0 1-3.1 3.9M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7c1 0 1.9-.2 2.8-.5"></path></svg>
+                        </button>
+                    </span>
+                </div>
+                <div class="daw-applicant-login__options">
+                    <label class="daw-account-auth__remember"><input type="checkbox" name="remember" value="1"> Tetap masuk</label>
+                    <a href="#daw-forgot-modal" id="daw-open-forgot-modal" class="daw-account-auth__lost-password">Lupa kata sandi?</a>
                 </div>
                 <button class="daw-recruitment__button" type="submit" <?= $preview ? 'disabled' : '' ?>>Masuk</button>
             </form>

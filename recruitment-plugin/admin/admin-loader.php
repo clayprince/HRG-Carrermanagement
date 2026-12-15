@@ -4,8 +4,10 @@ class Recruitment_Admin {
 
 	public function init(): void {
 		add_action( 'admin_menu', [ $this, 'register_admin_menu' ], 9 );
+		add_action( 'admin_page_access_denied', [ $this, 'redirect_department_users_from_hr_interview' ], 0 );
 		add_action( 'admin_init', [ $this, 'handle_user_interview_post' ], 1 );
 		add_action( 'admin_init', [ $this, 'handle_final_decision_post' ], 1 );
+		add_action( 'admin_init', [ $this, 'handle_user_interview_transfer_post' ], 1 );
 		add_action( 'admin_post_daw_save_department_request', [ $this, 'handle_department_request_post' ] );
 		add_action( 'admin_post_daw_review_department_request', [ $this, 'handle_department_request_review' ] );
 		add_action( 'admin_post_daw_create_department_account', [ $this, 'handle_department_account_creation' ] );
@@ -21,9 +23,11 @@ class Recruitment_Admin {
 		add_action( 'admin_post_daw_update_application_status', [ $this, 'handle_application_status' ] );
 		add_action( 'admin_post_daw_assign_user_department', [ $this, 'handle_user_department_assignment' ] );
 		add_action( 'admin_post_daw_save_hr_interview', [ $this, 'handle_hr_interview_save' ] );
+		add_action( 'wp_ajax_daw_autosave_hr_interview_draft', [ $this, 'handle_hr_interview_draft_autosave' ] );
 		add_action( 'wp_ajax_daw_save_interview_schedule', [ $this, 'handle_interview_schedule_save_ajax' ] );
 		add_action( 'wp_ajax_daw_delete_interview_schedule', [ $this, 'handle_interview_schedule_delete_ajax' ] );
 		add_action( 'admin_post_daw_send_application_status_email', [ $this, 'handle_application_status_email' ] );
+		add_action( 'admin_post_daw_send_final_decision_email', [ $this, 'handle_final_decision_email' ] );
 		add_action( 'admin_post_daw_update_psychotest_attendance_time', [ $this, 'handle_psychotest_attendance_time_update' ] );
 		add_action( 'admin_post_daw_save_offline_psychotest', [ $this, 'handle_save_offline_psychotest' ] );
 		add_action( 'admin_post_daw_update_applicant_email', [ $this, 'handle_applicant_email_update' ] );
@@ -37,6 +41,8 @@ class Recruitment_Admin {
 		add_action( 'admin_post_daw_download_assessment_report', [ $this, 'handle_download_assessment_report' ] );
 		add_action( 'admin_post_daw_download_department_profile', [ $this, 'handle_department_profile_download' ] );
 		add_action( 'admin_post_daw_download_department_document', [ $this, 'handle_department_document_download' ] );
+		add_action( 'admin_post_daw_download_hr_interview_evidence', [ $this, 'handle_hr_interview_evidence_download' ] );
+		add_action( 'admin_post_daw_download_user_interview_evidence', [ $this, 'handle_user_interview_evidence_download' ] );
 		add_action( 'admin_post_daw_save_interview_schedule', [ $this, 'handle_interview_schedule_save' ] );
 		add_action( 'admin_post_daw_delete_interview_slot', [ $this, 'handle_interview_slot_delete' ] );
 		add_action( 'admin_menu', [ $this, 'remove_vacancy_post_type_submenu' ], 99 );
@@ -45,6 +51,27 @@ class Recruitment_Admin {
 		add_action( 'admin_notices', [ $this, 'render_vacancy_overview' ] );
 		add_action( 'admin_footer', [ $this, 'render_screen_explorer' ] );
 		add_filter( 'admin_body_class', [ $this, 'add_admin_body_class' ] );
+	}
+
+	public function redirect_department_users_from_hr_interview(): void {
+		if (
+			! is_admin()
+			|| ! is_user_logged_in()
+			|| ! current_user_can( 'manage_user_department' )
+			|| current_user_can( 'manage_recruitment' )
+		) {
+			return;
+		}
+
+		$page = isset( $_GET['page'] ) && is_scalar( $_GET['page'] )
+			? sanitize_key( wp_unslash( (string) $_GET['page'] ) )
+			: '';
+		if ( 'recruitment-hr-interview' !== $page ) {
+			return;
+		}
+
+		wp_safe_redirect( admin_url( 'admin.php?page=daw-user-department&view=dashboard' ) );
+		exit;
 	}
 
 	public function handle_interview_schedule_save(): void {
@@ -126,7 +153,7 @@ class Recruitment_Admin {
 				'type' => 'INTERVIEW_USER',
 				'department_id' => $department_id,
 				'return_url' => add_query_arg(
-					[ 'page' => 'daw-user-department', 'view' => 'interview-schedule' ],
+					[ 'page' => 'daw-user-department', 'view' => 'interviews' ],
 					admin_url( 'admin.php' )
 				),
 			];
@@ -237,7 +264,7 @@ class Recruitment_Admin {
 		add_submenu_page( 'recruitment-dashboard', 'Wawancara User', 'Wawancara User', 'manage_recruitment', 'recruitment-user-interview', [ $this, 'render_user_interview' ] );
 		add_submenu_page( 'recruitment-dashboard', 'Jadwal Wawancara HR', 'Jadwal Wawancara HR', 'manage_recruitment', 'recruitment-interview-schedule', [ $this, 'render_interview_schedule' ] );
 		add_submenu_page( 'recruitment-dashboard', 'Jadwal Wawancara User', 'Jadwal Wawancara User', 'manage_recruitment', 'recruitment-interview-schedule-user', [ $this, 'render_user_interview_schedule' ] );
-		add_submenu_page( 'recruitment-dashboard', 'Pengelolaan Akun User', 'Pengelolaan Akun User', 'manage_recruitment', 'recruitment-user-management', [ $this, 'render_user_management' ] );
+		add_submenu_page( 'recruitment-dashboard', 'Akun Admin User', 'Akun Admin User', 'manage_recruitment', 'recruitment-user-management', [ $this, 'render_user_management' ] );
 		add_submenu_page( 'recruitment-dashboard', 'Profil Admin HR', 'Profil Admin HR', 'manage_recruitment', 'recruitment-hr-profile', [ $this, 'render_hr_profile' ] );
 		add_submenu_page( 'recruitment-dashboard', 'Setting Psikotes', 'Setting Psikotes', 'manage_recruitment', 'recruitment-psychotest-settings', [ $this, 'render_psychotest_settings' ] );
 		add_submenu_page( 'recruitment-dashboard', 'Hasil Psikotes', 'Hasil Psikotes', 'manage_recruitment', 'recruitment-psychotest-results', [ $this, 'render_psychotest_results' ] );
@@ -497,7 +524,8 @@ class Recruitment_Admin {
 		if ( ! empty( $save_result['success'] ) ) {
 			$redirect_args = [
 				'page' => 'recruitment-final-decision',
-				'section' => 'decision',
+				'section' => 'email',
+				'application_id' => $application_id,
 				'decision_saved' => '1',
 			];
 			if ( ! empty( $save_result['warning'] ) ) {
@@ -513,6 +541,233 @@ class Recruitment_Admin {
 		}
 
 		$GLOBALS['daw_final_decision_error'] = 'Gagal menyimpan keputusan: ' . ( $save_result['error'] ?? 'Terjadi kesalahan.' );
+	}
+
+	public function handle_final_decision_email(): void {
+		if ( 'POST' !== strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) ) ) {
+			wp_die( esc_html__( 'Metode permintaan tidak valid.', 'recruitment-plugin' ), '', [ 'response' => 405 ] );
+		}
+		if ( ! current_user_can( 'manage_recruitment' ) ) {
+			wp_die( esc_html__( 'Anda tidak memiliki izin untuk mengirim email keputusan akhir.', 'recruitment-plugin' ), '', [ 'response' => 403 ] );
+		}
+
+		$application_id = absint( $_POST['application_id'] ?? 0 );
+		check_admin_referer( 'daw_send_final_decision_email_' . $application_id );
+
+		$redirect = static function ( string $result ) use ( $application_id ): void {
+			wp_safe_redirect(
+				add_query_arg(
+					[
+						'page' => 'recruitment-final-decision',
+						'section' => 'email',
+						'application_id' => $application_id,
+						'email_result' => $result,
+					],
+					admin_url( 'admin.php' )
+				)
+			);
+			exit;
+		};
+
+		if ( $application_id < 1 ) {
+			$redirect( 'invalid' );
+		}
+
+		$database = new Recruitment_Database();
+		$application = null;
+		foreach ( $database->get_applications() as $row ) {
+			if ( (int) ( $row['id'] ?? 0 ) === $application_id ) {
+				$application = $row;
+				break;
+			}
+		}
+		if ( ! $application || $database->has_error() ) {
+			$redirect( 'lookup_failed' );
+		}
+
+		$raw_decision = strtoupper( trim( (string) ( $application['hr_final_decision'] ?? $application['final_status'] ?? '' ) ) );
+		$decision = in_array( $raw_decision, [ 'DITERIMA', 'ACCEPTED', 'LOLOS' ], true )
+			? 'DITERIMA'
+			: ( in_array( $raw_decision, [ 'DITOLAK', 'REJECTED', 'TIDAK_LOLOS', 'TIDAK DITERIMA' ], true ) ? 'DITOLAK' : '' );
+		if ( '' === $decision ) {
+			$redirect( 'decision_missing' );
+		}
+		$user_status = strtoupper( trim( (string) ( $application['user_selection_status'] ?? '' ) ) );
+		$user_passed = in_array(
+			$user_status,
+			[ strtoupper( Recruitment_Database::USER_INTERVIEW_COMPLETED_STATUS ), 'LOLOS WAWANCARA USER', 'LOLOS' ],
+			true
+		);
+		if ( 'LOLOS' !== strtoupper( trim( (string) ( $application['hr_result'] ?? '' ) ) ) || ! $user_passed ) {
+			$redirect( 'decision_ineligible' );
+		}
+
+		$recipient = sanitize_email( (string) ( $application['applicant_email'] ?? '' ) );
+		if ( ! is_email( $recipient ) ) {
+			$redirect( 'invalid_recipient' );
+		}
+
+		$timeline = $database->get_applicant_application_timeline(
+			(string) ( $application['applicant_id'] ?? '' ),
+			(string) $application_id
+		);
+		$latest_event = $timeline ? $timeline[ count( $timeline ) - 1 ] : null;
+		$announcement = is_array( $latest_event ) ? recruitment_get_application_stage_announcement( $latest_event ) : null;
+		$expected_outcome = 'DITERIMA' === $decision ? 'passed' : 'failed';
+		if (
+			$database->has_error()
+			|| ! is_array( $latest_event )
+			|| ! is_array( $announcement )
+			|| empty( $announcement['is_final'] )
+			|| $expected_outcome !== $announcement['outcome']
+		) {
+			$redirect( 'final_event_missing' );
+		}
+
+		$event_key = recruitment_application_result_event_key( $latest_event );
+		$posted_event_key = isset( $_POST['event_key'] ) && is_scalar( $_POST['event_key'] )
+			? strtolower( sanitize_text_field( wp_unslash( (string) $_POST['event_key'] ) ) )
+			: '';
+		if ( ! hash_equals( $event_key, $posted_event_key ) ) {
+			$redirect( 'stale_preview' );
+		}
+
+		$existing_record = recruitment_get_final_decision_email_record( (string) $application_id, $decision, $event_key );
+		if ( is_array( $existing_record ) && 'sending' === $existing_record['status'] ) {
+			$last_attempt = absint( $existing_record['attempted_at'] );
+			if ( 0 === $last_attempt || time() - $last_attempt < 15 * MINUTE_IN_SECONDS ) {
+				$redirect( 'sending' );
+			}
+		}
+		$was_sent = recruitment_final_decision_email_is_sent( (string) $application_id, $event_key, $decision );
+		$previous_sent_at = $was_sent && is_array( $existing_record ) ? $existing_record['sent_at'] : '';
+		$attempted_at = (string) time();
+		if (
+			! recruitment_save_final_decision_email_record(
+				(string) $application_id,
+				[
+					'status' => 'sending',
+					'decision' => $decision,
+					'event_key' => $event_key,
+					'sent_at' => $previous_sent_at,
+					'attempted_at' => $attempted_at,
+				]
+			)
+		) {
+			$redirect( 'tracking_error' );
+		}
+
+		$name = trim( (string) ( $application['applicant_name'] ?? '' ) ) ?: 'Pelamar';
+		$position = trim( (string) ( $application['title'] ?? '' ) ) ?: 'lowongan yang Anda lamar';
+		$decision_label = 'DITERIMA' === $decision ? 'Diterima' : 'Tidak Diterima';
+		$subject = 'Hasil Akhir Rekrutmen - ' . $position;
+		$message = '<p>Halo ' . esc_html( $name ) . ',</p>'
+			. '<p>Kami informasikan hasil akhir proses rekrutmen untuk posisi <strong>' . esc_html( $position ) . '</strong>.</p>'
+			. '<p>Keputusan akhir: <strong>' . esc_html( $decision_label ) . '</strong>.</p>'
+			. '<p>Terima kasih telah mengikuti proses rekrutmen DAW.</p>'
+			. '<p>Salam,<br>Tim Rekrutmen DAW</p>';
+		$mail_error = '';
+		$error_catcher = static function ( $error ) use ( &$mail_error ): void {
+			if ( is_wp_error( $error ) ) {
+				$mail_error = $error->get_error_message();
+			}
+		};
+		add_action( 'wp_mail_failed', $error_catcher );
+		$sent = wp_mail( $recipient, $subject, $message, [ 'Content-Type: text/html; charset=UTF-8' ] );
+		remove_action( 'wp_mail_failed', $error_catcher );
+
+		$record_saved = recruitment_save_final_decision_email_record(
+			(string) $application_id,
+			[
+				'status' => $sent || $was_sent ? 'sent' : 'failed',
+				'decision' => $decision,
+				'event_key' => $event_key,
+				'sent_at' => $sent ? (string) time() : $previous_sent_at,
+				'attempted_at' => $attempted_at,
+				'error' => $sent ? '' : $mail_error,
+			]
+		);
+		if ( ! $record_saved ) {
+			error_log( 'Final-decision email status could not be saved for application ' . $application_id . '.' );
+			$redirect( $sent ? 'tracking_error' : 'failed_storage' );
+		}
+
+		if ( ! $sent ) {
+			error_log( 'Final-decision email failed for application ' . $application_id . ': ' . $mail_error );
+			$redirect( 'failed' );
+		}
+
+		if ( ! $was_sent ) {
+			$viewed_option = recruitment_application_result_viewed_option_name(
+				(string) ( $application['applicant_id'] ?? '' ),
+				(string) $application_id,
+				$event_key
+			);
+			if ( null !== $viewed_option ) {
+				delete_option( $viewed_option );
+			}
+		}
+
+		$redirect( 'sent' );
+	}
+
+	public function handle_user_interview_transfer_post(): void {
+		$action = isset( $_POST['daw_user_interview_transfer_action'] ) && is_scalar( $_POST['daw_user_interview_transfer_action'] )
+			? sanitize_key( wp_unslash( (string) $_POST['daw_user_interview_transfer_action'] ) )
+			: '';
+		if (
+			'POST' !== strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) )
+			|| 'recruitment-user-interview' !== sanitize_key( $_GET['page'] ?? '' )
+			|| 'transfer_department' !== $action
+		) {
+			return;
+		}
+
+		if ( ! current_user_can( 'manage_recruitment' ) ) {
+			wp_die( esc_html__( 'Anda tidak memiliki izin untuk memindahkan kandidat.', 'recruitment-plugin' ), '', [ 'response' => 403 ] );
+		}
+
+		$application_id = absint( $_POST['application_id'] ?? 0 );
+		if ( $application_id < 1 ) {
+			wp_die( esc_html__( 'Lamaran tidak valid untuk dipindahkan.', 'recruitment-plugin' ), '', [ 'response' => 400 ] );
+		}
+		check_admin_referer( 'daw_transfer_user_interview_department_' . $application_id );
+
+		$actor = wp_get_current_user();
+		$changed_by = (string) ( $actor->display_name ?: $actor->user_login );
+		$target_account_id = absint( $_POST['department_account_id'] ?? 0 );
+		$reason = isset( $_POST['transfer_reason'] ) && is_scalar( $_POST['transfer_reason'] )
+			? sanitize_textarea_field( wp_unslash( (string) $_POST['transfer_reason'] ) )
+			: '';
+		if ( '' === trim( $reason ) ) {
+			$GLOBALS['daw_user_interview_transfer_error'] = 'Tuliskan alasan pemindahan ke departemen tujuan.';
+			return;
+		}
+
+		$transfer_result = ( new Recruitment_Database() )->transfer_completed_user_interview_to_department(
+			(string) $application_id,
+			$target_account_id,
+			$changed_by,
+			$reason
+		);
+		if ( empty( $transfer_result['success'] ) ) {
+			$GLOBALS['daw_user_interview_transfer_error'] = (string) ( $transfer_result['error'] ?? 'Pemindahan departemen gagal disimpan.' );
+			return;
+		}
+
+		wp_safe_redirect(
+			add_query_arg(
+				[
+					'page' => 'recruitment-user-interview',
+					'view' => 'notes',
+					'application_id' => $application_id,
+					'candidate_id' => absint( $_POST['candidate_id'] ?? 0 ),
+					'transferred' => '1',
+				],
+				admin_url( 'admin.php' )
+			)
+		);
+		exit;
 	}
 
 	public function handle_user_interview_post(): void {
@@ -542,20 +797,15 @@ class Recruitment_Admin {
 		$application_id = isset( $_POST['candidate_code'] ) && is_scalar( $_POST['candidate_code'] )
 			? sanitize_text_field( wp_unslash( (string) $_POST['candidate_code'] ) )
 			: '';
-		$score_keys = [ 'presentation', 'communication', 'motivation', 'experience', 'knowledge', 'teamwork', 'problem_solving', 'adaptability' ];
-		$raw_scores = isset( $_POST['scores'] ) && is_array( $_POST['scores'] ) ? wp_unslash( $_POST['scores'] ) : [];
-		$scores = [];
-		foreach ( $score_keys as $key ) {
-			$value = $raw_scores[ $key ] ?? '';
-			$scores[ $key ] = is_scalar( $value ) && 1 === preg_match( '/\A[1-5]\z/', (string) $value )
-				? (int) $value
-				: 0;
+		$raw_ratings = isset( $_POST['aspect_ratings'] ) && is_array( $_POST['aspect_ratings'] ) ? wp_unslash( $_POST['aspect_ratings'] ) : [];
+		$aspect_ratings = [];
+		foreach ( Recruitment_Database::INTERVIEW_ASPECTS as $key => $label ) {
+			unset( $label );
+			$value = $raw_ratings[ $key ] ?? '';
+			$aspect_ratings[ $key ] = is_scalar( $value ) ? sanitize_text_field( (string) $value ) : '';
 		}
 		$recommendation = isset( $_POST['recommendation'] ) && is_scalar( $_POST['recommendation'] )
 			? sanitize_text_field( wp_unslash( (string) $_POST['recommendation'] ) )
-			: '';
-		$selection_status = isset( $_POST['selection_status'] ) && is_scalar( $_POST['selection_status'] )
-			? sanitize_text_field( wp_unslash( (string) $_POST['selection_status'] ) )
 			: '';
 		$interviewer = isset( $_POST['interviewer'] ) && is_scalar( $_POST['interviewer'] )
 			? sanitize_text_field( wp_unslash( (string) $_POST['interviewer'] ) )
@@ -563,29 +813,24 @@ class Recruitment_Admin {
 		$notes = isset( $_POST['interview_notes'] ) && is_scalar( $_POST['interview_notes'] )
 			? sanitize_textarea_field( wp_unslash( (string) $_POST['interview_notes'] ) )
 			: '';
-		$valid_recommendations = [ 'Sangat Baik', 'Baik', 'Dipertimbangkan', 'Tidak Dilanjutkan' ];
-		$valid_selection_statuses = [ 'Lolos Wawancara User', 'Tidak Lolos Wawancara User' ];
+		$valid_recommendations = [ 'Diterima', 'Dipertimbangkan', 'Tidak Diterima' ];
 		$error = '';
 
 		if ( ! ctype_digit( $application_id ) || '0' === $application_id ) {
 			$error = 'Kandidat ini tidak sedang dalam status wawancara terjadwal.';
 		} elseif (
-			in_array( 0, $scores, true )
+			null === Recruitment_Database::normalize_interview_aspect_ratings( $aspect_ratings )
 			|| '' === trim( $interviewer )
 			|| ! in_array( $recommendation, $valid_recommendations, true )
-			|| ! in_array( $selection_status, $valid_selection_statuses, true )
 		) {
-			$error = 'Lengkapi nama pewawancara, seluruh penilaian, rekomendasi, dan status hasil sebelum menyimpan.';
+			$error = 'Lengkapi nama pewawancara, seluruh penilaian aspek, dan rekomendasi sebelum menyimpan.';
 		} else {
-			$score_total = (int) floor( array_sum( $scores ) / ( count( $score_keys ) * 5 ) * 100 );
 			$save_result = ( new Recruitment_Database() )->save_user_interview_result(
 				(int) $application_id,
 				$account_id,
 				[
-					'scores' => $scores,
-					'score' => $score_total,
+					'aspect_ratings' => $aspect_ratings,
 					'recommendation' => $recommendation,
-					'selection_status' => $selection_status,
 					'notes' => $notes,
 					'interviewer' => $interviewer,
 					'department' => (string) get_user_meta( get_current_user_id(), 'daw_department', true ),
@@ -610,9 +855,8 @@ class Recruitment_Admin {
 		}
 
 		$GLOBALS['daw_user_interview_submission'] = [
-			'scores' => $scores,
+			'aspect_ratings' => $aspect_ratings,
 			'recommendation' => $recommendation,
-			'selection_status' => $selection_status,
 			'interviewer' => $interviewer,
 			'notes' => $notes,
 			'error' => $error,
@@ -905,6 +1149,21 @@ class Recruitment_Admin {
 
 		$application_id = absint( $_POST['application_id'] ?? 0 );
 		check_admin_referer( 'daw_save_hr_interview_' . $application_id );
+		$database = new Recruitment_Database();
+		if ( $application_id < 1 || ! $database->application_has_confirmed_interview_booking( (string) $application_id, 'HR' ) ) {
+			wp_safe_redirect(
+				add_query_arg(
+					[
+						'page' => 'recruitment-hr-interview',
+						'application_id' => $application_id,
+						'hr_interview' => 'save_error',
+						'error' => 'Pelamar belum memesan jadwal wawancara HR. Keputusan belum dapat disimpan.',
+					],
+					admin_url( 'admin.php' )
+				)
+			);
+			exit;
+		}
 		$intent = isset( $_POST['intent'] ) && is_scalar( $_POST['intent'] )
 			? sanitize_key( wp_unslash( (string) $_POST['intent'] ) )
 			: '';
@@ -925,12 +1184,35 @@ class Recruitment_Admin {
 		$interview_date = isset( $_POST['interview_date'] ) && is_scalar( $_POST['interview_date'] )
 			? sanitize_text_field( wp_unslash( (string) $_POST['interview_date'] ) )
 			: '';
-		$rating = isset( $_POST['rating'] ) && is_scalar( $_POST['rating'] )
-			? sanitize_text_field( wp_unslash( (string) $_POST['rating'] ) )
-			: '';
-		$recommendation = isset( $_POST['recommendation'] ) && is_scalar( $_POST['recommendation'] )
-			? sanitize_text_field( wp_unslash( (string) $_POST['recommendation'] ) )
-			: '';
+		$raw_aspect_ratings = isset( $_POST['aspect_ratings'] ) && is_array( $_POST['aspect_ratings'] ) ? wp_unslash( $_POST['aspect_ratings'] ) : [];
+		$aspect_ratings = [];
+		foreach ( Recruitment_Database::INTERVIEW_ASPECTS as $key => $label ) {
+			$value = $raw_aspect_ratings[ $key ] ?? '';
+			$aspect_ratings[ $key ] = is_scalar( $value ) ? sanitize_text_field( (string) $value ) : '';
+		}
+		$normalized_ratings = Recruitment_Database::normalize_interview_aspect_ratings( $aspect_ratings );
+		$rating = is_array( $normalized_ratings ) ? $normalized_ratings['rating'] : '';
+		$raw_offline_checklist = isset( $_POST['psychotest_checklist'] ) && is_array( $_POST['psychotest_checklist'] )
+			? wp_unslash( $_POST['psychotest_checklist'] )
+			: [];
+		$database = new Recruitment_Database();
+		$application_candidate_id = 0;
+		foreach ( $database->get_applications() as $application ) {
+			if ( $application_id === absint( $application['id'] ?? 0 ) ) {
+				$application_candidate_id = absint( $application['candidate_id'] ?? 0 );
+				break;
+			}
+		}
+		$psychotest_checklist = $application_candidate_id > 0
+			? recruitment_get_online_psychotest_completion_statuses( $application_candidate_id, $application_id )
+			: array_fill_keys( array_keys( Recruitment_Database::ONLINE_PSYCHOTESTS ), 'not_completed' );
+		foreach ( Recruitment_Database::OFFLINE_PSYCHOTESTS as $key => $label ) {
+			$psychotest_checklist[ $key ] = isset( $raw_offline_checklist[ $key ] )
+				&& is_scalar( $raw_offline_checklist[ $key ] )
+				&& '1' === (string) $raw_offline_checklist[ $key ]
+					? 'completed'
+					: 'not_completed';
+		}
 		$department_id = isset( $_POST['target_department_id'] ) && is_scalar( $_POST['target_department_id'] )
 			? absint( wp_unslash( (string) $_POST['target_department_id'] ) )
 			: 0;
@@ -940,23 +1222,14 @@ class Recruitment_Admin {
 		$department_notes = isset( $_POST['department_notes'] ) && is_scalar( $_POST['department_notes'] )
 			? sanitize_textarea_field( wp_unslash( (string) $_POST['department_notes'] ) )
 			: '';
+		if ( 'fail' === $intent ) {
+			$department_id = 0;
+			$department_notes = '';
+		}
 		$interviewer = isset( $_POST['interviewer'] ) && is_scalar( $_POST['interviewer'] )
 			? sanitize_text_field( wp_unslash( (string) $_POST['interviewer'] ) )
 			: '';
-		$database = new Recruitment_Database();
-		if ( 'save_note' === $intent ) {
-			$save_result = $database->save_hr_interview_note(
-				(string) $application_id,
-				$interview_date,
-				$rating,
-				$recommendation,
-				$interviewer,
-				$notes,
-				$department_id,
-				$department_account_id,
-				$department_notes
-			);
-		} elseif ( in_array( $intent, [ 'pass', 'fail' ], true ) ) {
+		if ( in_array( $intent, [ 'pass', 'fail' ], true ) ) {
 			$current_user = wp_get_current_user();
 			$changed_by = sanitize_text_field( (string) ( $current_user->display_name ?: $current_user->user_login ) );
 			$save_result = $database->save_hr_interview_result(
@@ -968,9 +1241,10 @@ class Recruitment_Admin {
 				$notes,
 				$interview_date,
 				$rating,
-				$recommendation,
 				$department_notes,
-				$changed_by
+				$changed_by,
+				$aspect_ratings,
+				$psychotest_checklist
 			);
 		} else {
 			wp_die( esc_html__( 'Aksi wawancara HR tidak valid.', 'recruitment-plugin' ) );
@@ -982,6 +1256,7 @@ class Recruitment_Admin {
 						'page' => 'recruitment-hr-interview',
 						'application_id' => $application_id,
 						'hr_interview' => 'save_error',
+						'error' => (string) ( $save_result['error'] ?? 'Hasil wawancara HR gagal disimpan.' ),
 					],
 					admin_url( 'admin.php' )
 				)
@@ -990,16 +1265,46 @@ class Recruitment_Admin {
 		}
 
 		$redirect_args = [ 'page' => 'recruitment-hr-interview' ];
-		if ( 'save_note' === $intent ) {
-			$redirect_args['application_id'] = $application_id;
-			$redirect_args['hr_interview'] = 'note_saved';
-		} else {
-			$redirect_args['hr_interview'] = 'LOLOS' === $result ? 'saved' : 'failed';
-		}
+		$redirect_args['hr_interview'] = 'LOLOS' === $result ? 'saved' : 'failed';
 		wp_safe_redirect(
 			add_query_arg( $redirect_args, admin_url( 'admin.php' ) )
 		);
 		exit;
+	}
+
+	public function handle_hr_interview_draft_autosave(): void {
+		if ( ! current_user_can( 'manage_recruitment' ) ) {
+			wp_send_json_error( [ 'message' => 'Anda tidak memiliki izin untuk menyimpan draft wawancara HR.' ], 403 );
+		}
+
+		$application_id = absint( $_POST['application_id'] ?? 0 );
+		check_ajax_referer( 'daw_autosave_hr_interview_draft_' . $application_id, 'nonce' );
+		$notes = isset( $_POST['notes'] ) && is_scalar( $_POST['notes'] )
+			? sanitize_textarea_field( wp_unslash( (string) $_POST['notes'] ) )
+			: null;
+		if ( $application_id < 1 || null === $notes ) {
+			wp_send_json_error( [ 'message' => 'Data draft catatan wawancara tidak valid.' ], 400 );
+		}
+
+		$current_user = wp_get_current_user();
+		$updated_by = sanitize_text_field( (string) ( $current_user->display_name ?: $current_user->user_login ) );
+		$database = new Recruitment_Database();
+		if ( ! $database->application_has_confirmed_interview_booking( (string) $application_id, 'HR' ) ) {
+			wp_send_json_error( [ 'message' => 'Pelamar belum memesan jadwal wawancara HR. Draft tidak dapat disimpan.' ], 409 );
+		}
+		if ( ! $database->is_hr_interview_draft_schema_available() ) {
+			$message = $database->has_error()
+				? 'Schema Oracle untuk simpan otomatis belum dapat diperiksa. Coba kembali setelah koneksi pulih.'
+				: 'Simpan otomatis belum tersedia. Minta pemilik Oracle meninjau dan menerapkan migrasi 026.';
+			wp_send_json_error( [ 'message' => $message ], 503 );
+		}
+
+		$result = $database->save_hr_interview_draft( (string) $application_id, $notes, $updated_by );
+		if ( empty( $result['success'] ) ) {
+			wp_send_json_error( [ 'message' => (string) ( $result['error'] ?? 'Draft catatan belum tersimpan.' ) ], 400 );
+		}
+
+		wp_send_json_success( [ 'message' => 'Draft catatan tersimpan otomatis.' ] );
 	}
 
 	public function handle_psychotest_attendance_time_update(): void {
@@ -1538,6 +1843,353 @@ class Recruitment_Admin {
 		$this->stream_applicant_profile_pdf( $report, 'profil-pelamar-' . $application_id . '.pdf' );
 	}
 
+	public function handle_hr_interview_evidence_download(): void {
+		if ( ! current_user_can( 'manage_recruitment' ) && ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'Anda tidak memiliki izin untuk mengunduh bukti wawancara HR.', 'recruitment-plugin' ), '', [ 'response' => 403 ] );
+		}
+
+		$application_id = absint( $_GET['application_id'] ?? 0 );
+		if ( $application_id < 1 ) {
+			wp_die( esc_html__( 'Lamaran tidak valid untuk diunduh.', 'recruitment-plugin' ), '', [ 'response' => 400 ] );
+		}
+		check_admin_referer( 'daw_download_hr_interview_evidence_' . $application_id );
+
+		$database = new Recruitment_Database();
+		$application = null;
+		foreach ( $database->get_hr_interview_results() as $row ) {
+			if ( (int) ( $row['application_id'] ?? 0 ) === $application_id ) {
+				$application = $row;
+				break;
+			}
+		}
+		if ( $database->has_error() ) {
+			wp_die( esc_html__( 'Data wawancara HR tidak dapat dibaca dari Oracle.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
+		}
+		if ( ! is_array( $application ) ) {
+			wp_die( esc_html__( 'Hasil wawancara HR belum tersedia untuk lamaran ini.', 'recruitment-plugin' ), '', [ 'response' => 404 ] );
+		}
+
+		$report = $database->get_admin_application_profile( (string) $application_id );
+		if ( $database->has_error() ) {
+			wp_die( esc_html__( 'Profil kandidat tidak dapat dibaca dari Oracle.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
+		}
+		if ( ! is_array( $report ) ) {
+			wp_die( esc_html__( 'Profil kandidat tidak ditemukan.', 'recruitment-plugin' ), '', [ 'response' => 404 ] );
+		}
+
+		$this->stream_hr_interview_evidence_pdf(
+			$application,
+			is_array( $report['profile'] ?? null ) ? $report['profile'] : []
+		);
+	}
+
+	public function handle_user_interview_evidence_download(): void {
+		if ( ! current_user_can( 'manage_recruitment' ) && ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'Anda tidak memiliki izin untuk mengunduh bukti wawancara User.', 'recruitment-plugin' ), '', [ 'response' => 403 ] );
+		}
+
+		$application_id = absint( $_GET['application_id'] ?? 0 );
+		if ( $application_id < 1 ) {
+			wp_die( esc_html__( 'Lamaran tidak valid untuk diunduh.', 'recruitment-plugin' ), '', [ 'response' => 400 ] );
+		}
+		check_admin_referer( 'daw_download_user_interview_evidence_' . $application_id );
+
+		$database = new Recruitment_Database();
+		$applications = $database->get_applications();
+		if ( $database->has_error() ) {
+			wp_die( esc_html__( 'Data wawancara User tidak dapat dibaca dari Oracle.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
+		}
+
+		$application = null;
+		foreach ( $applications as $row ) {
+			if ( (int) ( $row['id'] ?? 0 ) === $application_id ) {
+				$application = $row;
+				break;
+			}
+		}
+		if ( ! is_array( $application ) || '' === trim( (string) ( $application['user_selection_status'] ?? '' ) ) ) {
+			wp_die( esc_html__( 'Hasil wawancara User belum tersedia untuk lamaran ini.', 'recruitment-plugin' ), '', [ 'response' => 404 ] );
+		}
+
+		$report = $database->get_admin_application_profile( (string) $application_id );
+		if ( $database->has_error() ) {
+			wp_die( esc_html__( 'Profil kandidat tidak dapat dibaca dari Oracle.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
+		}
+		if ( ! is_array( $report ) ) {
+			wp_die( esc_html__( 'Profil kandidat tidak ditemukan.', 'recruitment-plugin' ), '', [ 'response' => 404 ] );
+		}
+
+		$this->stream_user_interview_evidence_pdf(
+			$application,
+			is_array( $report['profile'] ?? null ) ? $report['profile'] : []
+		);
+	}
+
+	private function interview_evidence_photo_data_uri( array $profile ): ?string {
+		$profile_details = is_array( $profile['profile_details'] ?? null ) ? $profile['profile_details'] : [];
+		$documents = is_array( $profile_details['documents'] ?? null ) ? $profile_details['documents'] : [];
+		$profile_photo = $documents['profile_photo'] ?? null;
+		if ( ! is_array( $profile_photo ) ) {
+			return null;
+		}
+
+		$stored_photo = ( new Recruitment_Applicant_Profile() )->get_stored_profile_photo_for_application( $profile_photo );
+		if ( ! is_array( $stored_photo ) ) {
+			wp_die( esc_html__( 'Foto profil pelamar tidak dapat dibaca atau diverifikasi.', 'recruitment-plugin' ), '', [ 'response' => 500 ] );
+		}
+		$photo_contents = file_get_contents( $stored_photo['tmp_name'] );
+		if ( false === $photo_contents || '' === $photo_contents ) {
+			wp_die( esc_html__( 'Foto profil pelamar gagal dibaca untuk PDF.', 'recruitment-plugin' ), '', [ 'response' => 500 ] );
+		}
+
+		return 'data:' . $stored_photo['mime_type'] . ';base64,' . base64_encode( $photo_contents );
+	}
+
+	private function stream_user_interview_evidence_pdf( array $application, array $profile ): void {
+		if ( ! class_exists( \Dompdf\Dompdf::class ) ) {
+			wp_die( esc_html__( 'Pustaka PDF (Dompdf) tidak tersedia.', 'recruitment-plugin' ), '', [ 'response' => 500 ] );
+		}
+
+		$escape = static function ( $value ): string {
+			return htmlspecialchars( is_scalar( $value ) ? (string) $value : '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+		};
+		$display = static function ( $value ) use ( $escape ): string {
+			$text = trim( is_scalar( $value ) ? (string) $value : '' );
+			return '' !== $text ? $escape( $text ) : '—';
+		};
+
+		$application_id = (int) ( $application['id'] ?? 0 );
+		$candidate_name = trim( (string) ( $application['applicant_name'] ?? '' ) ) ?: 'Kandidat';
+		$photo_data_uri = $this->interview_evidence_photo_data_uri( $profile );
+		$initials = function_exists( 'mb_substr' ) ? mb_substr( $candidate_name, 0, 2, 'UTF-8' ) : substr( $candidate_name, 0, 2 );
+		$photo_html = null !== $photo_data_uri
+			? '<img class="profile-photo" src="' . $photo_data_uri . '" alt="' . $escape( $candidate_name ) . '">'
+			: '<span class="profile-photo-fallback">' . $escape( strtoupper( $initials ) ) . '</span>';
+		$position = (string) ( $application['title'] ?? '' );
+		$department = trim( (string) ( $application['assigned_department'] ?? '' ) );
+		if ( '' === $department ) {
+			$department = (string) ( $application['department'] ?? '' );
+		}
+		$date = (string) ( $application['user_interview_date'] ?? '' );
+		$scheduled_date = (string) ( $application['user_scheduled_interview_date'] ?? '' );
+		if ( '' !== $scheduled_date ) {
+			$date = $scheduled_date;
+		}
+		$time = trim( (string) ( $application['user_scheduled_interview_time'] ?? '' ) );
+		$end_time = trim( (string) ( $application['user_scheduled_interview_end_time'] ?? '' ) );
+		if ( '' !== $end_time ) {
+			$time .= ( '' !== $time ? '–' : '' ) . $end_time;
+		}
+		$method = strtoupper( trim( (string) ( $application['user_scheduled_interview_method'] ?? '' ) ) );
+		$method = 'ONLINE' === $method ? 'Online' : ( 'OFFLINE' === $method ? 'Tatap muka' : '' );
+		$interview_location = trim( (string) ( $application['user_scheduled_interview_location'] ?? '' ) );
+		$interviewer = trim( (string) ( $application['user_interviewer'] ?? '' ) );
+		if ( '' === $interviewer ) {
+			$interviewer = trim( (string) ( $application['user_scheduled_interviewer'] ?? '' ) );
+		}
+
+		$aspect_ratings = json_decode( (string) ( $application['user_aspect_ratings_json'] ?? '' ), true );
+		$aspect_ratings = is_array( $aspect_ratings ) ? $aspect_ratings : [];
+		$aspect_rows = '';
+		$aspect_entries = [];
+		foreach ( Recruitment_Database::INTERVIEW_ASPECTS as $key => $label ) {
+			$aspect_entries[] = [
+				'label' => $label,
+				'rating' => $aspect_ratings[ $key ] ?? '—',
+			];
+		}
+		foreach ( array_chunk( $aspect_entries, 2 ) as $pair ) {
+			$first = $pair[0] ?? [];
+			$second = $pair[1] ?? [];
+			$aspect_rows .= '<tr><th>' . $escape( $first['label'] ?? '' ) . '</th><td>' . $display( $first['rating'] ?? '' ) . '</td>'
+				. '<th>' . $escape( $second['label'] ?? '' ) . '</th><td>' . $display( $second['rating'] ?? '' ) . '</td></tr>';
+		}
+
+		$hr_result = strtoupper( trim( (string) ( $application['hr_result'] ?? $application['hr_interview_result'] ?? '' ) ) );
+		$hr_result = 'LOLOS' === $hr_result ? 'Lolos' : ( 'TIDAK_LOLOS' === $hr_result ? 'Tidak Lolos' : $hr_result );
+		$hr_rating = (string) ( $application['hr_interview_rating'] ?? '' );
+		$final_decision = strtoupper( trim( (string) ( $application['hr_final_decision'] ?? $application['final_status'] ?? '' ) ) );
+		$final_decision = in_array( $final_decision, [ 'DITERIMA', 'ACCEPTED', 'LOLOS' ], true )
+			? 'Diterima'
+			: ( in_array( $final_decision, [ 'DITOLAK', 'REJECTED', 'TIDAK_LOLOS', 'TIDAK DITERIMA' ], true ) ? 'Tidak Diterima' : 'Menunggu Keputusan' );
+		$notes = (string) ( $application['user_interview_notes'] ?? '' );
+		$notes_html = '' !== trim( $notes ) ? nl2br( $escape( $notes ) ) : 'Tidak ada catatan wawancara.';
+		$score = $application['user_score'] ?? '';
+		$score_display = is_numeric( $score ) ? $escape( rtrim( rtrim( number_format( (float) $score, 2, '.', '' ), '0' ), '.' ) . '/100' ) : '—';
+
+		$html = '<!doctype html><html lang="id"><head><meta charset="utf-8"><style>
+			@page { size: A4 portrait; margin: 22px 26px; }
+			body { color: #1e293b; font-family: Helvetica, Arial, sans-serif; font-size: 9px; line-height: 1.35; margin: 0; }
+			.header { border-bottom: 2px solid #c8102e; margin-bottom: 10px; padding-bottom: 7px; }
+			.header-table, .data, .score { border-collapse: collapse; width: 100%; }
+			.header-table td { vertical-align: middle; }
+			.company { color: #c8102e; font-size: 13px; font-weight: bold; }
+			.subtitle { color: #64748b; font-size: 8px; margin-top: 2px; }
+			.title { color: #0f172a; font-size: 12px; font-weight: bold; text-align: right; text-transform: uppercase; }
+			.section { border-left: 3px solid #c8102e; color: #0f172a; font-size: 9px; font-weight: bold; margin: 9px 0 5px; padding-left: 6px; text-transform: uppercase; }
+			.data { margin-bottom: 6px; }
+			.data th, .data td { border: 1px solid #d7dce3; padding: 4px 5px; text-align: left; vertical-align: top; }
+			.data th { background: #f1f5f9; color: #475569; font-size: 8px; width: 17%; }
+			.data td { width: 33%; }
+			.profile-photo { border: 1px solid #d7dce3; height: 42px; margin-right: 5px; object-fit: cover; vertical-align: middle; width: 34px; }
+			.profile-photo-fallback { background: #f1f5f9; border: 1px solid #d7dce3; color: #64748b; display: inline-block; font-size: 8px; font-weight: bold; height: 42px; line-height: 42px; margin-right: 5px; text-align: center; vertical-align: middle; width: 34px; }
+			.score { margin: 5px 0 7px; }
+			.score td { background: #f8fafc; border: 1px solid #d7dce3; padding: 6px; text-align: center; }
+			.score-label { color: #64748b; display: block; font-size: 7px; margin-bottom: 2px; text-transform: uppercase; }
+			.score-value { color: #0f172a; font-size: 11px; font-weight: bold; }
+			.notes { border: 1px solid #d7dce3; min-height: 28px; padding: 6px; white-space: normal; }
+			.signatures { border-collapse: collapse; margin-top: 18px; width: 100%; }
+			.signatures td { padding: 0 10px; text-align: center; width: 50%; }
+			.signature-space { height: 34px; }
+			.footer { border-top: 1px solid #d7dce3; color: #64748b; font-size: 7px; margin-top: 10px; padding-top: 5px; text-align: center; }
+		</style></head><body>
+			<div class="header"><table class="header-table"><tr>
+				<td><div class="company">PT DAYA ADICIPTA WISESA</div><div class="subtitle">Human Resources · Talent Acquisition &amp; Recruitment</div></td>
+				<td class="title">Bukti Hasil Wawancara User</td>
+			</tr></table></div>
+			<div class="section">Identitas Kandidat</div>
+			<table class="data"><tr><th>Nama</th><td>' . $photo_html . '<strong>' . $escape( $candidate_name ) . '</strong></td><th>No. Lamaran</th><td>' . $escape( (string) $application_id ) . '</td></tr>
+				<tr><th>Posisi</th><td>' . $display( $position ) . '</td><th>Departemen</th><td>' . $display( $department ) . '</td></tr>
+				<tr><th>Dealer / Lokasi</th><td>' . $display( (string) ( $application['dealer'] ?? '' ) . ( '' !== trim( (string) ( $application['location'] ?? '' ) ) ? ' / ' . (string) $application['location'] : '' ) ) . '</td><th>Hasil HR</th><td>' . $display( $hr_result ) . ( '' !== trim( $hr_rating ) ? ' · ' . $display( $hr_rating ) : '' ) . '</td></tr></table>
+			<div class="section">Ringkasan Wawancara User</div>
+			<table class="data"><tr><th>Tanggal</th><td>' . $display( $date ) . '</td><th>Waktu</th><td>' . $display( $time ) . '</td></tr>
+				<tr><th>Pewawancara</th><td>' . $display( $interviewer ) . '</td><th>Metode</th><td>' . $display( $method ) . '</td></tr>
+				<tr><th>Lokasi / Platform</th><td>' . $display( $interview_location ) . '</td><th>Status</th><td>' . $display( $application['user_selection_status'] ?? '' ) . '</td></tr></table>
+			<table class="score"><tr><td><span class="score-label">Skor Wawancara</span><span class="score-value">' . $score_display . '</span></td>
+				<td><span class="score-label">Rekomendasi User</span><span class="score-value">' . $display( $application['user_recommendation'] ?? '' ) . '</span></td>
+				<td><span class="score-label">Keputusan Final HR</span><span class="score-value">' . $escape( $final_decision ) . '</span></td></tr></table>
+			<div class="section">Penilaian Aspek</div>
+			<table class="data">' . $aspect_rows . '</table>
+			<div class="section">Catatan Wawancara</div><div class="notes">' . $notes_html . '</div>
+			<table class="signatures"><tr><td><div>Perwakilan User / Departemen</div><div class="signature-space"></div><strong>' . $display( $interviewer ) . '</strong></td>
+				<td><div>HR Recruitment</div><div class="signature-space"></div><strong>PT Daya Adicipta Wisesa</strong></td></tr></table>
+			<div class="footer">Dokumen otomatis dari Sistem Career DAW · Bersifat rahasia (Confidential) · Dicetak ' . $escape( date_i18n( 'd-m-Y' ) ) . '</div>
+		</body></html>';
+
+		$options = new \Dompdf\Options();
+		$options->set( 'isHtml5ParserEnabled', true );
+		$options->set( 'isRemoteEnabled', false );
+		$dompdf = new \Dompdf\Dompdf( $options );
+		$dompdf->loadHtml( $html, 'UTF-8' );
+		$dompdf->setPaper( 'A4', 'portrait' );
+		$dompdf->render();
+		$filename = sanitize_file_name( 'bukti-wawancara-user-' . $application_id . '-' . $candidate_name . '.pdf' );
+		nocache_headers();
+		$dompdf->stream( $filename, [ 'Attachment' => true ] );
+		exit;
+	}
+
+	private function stream_hr_interview_evidence_pdf( array $application, array $profile ): void {
+		if ( ! class_exists( \Dompdf\Dompdf::class ) ) {
+			wp_die( esc_html__( 'Pustaka PDF (Dompdf) tidak tersedia.', 'recruitment-plugin' ), '', [ 'response' => 500 ] );
+		}
+
+		$escape = static function ( $value ): string {
+			return htmlspecialchars( is_scalar( $value ) ? (string) $value : '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+		};
+		$display = static function ( $value ) use ( $escape ): string {
+			$text = trim( is_scalar( $value ) ? (string) $value : '' );
+			return '' !== $text ? $escape( $text ) : '—';
+		};
+
+		$application_id = absint( $application['application_id'] ?? 0 );
+		$candidate_name = trim( (string) ( $application['candidate_name'] ?? $profile['name'] ?? '' ) ) ?: 'Kandidat';
+		$photo_data_uri = $this->interview_evidence_photo_data_uri( $profile );
+		$initials = function_exists( 'mb_substr' ) ? mb_substr( $candidate_name, 0, 2, 'UTF-8' ) : substr( $candidate_name, 0, 2 );
+		$photo_html = null !== $photo_data_uri
+			? '<img class="profile-photo" src="' . $photo_data_uri . '" alt="' . $escape( $candidate_name ) . '">'
+			: '<span class="profile-photo-fallback">' . $escape( strtoupper( $initials ) ) . '</span>';
+
+		$ratings = json_decode( (string) ( $application['hr_aspect_ratings_json'] ?? '' ), true );
+		$ratings = is_array( $ratings ) ? $ratings : [];
+		$normalized_ratings = Recruitment_Database::normalize_interview_aspect_ratings( $ratings );
+		$aspect_rows = '';
+		$aspect_entries = [];
+		foreach ( Recruitment_Database::INTERVIEW_ASPECTS as $key => $label ) {
+			$aspect_entries[] = [ 'label' => $label, 'rating' => $ratings[ $key ] ?? '—' ];
+		}
+		foreach ( array_chunk( $aspect_entries, 2 ) as $pair ) {
+			$first = $pair[0] ?? [];
+			$second = $pair[1] ?? [];
+			$aspect_rows .= '<tr><th>' . $escape( $first['label'] ?? '' ) . '</th><td>' . $display( $first['rating'] ?? '' ) . '</td>'
+				. '<th>' . $escape( $second['label'] ?? '' ) . '</th><td>' . $display( $second['rating'] ?? '' ) . '</td></tr>';
+		}
+
+		$result = strtoupper( trim( (string) ( $application['hr_interview_result'] ?? '' ) ) );
+		$result = 'LOLOS' === $result ? 'Lolos' : ( 'TIDAK_LOLOS' === $result ? 'Tidak Lolos' : $result );
+		$score = is_array( $normalized_ratings ) ? $escape( (string) $normalized_ratings['total_score'] . '/100' ) : '—';
+		$position = (string) ( $application['position'] ?? '' );
+		$department = trim( (string) ( $application['assigned_department'] ?? '' ) );
+		if ( '' === $department ) {
+			$department = (string) ( $application['department'] ?? '' );
+		}
+		$interviewer = trim( (string) ( $application['hr_interviewer'] ?? '' ) );
+		$date = (string) ( $application['hr_interview_date'] ?? '' );
+		$notes = (string) ( $application['hr_interview_notes'] ?? '' );
+		$department_notes = (string) ( $application['hr_department_notes'] ?? '' );
+		$notes_html = '' !== trim( $notes ) ? nl2br( $escape( $notes ) ) : 'Tidak ada catatan wawancara.';
+		$department_notes_html = '' !== trim( $department_notes ) ? nl2br( $escape( $department_notes ) ) : '—';
+		$filename = sanitize_file_name( 'bukti-wawancara-hr-' . $application_id . '-' . $candidate_name . '.pdf' );
+
+		$html = '<!doctype html><html lang="id"><head><meta charset="utf-8"><style>
+			@page { size: A4 portrait; margin: 22px 26px; }
+			body { color: #1e293b; font-family: Helvetica, Arial, sans-serif; font-size: 9px; line-height: 1.35; margin: 0; }
+			.header { border-bottom: 2px solid #c8102e; margin-bottom: 10px; padding-bottom: 7px; }
+			.header-table, .data, .score, .signatures { border-collapse: collapse; width: 100%; }
+			.header-table td { vertical-align: middle; }
+			.company { color: #c8102e; font-size: 13px; font-weight: bold; }
+			.subtitle { color: #64748b; font-size: 8px; margin-top: 2px; }
+			.title { color: #0f172a; font-size: 12px; font-weight: bold; text-align: right; text-transform: uppercase; }
+			.section { border-left: 3px solid #c8102e; color: #0f172a; font-size: 9px; font-weight: bold; margin: 9px 0 5px; padding-left: 6px; text-transform: uppercase; }
+			.data { margin-bottom: 6px; }
+			.data th, .data td { border: 1px solid #d7dce3; padding: 4px 5px; text-align: left; vertical-align: middle; }
+			.data th { background: #f1f5f9; color: #475569; font-size: 8px; width: 17%; }
+			.data td { width: 33%; }
+			.profile-photo { border: 1px solid #d7dce3; height: 42px; margin-right: 5px; object-fit: cover; vertical-align: middle; width: 34px; }
+			.profile-photo-fallback { background: #f1f5f9; border: 1px solid #d7dce3; color: #64748b; display: inline-block; font-size: 8px; font-weight: bold; height: 42px; line-height: 42px; margin-right: 5px; text-align: center; vertical-align: middle; width: 34px; }
+			.score { margin: 5px 0 7px; }
+			.score td { background: #f8fafc; border: 1px solid #d7dce3; padding: 6px; text-align: center; }
+			.score-label { color: #64748b; display: block; font-size: 7px; margin-bottom: 2px; text-transform: uppercase; }
+			.score-value { color: #0f172a; font-size: 11px; font-weight: bold; }
+			.notes { border: 1px solid #d7dce3; min-height: 28px; padding: 6px; white-space: normal; }
+			.signatures { margin-top: 16px; }
+			.signatures td { padding: 0 10px; text-align: center; width: 50%; }
+			.signature-space { height: 30px; }
+			.footer { border-top: 1px solid #d7dce3; color: #64748b; font-size: 7px; margin-top: 10px; padding-top: 5px; text-align: center; }
+		</style></head><body>
+			<div class="header"><table class="header-table"><tr>
+				<td><div class="company">PT DAYA ADICIPTA WISESA</div><div class="subtitle">Human Resources · Talent Acquisition &amp; Recruitment</div></td>
+				<td class="title">Bukti Hasil Wawancara HR</td>
+			</tr></table></div>
+			<div class="section">Identitas Kandidat</div>
+			<table class="data"><tr><th>Nama</th><td>' . $photo_html . '<strong>' . $escape( $candidate_name ) . '</strong></td><th>No. Lamaran</th><td>' . $escape( (string) $application_id ) . '</td></tr>
+				<tr><th>Posisi</th><td>' . $display( $position ) . '</td><th>Departemen</th><td>' . $display( $department ) . '</td></tr>
+				<tr><th>Dealer / Lokasi</th><td>' . $display( (string) ( $application['dealer'] ?? '' ) . ( '' !== trim( (string) ( $application['location'] ?? '' ) ) ? ' / ' . (string) $application['location'] : '' ) ) . '</td><th>Tanggal</th><td>' . $display( $date ) . '</td></tr></table>
+			<div class="section">Ringkasan Wawancara HR</div>
+			<table class="data"><tr><th>Pewawancara</th><td>' . $display( $interviewer ) . '</td><th>Keputusan HR</th><td>' . $display( $result ) . '</td></tr>
+				<tr><th>Penilaian</th><td>' . $display( $application['hr_interview_rating'] ?? '' ) . '</td><th>Departemen Tujuan</th><td>' . $display( $department ) . '</td></tr></table>
+			<table class="score"><tr><td><span class="score-label">Skor Wawancara HR</span><span class="score-value">' . $score . '</span></td>
+				<td><span class="score-label">Rekomendasi HR</span><span class="score-value">' . $display( $application['hr_interview_recommendation'] ?? '' ) . '</span></td></tr></table>
+			<div class="section">Penilaian Aspek</div><table class="data">' . $aspect_rows . '</table>
+			<div class="section">Catatan Wawancara</div><div class="notes">' . $notes_html . '</div>
+			<div class="section">Catatan Penempatan</div><div class="notes">' . $department_notes_html . '</div>
+			<table class="signatures"><tr><td><div>HR Recruitment</div><div class="signature-space"></div><strong>' . $display( $interviewer ) . '</strong></td>
+				<td><div>PT Daya Adicipta Wisesa</div><div class="signature-space"></div><strong>Human Resources</strong></td></tr></table>
+			<div class="footer">Dokumen otomatis dari Sistem Career DAW · Bersifat rahasia (Confidential) · Dicetak ' . $escape( date_i18n( 'd-m-Y' ) ) . '</div>
+		</body></html>';
+
+		$options = new \Dompdf\Options();
+		$options->set( 'isHtml5ParserEnabled', true );
+		$options->set( 'isRemoteEnabled', false );
+		$dompdf = new \Dompdf\Dompdf( $options );
+		$dompdf->loadHtml( $html, 'UTF-8' );
+		$dompdf->setPaper( 'A4', 'portrait' );
+		$dompdf->render();
+		nocache_headers();
+		$dompdf->stream( $filename, [ 'Attachment' => true ] );
+		exit;
+	}
+
 	public function handle_download_offline_psychotest_analysis(): void {
 		if ( ! current_user_can( 'manage_recruitment' ) && ! current_user_can( 'manage_options' ) ) {
 			wp_die( esc_html__( 'Anda tidak memiliki izin untuk mengunduh laporan psikotes offline.', 'recruitment-plugin' ), '', [ 'response' => 403 ] );
@@ -2002,8 +2654,7 @@ class Recruitment_Admin {
 		$html .= '</tbody></table>';
 		$stage_results = [
 			'Nilai Psikotes' => $application['psychotest_score'] ?? '',
-			'Hasil Wawancara HR' => $application['hr_interview_result'] ?? '',
-			'Rekomendasi HR' => $application['hr_recommendation'] ?? '',
+			'Keputusan Wawancara HR' => $application['hr_interview_result'] ?? '',
 			'Catatan HR' => $application['hr_interview_notes'] ?? '',
 			'Hasil Wawancara User' => $application['user_interview_result'] ?? '',
 			'Nilai Wawancara User' => $application['user_interview_score'] ?? '',

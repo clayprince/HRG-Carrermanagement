@@ -447,18 +447,116 @@ function recruitment_application_result_viewed_option_name( string $candidate_id
 }
 
 function recruitment_has_viewed_application_result( string $candidate_id, string $application_id, string $event_key ): bool {
-    $option_name = recruitment_application_result_viewed_option_name( $candidate_id, $application_id, $event_key );
-
-    return null !== $option_name && false !== get_option( $option_name, false );
+    return 0 < recruitment_get_application_result_viewed_at( $candidate_id, $application_id, $event_key );
 }
 
-function recruitment_mark_application_result_viewed( string $candidate_id, string $application_id, string $event_key ): bool {
+function recruitment_get_application_result_viewed_at( string $candidate_id, string $application_id, string $event_key ): int {
+    $option_name = recruitment_application_result_viewed_option_name( $candidate_id, $application_id, $event_key );
+    if ( null === $option_name ) {
+        return 0;
+    }
+
+    $viewed_at = get_option( $option_name, false );
+
+    return is_numeric( $viewed_at ) ? max( 0, (int) $viewed_at ) : 0;
+}
+
+function recruitment_mark_application_result_viewed( string $candidate_id, string $application_id, string $event_key, ?int $viewed_at = null ): bool {
     $option_name = recruitment_application_result_viewed_option_name( $candidate_id, $application_id, $event_key );
     if ( null === $option_name ) {
         return false;
     }
 
-    return add_option( $option_name, time(), '', false );
+    $viewed_at = $viewed_at ?? time();
+    if ( add_option( $option_name, $viewed_at, '', false ) ) {
+        return true;
+    }
+
+    $existing_viewed_at = recruitment_get_application_result_viewed_at( $candidate_id, $application_id, $event_key );
+    if ( $existing_viewed_at < $viewed_at ) {
+        return update_option( $option_name, $viewed_at, false );
+    }
+
+    return false;
+}
+
+function recruitment_final_decision_email_option_name( string $application_id ): ?string {
+    if ( ! ctype_digit( $application_id ) || '0' === $application_id ) {
+        return null;
+    }
+
+    return 'daw_final_decision_email_' . $application_id;
+}
+
+/**
+ * @return array{status: string, decision: string, event_key: string, sent_at: string, attempted_at: string, error: string}|null
+ */
+function recruitment_get_final_decision_email_record( string $application_id, string $decision = '', string $event_key = '' ): ?array {
+    $option_name = recruitment_final_decision_email_option_name( $application_id );
+    if ( null === $option_name ) {
+        return null;
+    }
+
+    $record = get_option( $option_name, null );
+    if (
+        ! is_array( $record )
+        || ! in_array( (string) ( $record['status'] ?? '' ), [ 'sending', 'sent', 'failed' ], true )
+        || ! in_array( (string) ( $record['decision'] ?? '' ), [ 'DITERIMA', 'DITOLAK' ], true )
+        || ! preg_match( '/^[a-f0-9]{64}$/', (string) ( $record['event_key'] ?? '' ) )
+    ) {
+        return null;
+    }
+
+    if ( '' !== $decision && $decision !== $record['decision'] ) {
+        return null;
+    }
+    if ( '' !== $event_key && ! hash_equals( (string) $record['event_key'], $event_key ) ) {
+        return null;
+    }
+
+    return [
+        'status' => (string) $record['status'],
+        'decision' => (string) $record['decision'],
+        'event_key' => (string) $record['event_key'],
+        'sent_at' => (string) ( $record['sent_at'] ?? '' ),
+        'attempted_at' => (string) ( $record['attempted_at'] ?? '' ),
+        'error' => (string) ( $record['error'] ?? '' ),
+    ];
+}
+
+/**
+ * @param array{status: string, decision: string, event_key: string, sent_at?: string, attempted_at?: string, error?: string} $record
+ */
+function recruitment_save_final_decision_email_record( string $application_id, array $record ): bool {
+    $option_name = recruitment_final_decision_email_option_name( $application_id );
+    if (
+        null === $option_name
+        || ! in_array( $record['status'] ?? '', [ 'sending', 'sent', 'failed' ], true )
+        || ! in_array( $record['decision'] ?? '', [ 'DITERIMA', 'DITOLAK' ], true )
+        || ! preg_match( '/^[a-f0-9]{64}$/', (string) ( $record['event_key'] ?? '' ) )
+    ) {
+        return false;
+    }
+
+    return update_option(
+        $option_name,
+        [
+            'status' => $record['status'],
+            'decision' => $record['decision'],
+            'event_key' => $record['event_key'],
+            'sent_at' => (string) ( $record['sent_at'] ?? '' ),
+            'attempted_at' => (string) ( $record['attempted_at'] ?? '' ),
+            'error' => (string) ( $record['error'] ?? '' ),
+        ],
+        false
+    );
+}
+
+function recruitment_final_decision_email_is_sent( string $application_id, string $event_key, string $decision ): bool {
+    $record = recruitment_get_final_decision_email_record( $application_id, $decision, $event_key );
+
+    return is_array( $record )
+        && ( 'sent' === $record['status'] || ( 'sending' === $record['status'] && '' !== $record['sent_at'] ) );
 }
 
 /**
@@ -559,6 +657,26 @@ function recruitment_abort_if_applicant_session_unavailable(): void {
 }
 
 /**
+ * Refresh the isolated applicant-session cookie when its idle expiry is extended.
+ */
+function recruitment_set_applicant_session_cookie( string $token, int $expires_at ): bool {
+    $cookie_options = [
+        'expires' => $expires_at,
+        'path' => COOKIEPATH ?: '/',
+        'domain' => COOKIE_DOMAIN,
+        'secure' => is_ssl(),
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ];
+    if ( ! setcookie( 'daw_applicant_session', $token, $cookie_options ) ) {
+        return false;
+    }
+
+    $_COOKIE['daw_applicant_session'] = $token;
+    return true;
+}
+
+/**
  * Validate and return the candidate associated with the isolated applicant cookie.
  *
  * @return array<string, mixed>|null
@@ -592,6 +710,22 @@ function recruitment_get_current_applicant(): ?array {
             recruitment_clear_applicant_session_cookie();
         }
         return null;
+    }
+    $remember = ! empty( $session['remember'] );
+    $expiration = $remember ? 14 * DAY_IN_SECONDS : 2 * HOUR_IN_SECONDS;
+    $now = time();
+    $expires_at = absint( $session['expires_at'] ?? 0 );
+    if ( $expires_at <= $now + HOUR_IN_SECONDS ) {
+        $expires_at = $now + $expiration;
+        $session['remember'] = $remember;
+        $session['expires_at'] = $expires_at;
+        if ( headers_sent() ) {
+            error_log( 'Applicant session lifetime could not be refreshed after response headers were sent.' );
+        } elseif ( ! set_transient( $session_key, $session, $expiration ) ) {
+            error_log( 'Applicant session lifetime could not be refreshed in storage.' );
+        } elseif ( ! recruitment_set_applicant_session_cookie( $token, $expires_at ) ) {
+            error_log( 'Applicant session cookie could not be refreshed.' );
+        }
     }
     $cached_applicant = $result['account'];
     $cached_applicant['session_token'] = $token;
@@ -632,6 +766,23 @@ function recruitment_applicant_psychotest_stage_status( ?string $application_id 
 }
 
 /**
+ * Select the newest ongoing application, falling back to the newest application.
+ *
+ * @param array<int, array<string, mixed>> $applications Applications ordered newest first.
+ * @return array<string, mixed>|null
+ */
+function recruitment_get_default_applicant_application( array $applications ): ?array {
+    foreach ( $applications as $application ) {
+        $status = strtoupper( trim( (string) ( ( $application['final_status'] ?? '' ) ?: ( $application['status'] ?? '' ) ) ) );
+        if ( ! in_array( $status, [ 'DITERIMA', 'ACCEPTED', 'DITOLAK', 'REJECTED' ], true ) ) {
+            return $application;
+        }
+    }
+
+    return $applications[0] ?? null;
+}
+
+/**
  * Start an isolated candidate session without changing WordPress administrator cookies.
  *
  * @param array{id: string} $account
@@ -649,20 +800,20 @@ function recruitment_start_applicant_session( array $account, bool $remember = f
     }
     $expiration = $remember ? 14 * DAY_IN_SECONDS : 2 * HOUR_IN_SECONDS;
     $session_key = 'daw_applicant_session_' . hash( 'sha256', $token );
-    set_transient( $session_key, [ 'login_id' => (string) $account['id'] ], $expiration );
-    $cookie_options = [
-        'expires' => time() + $expiration,
-        'path' => COOKIEPATH ?: '/',
-        'domain' => COOKIE_DOMAIN,
-        'secure' => is_ssl(),
-        'httponly' => true,
-        'samesite' => 'Lax',
-    ];
-    if ( ! setcookie( 'daw_applicant_session', $token, $cookie_options ) ) {
+    $expires_at = time() + $expiration;
+    set_transient(
+        $session_key,
+        [
+            'login_id' => (string) $account['id'],
+            'remember' => $remember,
+            'expires_at' => $expires_at,
+        ],
+        $expiration
+    );
+    if ( ! recruitment_set_applicant_session_cookie( $token, $expires_at ) ) {
         delete_transient( $session_key );
         return false;
     }
-    $_COOKIE['daw_applicant_session'] = $token;
     return true;
 }
 
@@ -781,6 +932,65 @@ function recruitment_is_iq_assessment_complete_for_application( int $candidate_i
     $state = recruitment_get_assessment_state( $candidate_id, 'recruitment_iq_assessment', $application_id );
     return recruitment_assessment_state_matches_candidate( $state, $candidate_id, $application_id )
         && 'complete' === (string) ( $state['status'] ?? '' );
+}
+
+/**
+ * Get completion status for each online assessment tied to one application.
+ *
+ * @return array<string, string>
+ */
+function recruitment_get_online_psychotest_completion_statuses( int $candidate_id, int $application_id ): array {
+    $statuses = [
+        'iq' => 'not_completed',
+        'pauli' => 'not_completed',
+        'disc' => 'not_completed',
+        'papi' => 'not_completed',
+    ];
+    if ( $candidate_id < 1 || $application_id < 1 ) {
+        return $statuses;
+    }
+    if (
+        ! function_exists( 'current_user_can' )
+        || ( ! current_user_can( 'manage_recruitment' ) && ! current_user_can( 'manage_options' ) )
+        || ! function_exists( 'get_option' )
+    ) {
+        return $statuses;
+    }
+
+    $read_state = static function ( string $key ) use ( $candidate_id, $application_id ) {
+        $state = get_option( recruitment_assessment_option_name( $candidate_id, $key, $application_id ), null );
+        if ( null === $state ) {
+            $state = get_option( recruitment_assessment_option_name( $candidate_id, $key ), null );
+        }
+        return $state;
+    };
+
+    $iq_state = $read_state( 'recruitment_iq_assessment' );
+    if (
+        recruitment_assessment_state_matches_candidate( $iq_state, $candidate_id, $application_id )
+        && 'complete' === (string) ( $iq_state['status'] ?? '' )
+    ) {
+        $statuses['iq'] = 'completed';
+    }
+
+    $pauli_state = $read_state( 'recruitment_pauli_assessment' );
+    if (
+        recruitment_assessment_state_matches_candidate( $pauli_state, $candidate_id, $application_id )
+        && 'complete' === (string) ( $pauli_state['status'] ?? '' )
+    ) {
+        $statuses['pauli'] = 'completed';
+    }
+
+    $personality_state = $read_state( 'recruitment_personality_assessment' );
+    if ( recruitment_assessment_state_matches_candidate( $personality_state, $candidate_id, $application_id ) ) {
+        foreach ( [ 'disc', 'papi' ] as $test_key ) {
+            if ( 'complete' === (string) ( $personality_state['tests'][ $test_key ]['status'] ?? '' ) ) {
+                $statuses[ $test_key ] = 'completed';
+            }
+        }
+    }
+
+    return $statuses;
 }
 
 /**
@@ -1384,7 +1594,7 @@ function recruitment_has_approved_vacancy_request( int $post_id ): bool {
 }
 
 /**
- * @return array{headcount: int|null}|null
+ * @return array{headcount: int|null, fields: array<string, mixed>}|null
  */
 function recruitment_get_approved_vacancy_request( int $post_id ): ?array {
     if ( $post_id < 1 || ! function_exists( 'get_users' ) ) {
@@ -1419,6 +1629,7 @@ function recruitment_get_approved_vacancy_request( int $post_id ): ?array {
                 $key = absint( $request['vacancy_id'] ) . ':' . (string) $code;
                 $approved_requests[ $key ] = [
                     'headcount' => is_int( $headcount ) && 1 <= $headcount ? $headcount : null,
+                    'fields' => $fields,
                 ];
             }
         }
@@ -1430,6 +1641,45 @@ function recruitment_get_approved_vacancy_request( int $post_id ): ?array {
 function recruitment_get_vacancy_requested_headcount( int $post_id ): ?int {
     $request = recruitment_get_approved_vacancy_request( $post_id );
     return is_array( $request ) ? $request['headcount'] : null;
+}
+
+function recruitment_get_vacancy_effective_status( int $post_id ): string {
+    if ( $post_id < 1 ) {
+        return 'archived';
+    }
+
+    $vacancy = get_post( $post_id );
+    if ( ! $vacancy || 'daw_vacancy' !== $vacancy->post_type || 'trash' === $vacancy->post_status ) {
+        return 'archived';
+    }
+
+    $status = (string) get_post_meta( $post_id, '_daw_vacancy_status', true );
+    if ( ! in_array( $status, [ 'published', 'draft', 'closed', 'filled', 'archived' ], true ) ) {
+        $status = 'publish' === $vacancy->post_status
+            ? 'published'
+            : ( 'private' === $vacancy->post_status ? 'archived' : 'draft' );
+    }
+
+    $deadline = (string) get_post_meta( $post_id, '_daw_deadline', true );
+    if ( 'published' === $status && '' !== $deadline && $deadline < current_time( 'Y-m-d' ) ) {
+        $status = 'closed';
+    }
+
+    $stored_headcount = filter_var( get_post_meta( $post_id, '_daw_headcount', true ), FILTER_VALIDATE_INT );
+    $requested_headcount = recruitment_get_vacancy_requested_headcount( $post_id );
+    $has_consistent_headcount = recruitment_has_approved_vacancy_request( $post_id )
+        && is_int( $stored_headcount )
+        && 1 <= $stored_headcount
+        && ( ! is_int( $requested_headcount ) || $requested_headcount === $stored_headcount );
+    if ( ! $has_consistent_headcount && in_array( $status, [ 'published', 'closed' ], true ) ) {
+        $status = 'archived';
+    }
+
+    if ( 'archived' !== $status && '1' === (string) get_post_meta( $post_id, '_daw_vacancy_filled', true ) ) {
+        $status = 'filled';
+    }
+
+    return $status;
 }
 
 /**
@@ -1464,7 +1714,7 @@ function recruitment_map_vacancy( $vacancy ): array {
         )
     );
     return [
-        'id' => (string) ( 1000000000000 + (int) $vacancy->ID ),
+        'id' => (string) ( Recruitment_Database::WORDPRESS_VACANCY_ID_OFFSET + (int) $vacancy->ID ),
         'title' => get_the_title( $vacancy ),
         'location' => (string) get_post_meta( $vacancy->ID, '_daw_location', true ),
         'dealer' => (string) get_post_meta( $vacancy->ID, '_daw_dealer', true ),
@@ -1936,7 +2186,6 @@ function recruitment_render_notice_popup( array $notices ): string {
         }
     }
 
-    $is_modal = in_array( $primary_type, [ 'error', 'warning' ], true );
     $type_meta = [
         'error'   => [ 'badge' => 'Terjadi Kesalahan', 'icon' => '!', 'heading' => 'Perhatian — Ada Kesalahan' ],
         'warning' => [ 'badge' => 'Peringatan', 'icon' => '!', 'heading' => 'Peringatan Sistem' ],
@@ -1971,13 +2220,11 @@ function recruitment_render_notice_popup( array $notices ): string {
         $list_html = '<ul class="daw-notice-popup__list">' . $list_html . '</ul>';
     }
 
-    $mode_class = $is_modal ? 'daw-notice-popup--modal' : 'daw-notice-popup--toast';
-    $auto_close = $is_modal ? '0' : '6000';
+    $auto_close = '5000';
+    $role       = in_array( $primary_type, [ 'error', 'warning' ], true ) ? 'alert' : 'status';
+    $aria_live  = 'alert' === $role ? 'assertive' : 'polite';
 
-    $html = '<div class="daw-notice-popup ' . esc_attr( $mode_class ) . ' daw-notice-popup--' . esc_attr( $primary_type ) . '" data-daw-notice-popup data-auto-close="' . esc_attr( $auto_close ) . '" role="' . ( $is_modal ? 'alertdialog' : 'status' ) . '" aria-modal="' . ( $is_modal ? 'true' : 'false' ) . '" aria-live="polite">';
-    if ( $is_modal ) {
-        $html .= '<div class="daw-notice-popup__backdrop" data-daw-notice-close></div>';
-    }
+    $html = '<div class="daw-notice-popup daw-notice-popup--toast daw-notice-popup--' . esc_attr( $primary_type ) . '" data-daw-notice-popup data-auto-close="' . esc_attr( $auto_close ) . '" role="' . esc_attr( $role ) . '" aria-live="' . esc_attr( $aria_live ) . '">';
     $html .= '<div class="daw-notice-popup__card">'
         . '<div class="daw-notice-popup__header">'
         . '<div class="daw-notice-popup__title-wrap">'
@@ -1996,7 +2243,7 @@ function recruitment_render_notice_popup( array $notices ): string {
         . '</div>'
         . '</div>';
 
-    $html .= '<script>(function(){if(window.__dawNoticePopupInit)return;window.__dawNoticePopupInit=true;function closePopup(el){if(!el)return;el.classList.add("is-closing");setTimeout(function(){if(el.parentNode)el.parentNode.removeChild(el);},180);}document.addEventListener("click",function(e){var t=e.target&&e.target.closest?e.target.closest("[data-daw-notice-close]"):null;if(t){closePopup(t.closest("[data-daw-notice-popup]"));}});document.addEventListener("keydown",function(e){if("Escape"===e.key){document.querySelectorAll("[data-daw-notice-popup]").forEach(closePopup);}});document.querySelectorAll("[data-daw-notice-popup]").forEach(function(pop){var ms=parseInt(pop.getAttribute("data-auto-close")||"0",10);if(ms>0){var timer=setTimeout(function(){closePopup(pop);},ms);pop.addEventListener("mouseenter",function(){clearTimeout(timer);});}});})();</script>';
+    $html .= '<script>(function(){if(window.__dawNoticePopupInit)return;window.__dawNoticePopupInit=true;var stack=null;function animateShift(previous){previous.forEach(function(item){if(!item.el.parentNode)return;var rect=item.el.getBoundingClientRect();item.dx=item.rect.left-rect.left;item.dy=item.rect.top-rect.top;if(item.dx||item.dy){item.el.style.transition="none";item.el.style.transform="translate("+item.dx+"px,"+item.dy+"px)";}});if(!previous.length)return;document.body.offsetHeight;window.requestAnimationFrame(function(){previous.forEach(function(item){if(item.dx||item.dy){item.el.style.transition="";item.el.style.transform="";}});});}function closePopup(el){if(!el||!el.parentNode||el.hasAttribute("data-daw-popup-closing"))return;el.setAttribute("data-daw-popup-closing","");window.clearTimeout(el.__dawNoticeTimer);el.classList.add("is-closing");window.setTimeout(function(){if(!el.parentNode)return;var parent=el.parentNode;var previous=Array.prototype.map.call(parent.children,function(item){return item===el?null:{el:item,rect:item.getBoundingClientRect()};}).filter(Boolean);parent.removeChild(el);animateShift(previous);},180);}function processPopups(){if(!document.body)return;if(!stack){stack=document.createElement("div");stack.className="daw-notice-popup-stack";stack.setAttribute("data-daw-notice-stack","");document.body.appendChild(stack);}var popups=document.querySelectorAll("[data-daw-notice-popup]:not([data-daw-popup-ready])");if(!popups.length)return;var previous=Array.prototype.map.call(stack.children,function(el){return {el:el,rect:el.getBoundingClientRect()};});Array.prototype.forEach.call(popups,function(pop){pop.setAttribute("data-daw-popup-ready","");pop.classList.add("is-entering");stack.appendChild(pop);window.setTimeout(function(){pop.classList.remove("is-entering");},260);var ms=parseInt(pop.getAttribute("data-auto-close")||"0",10);if(ms>0)pop.__dawNoticeTimer=window.setTimeout(function(){closePopup(pop);},ms);});animateShift(previous);}function initialize(){processPopups();var observer=new MutationObserver(processPopups);observer.observe(document.body,{childList:true,subtree:true});}document.addEventListener("click",function(e){var target=e.target&&e.target.closest?e.target.closest("[data-daw-notice-close]"):null;if(target)closePopup(target.closest("[data-daw-notice-popup]"));});document.addEventListener("keydown",function(e){if("Escape"===e.key)document.querySelectorAll("[data-daw-notice-popup]").forEach(closePopup);});if("loading"===document.readyState)document.addEventListener("DOMContentLoaded",initialize,{once:true});else initialize();})();</script>';
 
     return $html;
 }

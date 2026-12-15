@@ -156,6 +156,12 @@ class Recruitment_Personality_Assessment {
             $questions[] = $question;
         }
 
+        $validation = $_GET['validation'] ?? '';
+        $validation_notice = is_string( $validation )
+            && 'incomplete' === sanitize_key( wp_unslash( $validation ) )
+                ? 'Masih ada soal yang belum terjawab. Lengkapi semua soal sebelum menyelesaikan tes.'
+                : '';
+
         return [
             'ready' => true,
             'test_key' => $test_key,
@@ -168,6 +174,7 @@ class Recruitment_Personality_Assessment {
             'questions' => $questions,
             'answered_count' => count( $test_state['answers'] ),
             'question_count' => count( $questions ),
+            'validation_notice' => $validation_notice,
             'nonce' => wp_create_nonce( 'recruitment_personality_save_answer' ),
             'complete_nonce' => wp_create_nonce( 'recruitment_personality_complete_' . $test_key ),
             'ajax_url' => admin_url( 'admin-ajax.php' ),
@@ -212,7 +219,7 @@ class Recruitment_Personality_Assessment {
                 wp_die( esc_html__( 'Koneksi Oracle belum tersedia. Silakan coba kembali nanti.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
             }
             if ( ! $this->has_valid_catalog( $catalog ) ) {
-                wp_die( esc_html__( 'Bank soal DISC dan PAPI Kostick belum tersedia atau belum lengkap. Silakan hubungi tim HR.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
+                wp_die( esc_html__( 'Bank soal DISC belum tersedia atau belum lengkap. Silakan hubungi tim HR.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
             }
             $state = [
                 'version' => 1,
@@ -222,10 +229,10 @@ class Recruitment_Personality_Assessment {
                 'tests' => [],
             ];
             foreach ( [ 'disc', 'papi' ] as $key ) {
-                $test = $catalog[ $key ];
-                $question_order = array_map( 'intval', array_column( $test['questions'], 'id' ) );
+                $test = $catalog[ $key ] ?? [];
+                $question_order = array_map( 'intval', array_column( (array) ( $test['questions'] ?? [] ), 'id' ) );
                 $state['tests'][ $key ] = [
-                    'id' => (int) $test['ID'],
+                    'id' => absint( $test['ID'] ?? 0 ),
                     'status' => 'disc' === $key ? 'available' : 'locked',
                     'started_at' => 0,
                     'question_order' => $question_order,
@@ -258,18 +265,20 @@ class Recruitment_Personality_Assessment {
                 wp_die( esc_html__( 'Koneksi Oracle belum tersedia. Silakan coba kembali nanti.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
             }
             $latest_test = $catalog[ $test_key ] ?? null;
+            $minimum_question_count = self::MINIMUM_QUESTION_COUNTS[ $test_key ];
             if ( ! is_array( $latest_test )
-                || (int) $latest_test['ID'] !== (int) ( $test_state['id'] ?? 0 )
-                || empty( $latest_test['questions'] ) ) {
+                || ( absint( $test_state['id'] ?? 0 ) > 0 && (int) $latest_test['ID'] !== (int) $test_state['id'] )
+                || count( (array) ( $latest_test['questions'] ?? [] ) ) < $minimum_question_count ) {
                 wp_die( esc_html__( 'Bank soal tes kepribadian belum tersedia atau berubah. Silakan hubungi tim HR.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
             }
-            foreach ( $latest_test['questions'] as $question ) {
+            $sliced_questions = array_slice( (array) $latest_test['questions'], 0, $minimum_question_count );
+            foreach ( $sliced_questions as $question ) {
                 if ( self::ITEM_COUNTS[ $test_key ] !== count( (array) ( $question['items'] ?? [] ) ) ) {
                     wp_die( esc_html__( 'Bank soal kepribadian tidak memiliki jumlah pernyataan yang valid. Silakan hubungi tim HR.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
                 }
             }
-            $target_limit = max( 1, absint( $test_settings[ $test_key ]['question_count'] ?? count( $latest_test['questions'] ) ) );
-            $sliced_questions = array_slice( (array) $latest_test['questions'], 0, $target_limit );
+            shuffle( $sliced_questions );
+            $state['tests'][ $test_key ]['id'] = (int) $latest_test['ID'];
             $state['tests'][ $test_key ]['question_order'] = array_map( 'intval', array_column( $sliced_questions, 'id' ) );
             $state['tests'][ $test_key ]['answers'] = [];
             $state['tests'][ $test_key ]['response_ids'] = [];
@@ -298,15 +307,12 @@ class Recruitment_Personality_Assessment {
      * @param array<string, array<string, mixed>> $catalog
      */
     private function has_valid_catalog( array $catalog ): bool {
-        foreach ( [ 'disc', 'papi' ] as $key ) {
-            if ( ! isset( $catalog[ $key ] )
-                || empty( $catalog[ $key ]['questions'] ) ) {
+        if ( ! isset( $catalog['disc'] ) || empty( $catalog['disc']['questions'] ) ) {
+            return false;
+        }
+        foreach ( $catalog['disc']['questions'] as $question ) {
+            if ( self::ITEM_COUNTS['disc'] !== count( (array) ( $question['items'] ?? [] ) ) ) {
                 return false;
-            }
-            foreach ( $catalog[ $key ]['questions'] as $question ) {
-                if ( self::ITEM_COUNTS[ $key ] !== count( (array) ( $question['items'] ?? [] ) ) ) {
-                    return false;
-                }
             }
         }
         return true;
@@ -369,6 +375,18 @@ class Recruitment_Personality_Assessment {
             wp_die( esc_html__( 'Tindakan penyelesaian tes tidak valid.', 'recruitment-plugin' ), '', [ 'response' => 400 ] );
         }
         $state = recruitment_get_assessment_state( $user_id, self::USER_META_KEY );
+        if ( $this->is_valid_state( $state, $candidate_id )
+            && 'complete' === ( $state['tests'][ $test_key ]['status'] ?? '' )
+            && absint( $state['tests'][ $test_key ]['result_id'] ?? 0 ) > 0
+            && '' === ( $state['active_test'] ?? '' ) ) {
+            $redirect_args = [ 'test' => $test_key ];
+            $application_id = absint( $state['application_id'] ?? 0 );
+            if ( $application_id > 0 ) {
+                $redirect_args['application_id'] = $application_id;
+            }
+            wp_safe_redirect( recruitment_get_public_url( 'psych-personality', $redirect_args ) );
+            exit;
+        }
         if ( ! $this->is_valid_state( $state, $candidate_id )
             || 'active' !== ( $state['tests'][ $test_key ]['status'] ?? '' )
             || $test_key !== ( $state['active_test'] ?? '' ) ) {
@@ -384,7 +402,16 @@ class Recruitment_Personality_Assessment {
             $raw_answer = $posted_answers[ $question_id ] ?? $state['tests'][ $test_key ]['answers'][ $question_id ] ?? null;
             $answer = $this->normalize_answer( $test_key, $raw_answer );
             if ( is_wp_error( $answer ) ) {
-                wp_die( esc_html( $answer->get_error_message() ), '', [ 'response' => 400 ] );
+                $redirect_args = [
+                    'test' => $test_key,
+                    'validation' => 'incomplete',
+                ];
+                $application_id = absint( $state['application_id'] ?? 0 );
+                if ( $application_id > 0 ) {
+                    $redirect_args['application_id'] = $application_id;
+                }
+                wp_safe_redirect( recruitment_get_public_url( 'psych-personality', $redirect_args ) );
+                exit;
             }
             $saved_answer = $state['tests'][ $test_key ]['answers'][ $question_id ] ?? null;
             if ( $answer !== $saved_answer ) {

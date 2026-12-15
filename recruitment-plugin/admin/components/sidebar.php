@@ -53,8 +53,7 @@ $root_links = [
 ?>
 <aside class="recruitment-dashboard__sidebar daw-recruitment-sidebar" data-recruitment-sidebar aria-label="Navigasi Recruitment">
     <a class="recruitment-dashboard__brand" href="<?= esc_url( $dashboard_url ) ?>" aria-label="DAW Admin, Dashboard">
-        <span class="recruitment-dashboard__brand-mark" aria-hidden="true">D</span>
-        <span class="recruitment-dashboard__brand-name">DAW Admin</span>
+        <img class="recruitment-dashboard__brand-logo" src="<?= esc_url( recruitment_get_plugin_url( 'assets/images/logo-wisesa.png' ) ) ?>" alt="Logo PT. Daya Adicipta Wisesa">
     </a>
     <div class="recruitment-dashboard__sidebar-user daw-sidebar-user-card" style="border-bottom:1px solid rgba(255,255,255,0.08);padding:10px 12px 12px;">
         <a href="<?= esc_url( admin_url( 'admin.php?page=recruitment-hr-profile' ) ) ?>" class="daw-sidebar-user-link" title="Buka Profil Admin HR" style="display:flex;align-items:center;gap:10px;text-decoration:none;padding:6px 8px;border-radius:8px;transition:background 0.15s ease;">
@@ -139,7 +138,7 @@ $root_links = [
                 <span class="dashicons dashicons-admin-settings" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Pengaturan &amp; Akun</span><span class="dashicons dashicons-arrow-down-alt2 recruitment-dashboard__nav-chevron" aria-hidden="true"></span>
             </button>
             <div class="recruitment-dashboard__nav-group-items" id="recruitment-management-links" data-nav-group-panel <?= $is_management_group_active ? '' : 'hidden' ?>>
-                <a href="<?= esc_url( admin_url( 'admin.php?page=recruitment-user-management' ) ) ?>" class="<?= 'recruitment-user-management' === $current_page ? 'is-active' : '' ?>" <?= 'recruitment-user-management' === $current_page ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label">Akun User</span></a>
+                <a href="<?= esc_url( admin_url( 'admin.php?page=recruitment-user-management' ) ) ?>" class="<?= 'recruitment-user-management' === $current_page ? 'is-active' : '' ?>" <?= 'recruitment-user-management' === $current_page ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label">Akun Admin User</span></a>
                 <a href="<?= esc_url( admin_url( 'admin.php?page=recruitment-hr-profile' ) ) ?>" class="<?= 'recruitment-hr-profile' === $current_page ? 'is-active' : '' ?>" <?= 'recruitment-hr-profile' === $current_page ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label">Profil Admin HR</span></a>
                 <a href="<?= esc_url( recruitment_get_admin_url( 'settings' ) ) ?>" class="<?= 'recruitment-settings' === $current_page ? 'is-active' : '' ?>" <?= 'recruitment-settings' === $current_page ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label">Email Recruitment</span></a>
             </div>

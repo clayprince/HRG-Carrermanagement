@@ -80,6 +80,10 @@ class Recruitment_Plugin {
         add_action( 'template_redirect', [ $pauli_assessment, 'handle_public_request' ], 2 );
         add_action( 'wp_ajax_recruitment_pauli_save_column', [ $pauli_assessment, 'save_column_ajax' ] );
         add_action( 'wp_ajax_nopriv_recruitment_pauli_save_column', [ $pauli_assessment, 'save_column_ajax' ] );
+        add_action( 'wp_ajax_recruitment_pauli_extend_column', [ $pauli_assessment, 'extend_column_ajax' ] );
+        add_action( 'wp_ajax_nopriv_recruitment_pauli_extend_column', [ $pauli_assessment, 'extend_column_ajax' ] );
+        add_action( 'wp_ajax_recruitment_pauli_load_column', [ $pauli_assessment, 'load_column_ajax' ] );
+        add_action( 'wp_ajax_nopriv_recruitment_pauli_load_column', [ $pauli_assessment, 'load_column_ajax' ] );
         $personality_assessment = new Recruitment_Personality_Assessment();
         add_action( 'template_redirect', [ $personality_assessment, 'handle_public_request' ], 2 );
         add_action( 'wp_ajax_recruitment_personality_save_answer', [ $personality_assessment, 'save_answer_ajax' ] );
@@ -858,16 +862,26 @@ class Recruitment_Plugin {
 
         $raw_schedule_id = $_POST['schedule_id'] ?? '';
         $schedule_id = is_scalar( $raw_schedule_id ) ? absint( $raw_schedule_id ) : 0;
+        $raw_reschedule = $_POST['reschedule'] ?? '';
+        $reschedule = is_scalar( $raw_reschedule ) && '1' === sanitize_text_field( wp_unslash( (string) $raw_reschedule ) );
         $result = $database->book_applicant_interview_slot(
             (string) $applicant['id'],
             $application_id,
             $interview_type,
-            $schedule_id
+            $schedule_id,
+            $reschedule
         );
         $notice = ! empty( $result['success'] )
-            ? 'booked'
+            ? ( $reschedule ? 'rescheduled' : 'booked' )
             : (string) ( $result['error'] ?? 'service_unavailable' );
-        wp_safe_redirect( recruitment_get_public_url( 'interview-booking', [ 'application_id' => $application_id, 'booking_result' => sanitize_key( $notice ) ] ) );
+        $redirect_args = [
+            'application_id' => $application_id,
+            'booking_result' => sanitize_key( $notice ),
+        ];
+        if ( $reschedule && empty( $result['success'] ) ) {
+            $redirect_args['change_schedule'] = '1';
+        }
+        wp_safe_redirect( recruitment_get_public_url( 'interview-booking', $redirect_args ) );
         exit;
     }
 
@@ -1050,16 +1064,30 @@ class Recruitment_Plugin {
         $is_hr_admin = function_exists( 'current_user_can' ) && ( current_user_can( 'manage_recruitment' ) || current_user_can( 'manage_options' ) );
         $is_user_dept_only = function_exists( 'current_user_can' ) && current_user_can( 'manage_user_department' ) && ! $is_hr_admin;
 
-        // 1. Skenario HR / Admin melihat dokumen kandidat via candidate_id
-        if ( '' !== $candidate_id && $is_hr_admin ) {
+        // 1. Prefer the application link for HR so overlapping login/profile IDs cannot select another candidate.
+        if ( '' !== $application_id && $is_hr_admin ) {
+            $application_report = ( new Recruitment_Database() )->get_admin_application_profile( $application_id );
+            if (
+                is_array( $application_report )
+                && ( '' === $candidate_id || (string) ( $application_report['application']['candidate_id'] ?? '' ) === $candidate_id )
+            ) {
+                $applicant = [
+                    'profile_details' => $application_report['profile']['profile_details'] ?? [],
+                ];
+            } else {
+                $applicant = null;
+            }
+        }
+        // 2. Legacy HR / Admin links use candidate_id.
+        elseif ( '' !== $candidate_id && $is_hr_admin ) {
             $admin_applicant = ( new Recruitment_Database() )->get_admin_applicant( $candidate_id );
             if ( $admin_applicant ) {
                 $applicant = $admin_applicant;
             }
         }
-        // 2. Skenario User Department (hanya resume lamaran yang ditugaskan)
+        // User Department documents are restricted to the assigned application.
         elseif ( '' !== $application_id && $is_user_dept_only ) {
-            if ( 'resume' !== $document_type ) {
+            if ( ! in_array( $document_type, [ 'resume', 'profile_photo' ], true ) ) {
                 status_header( 403 );
                 exit;
             }
@@ -1076,11 +1104,11 @@ class Recruitment_Plugin {
                 $applicant = null;
             }
         }
-        // 3. Skenario pelamar sendiri melihat dokumen miliknya
+        // Applicants can access their own documents through their authenticated session.
         elseif ( $applicant ) {
-            // $applicant sudah didapatkan dari sesi aktif pelamar
+            // Use the applicant resolved from the authenticated session above.
         }
-        // 4. Skenario HR Admin tanpa candidate_id (misal sedang melihat halaman profil)
+        // HR Admin without candidate_id (for example, an applicant profile preview).
         elseif ( $is_hr_admin ) {
             $applicant = recruitment_get_current_applicant();
         } else {

@@ -43,16 +43,12 @@ $inactive_accounts = count( $accounts ) - $active_accounts;
 $can_create_hr_account = current_user_can( 'manage_recruitment' );
 ?>
 <div class="daw-account-settings">
-    <header class="daw-account-settings__heading">
-        <div>
-            <p class="daw-account-settings__breadcrumb">DAW Admin <span>/</span> Pengelolaan Akun User</p>
-            <h1>Pengelolaan Akun User</h1>
-            <p>Kelola akun HR Admin dan User Department yang tersimpan di Oracle.</p>
-        </div>
+    <?php require recruitment_get_plugin_path( 'admin/components/header.php' ); ?>
+    <div class="daw-account-settings__toolbar">
         <button class="daw-account-settings__add" type="button" data-open-account-dialog <?= $can_create_account || $can_create_hr_account ? '' : 'disabled' ?>>
             <span class="dashicons dashicons-plus-alt2" aria-hidden="true"></span> Tambah Akun
         </button>
-    </header>
+    </div>
 
     <?php if ( isset( $messages[ $notice ] ) ) : ?>
         <div class="daw-account-settings__notice <?= esc_attr( 'error' === $messages[ $notice ][1] ? 'is-error' : '' ) ?>" role="status"><?= esc_html( $messages[ $notice ][0] ) ?></div>
@@ -148,7 +144,7 @@ $can_create_hr_account = current_user_can( 'manage_recruitment' );
             <header>
                 <div>
                     <span class="daw-account-settings__dialog-eyebrow">AKUN PORTAL</span>
-                    <h2 id="daw-account-dialog-title">Tambah Akun User</h2>
+                    <h2 id="daw-account-dialog-title">Tambah Akun</h2>
                 </div>
                 <button type="button" data-close-account-dialog aria-label="Tutup">&times;</button>
             </header>

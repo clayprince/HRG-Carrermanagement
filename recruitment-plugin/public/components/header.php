@@ -1,7 +1,6 @@
 <header class="daw-recruitment__header">
     <a class="daw-recruitment__brand" href="<?= esc_url( recruitment_get_public_url( 'careers' ) ) ?>">
-        <span class="daw-recruitment__logo">D</span>
-        <span>DAW<small>PT. Daya Adicipta Wisesa</small></span>
+        <img class="daw-recruitment__brand-logo" src="<?= esc_url( recruitment_get_plugin_url( 'assets/images/logo-wisesa.png' ) ) ?>" alt="PT. Daya Adicipta Wisesa">
     </a>
     <nav class="daw-recruitment__nav" aria-label="Navigasi utama">
         <a href="#">Beranda</a><a href="#">Tentang Kami</a><a href="#">Produk</a><a href="#">Layanan</a><a href="#">News</a>
@@ -23,6 +22,22 @@
                 'display_name' => 'Aiko Rahayu',
                 'user_email'   => 'aiko.rahayu@email.com',
             ];
+        $header_profile_documents = is_array( $header_candidate['profile_details']['documents'] ?? null )
+            ? $header_candidate['profile_details']['documents']
+            : [];
+        $header_profile_photo = $header_profile_documents['profile_photo'] ?? null;
+        $header_profile_photo_url = is_array( $header_profile_photo ) && ! empty( $header_profile_photo['key'] )
+            ? recruitment_get_public_url(
+                'applicant-file',
+                array_filter(
+                    [
+                        'document'     => 'profile_photo',
+                        'candidate_id' => $header_candidate['id'] ?? '',
+                        'v'            => substr( (string) $header_profile_photo['key'], 0, 8 ),
+                    ]
+                )
+            )
+            : '';
         $header_applicant_name = trim( (string) $header_applicant->display_name );
         $header_name_parts = preg_split( '/\s+/', $header_applicant_name, -1, PREG_SPLIT_NO_EMPTY );
         $header_avatar_initials = '';
@@ -35,13 +50,27 @@
         ?>
         <div class="daw-account-menu" data-account-menu>
             <button class="daw-account-menu__toggle" type="button" data-account-menu-toggle aria-expanded="false" aria-controls="daw-account-menu-panel">
-                <span class="daw-account-menu__avatar" aria-hidden="true"><?= esc_html( $header_avatar_initials ?: 'P' ) ?></span>
+                <span class="daw-account-menu__avatar" aria-hidden="true">
+                    <?php if ( '' !== $header_profile_photo_url ) : ?>
+                        <img class="daw-account-menu__avatar-photo" src="<?= esc_url( $header_profile_photo_url ) ?>" alt="" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';">
+                        <span class="daw-account-menu__avatar-fallback" style="display:none;"><?= esc_html( $header_avatar_initials ?: 'P' ) ?></span>
+                    <?php else : ?>
+                        <?= esc_html( $header_avatar_initials ?: 'P' ) ?>
+                    <?php endif; ?>
+                </span>
                 <span class="daw-account-menu__label"><strong><?= esc_html( $header_applicant_name ) ?></strong><small>Akun Pelamar</small></span>
                 <span class="daw-account-menu__chevron" aria-hidden="true">⌄</span>
             </button>
             <section class="daw-account-menu__panel" id="daw-account-menu-panel" data-account-menu-panel hidden>
                 <div class="daw-account-menu__identity">
-                    <span class="daw-account-menu__avatar daw-account-menu__avatar--dark" aria-hidden="true"><?= esc_html( $header_avatar_initials ?: 'P' ) ?></span>
+                    <span class="daw-account-menu__avatar daw-account-menu__avatar--dark" aria-hidden="true">
+                        <?php if ( '' !== $header_profile_photo_url ) : ?>
+                            <img class="daw-account-menu__avatar-photo" src="<?= esc_url( $header_profile_photo_url ) ?>" alt="" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';">
+                            <span class="daw-account-menu__avatar-fallback" style="display:none;"><?= esc_html( $header_avatar_initials ?: 'P' ) ?></span>
+                        <?php else : ?>
+                            <?= esc_html( $header_avatar_initials ?: 'P' ) ?>
+                        <?php endif; ?>
+                    </span>
                     <span><strong><?= esc_html( $header_applicant_name ) ?></strong><small><?= esc_html( $header_applicant->user_email ) ?></small><b>Akun Pelamar</b></span>
                 </div>
                 <nav aria-label="Menu akun pelamar">
