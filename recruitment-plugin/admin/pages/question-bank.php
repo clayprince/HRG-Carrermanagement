@@ -851,9 +851,9 @@ Saya tidak suka uring-uringan.</pre>
                                 data-answer="<?= esc_attr( (string) ( $question['answer'] ?? '' ) ) ?>"
                                 data-explanation="<?= esc_attr( (string) ( $question['explanation'] ?? '' ) ) ?>"
                                 data-status="<?= esc_attr( $is_active ? 'Aktif' : 'Nonaktif' ) ?>"
+                                aria-label="Pratinjau soal"
                                 title="Lihat pratinjau lengkap soal ini"
-                                style="margin-right:4px;"
-                            >👁️ Pratinjau</button>
+                            ><span aria-hidden="true">👁️</span></button>
 
                             <!-- 2. Edit -->
                             <button
@@ -872,28 +872,24 @@ Saya tidak suka uring-uringan.</pre>
                                 data-choices="<?= esc_attr( implode( "\n", $choices_list ) ) ?>"
                                 data-choice-images="<?= esc_attr( wp_json_encode( $choice_images ) ) ?>"
                                 data-answer="<?= esc_attr( (string) ( $question['answer'] ?? '' ) ) ?>"
+                                aria-label="Edit soal"
                                 title="Edit pertanyaan, gambar, dan pilihan"
-                                style="margin-right:4px;"
-                            >✏️ Edit</button>
+                            ><span aria-hidden="true">✏️</span></button>
 
                             <!-- 3. Toggle Status -->
-                            <form method="post" style="display:inline-block;margin-right:4px;">
+                            <form method="post">
                                 <?php wp_nonce_field( 'recruitment_question_bank' ); ?>
                                 <input type="hidden" name="question_bank_action" value="toggle_question_status">
                                 <input type="hidden" name="question_id" value="<?= esc_attr( (string) $question_id ) ?>">
-                                <button type="submit" class="button button-small" style="<?= $is_active ? 'color:#64748b;' : 'color:#059669;font-weight:600;' ?>" title="<?= $is_active ? 'Klik untuk menonaktifkan soal' : 'Klik untuk mengaktifkan soal' ?>">
-                                    <?= $is_active ? '⚡ Nonaktifkan' : '⚡ Aktifkan' ?>
-                                </button>
+                                <button type="submit" class="button button-small" style="<?= $is_active ? 'color:#64748b;' : 'color:#059669;font-weight:600;' ?>" aria-label="<?= $is_active ? 'Nonaktifkan soal' : 'Aktifkan soal' ?>" title="<?= $is_active ? 'Klik untuk menonaktifkan soal' : 'Klik untuk mengaktifkan soal' ?>"><span aria-hidden="true">⚡</span></button>
                             </form>
 
                             <!-- 4. Hapus -->
-                            <form method="post" style="display:inline-block;" onsubmit="return confirm('Apakah Anda yakin ingin menghapus soal ini dari Bank Soal? Tindakan ini tidak dapat dibatalkan.');">
+                            <form method="post" onsubmit="return confirm('Apakah Anda yakin ingin menghapus soal ini dari Bank Soal? Tindakan ini tidak dapat dibatalkan.');">
                                 <?php wp_nonce_field( 'recruitment_question_bank' ); ?>
                                 <input type="hidden" name="question_bank_action" value="delete_question">
                                 <input type="hidden" name="question_id" value="<?= esc_attr( (string) $question_id ) ?>">
-                                <button type="submit" class="button button-small" style="color:#ef4444;" title="Hapus soal ini secara permanen">
-                                    🗑️ Hapus
-                                </button>
+                                <button type="submit" class="button button-small" style="color:#ef4444;" aria-label="Hapus soal" title="Hapus soal ini secara permanen"><span aria-hidden="true">🗑️</span></button>
                             </form>
                         </td>
                     </tr>

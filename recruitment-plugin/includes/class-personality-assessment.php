@@ -8,7 +8,7 @@ class Recruitment_Personality_Assessment {
     private const USER_META_KEY = 'recruitment_personality_assessment';
     private const IQ_USER_META_KEY = 'recruitment_iq_assessment';
     private const PAULI_USER_META_KEY = 'recruitment_pauli_assessment';
-    private const REMINDER_MINUTES = [ 'disc' => 20, 'papi' => 30 ];
+    private const DEFAULT_DURATION_MINUTES = [ 'disc' => 10, 'papi' => 10 ];
     private const MINIMUM_QUESTION_COUNTS = [ 'disc' => 24, 'papi' => 90 ];
     private const ITEM_COUNTS = [ 'disc' => 4, 'papi' => 2 ];
 
@@ -79,6 +79,10 @@ class Recruitment_Personality_Assessment {
             || $test_key !== ( $state['active_test'] ?? '' ) ) {
             wp_send_json_error( [ 'message' => 'Sesi tes kepribadian tidak aktif.' ], 409 );
         }
+        $deadline = $this->get_test_deadline( $test_key, $state['tests'][ $test_key ] );
+        if ( $deadline > 0 && time() >= $deadline ) {
+            wp_send_json_error( [ 'message' => 'Waktu tes habis. Jawaban yang sudah tersimpan akan dikumpulkan.' ], 409 );
+        }
 
         $question_id = absint( wp_unslash( $_POST['question_id'] ?? 0 ) );
         $question_ids = array_map( 'absint', (array) ( $state['tests'][ $test_key ]['question_order'] ?? [] ) );
@@ -126,6 +130,13 @@ class Recruitment_Personality_Assessment {
         if ( 'active' !== ( $test_state['status'] ?? '' ) || $test_key !== ( $state['active_test'] ?? '' ) ) {
             return [ 'ready' => false, 'test_key' => $test_key ];
         }
+        $duration_minutes = $this->get_test_duration_minutes( $test_key, $test_state );
+        $deadline = $this->get_test_deadline( $test_key, $test_state );
+        if ( $deadline > 0 && empty( $test_state['deadline'] ) ) {
+            $state['tests'][ $test_key ]['duration_minutes'] = $duration_minutes;
+            $state['tests'][ $test_key ]['deadline'] = $deadline;
+            recruitment_update_assessment_state( $user_id, self::USER_META_KEY, $state );
+        }
 
         $catalog = $this->database->get_personality_assessments( false, true );
         if ( $this->database->has_error() ) {
@@ -161,15 +172,19 @@ class Recruitment_Personality_Assessment {
             && 'incomplete' === sanitize_key( wp_unslash( $validation ) )
                 ? 'Masih ada soal yang belum terjawab. Lengkapi semua soal sebelum menyelesaikan tes.'
                 : '';
+        if ( $deadline > 0 && time() >= $deadline && count( $test_state['answers'] ?? [] ) < count( $questions ) ) {
+            $validation_notice = 'Waktu tes habis. Jawaban yang belum tersimpan dihitung sebagai tidak dijawab.';
+        }
 
         return [
             'ready' => true,
             'test_key' => $test_key,
             'title' => 'disc' === $test_key ? 'DISC' : 'PAPI Kostick',
-            'duration' => self::REMINDER_MINUTES[ $test_key ],
+            'duration' => $duration_minutes,
             'started_at' => absint( $test_state['started_at'] ),
+            'deadline' => $deadline,
             'instructions' => 'disc' === $test_key
-                ? 'Setiap nomor berisi empat pernyataan. Pilih tepat satu yang paling menggambarkan dan satu yang paling tidak menggambarkan diri Anda; kedua pilihan harus berbeda.'
+                ? ''
                 : sprintf( 'Terdapat %d pasangan pernyataan. Pilih satu pernyataan yang paling mencerminkan diri Anda pada setiap pasangan dan jawab seluruh nomor.', count( $questions ) ),
             'questions' => $questions,
             'answered_count' => count( $test_state['answers'] ),
@@ -283,13 +298,51 @@ class Recruitment_Personality_Assessment {
             $state['tests'][ $test_key ]['answers'] = [];
             $state['tests'][ $test_key ]['response_ids'] = [];
             $state['tests'][ $test_key ]['result_id'] = 0;
+            $state['tests'][ $test_key ]['started_at'] = 0;
+            $state['tests'][ $test_key ]['duration_minutes'] = 0;
+            $state['tests'][ $test_key ]['deadline'] = 0;
         }
         $state['active_test'] = $test_key;
         $state['tests'][ $test_key ]['status'] = 'active';
+        $duration_minutes = $this->get_test_duration_minutes( $test_key, $state['tests'][ $test_key ] );
         if ( empty( $state['tests'][ $test_key ]['started_at'] ) ) {
             $state['tests'][ $test_key ]['started_at'] = time();
         }
+        $state['tests'][ $test_key ]['duration_minutes'] = $duration_minutes;
+        if ( empty( $state['tests'][ $test_key ]['deadline'] ) ) {
+            $state['tests'][ $test_key ]['deadline'] =
+                absint( $state['tests'][ $test_key ]['started_at'] ) + ( $duration_minutes * 60 );
+        }
         recruitment_update_assessment_state( $user_id, self::USER_META_KEY, $state );
+    }
+
+    /**
+     * @param array<string, mixed> $test_state
+     */
+    private function get_test_duration_minutes( string $test_key, array $test_state ): int {
+        $stored_duration = absint( $test_state['duration_minutes'] ?? 0 );
+        if ( $stored_duration > 0 ) {
+            return $stored_duration;
+        }
+        $settings = (array) get_option( 'recruitment_psychotest_tests', [] );
+        return max(
+            1,
+            absint( $settings[ $test_key ]['duration'] ?? self::DEFAULT_DURATION_MINUTES[ $test_key ] )
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $test_state
+     */
+    private function get_test_deadline( string $test_key, array $test_state ): int {
+        $deadline = absint( $test_state['deadline'] ?? 0 );
+        if ( $deadline > 0 ) {
+            return $deadline;
+        }
+        $started_at = absint( $test_state['started_at'] ?? 0 );
+        return $started_at > 0
+            ? $started_at + ( $this->get_test_duration_minutes( $test_key, $test_state ) * 60 )
+            : 0;
     }
 
     private function assert_previous_assessments_complete( int $user_id, int $candidate_id ): void {
@@ -397,11 +450,22 @@ class Recruitment_Personality_Assessment {
         if ( ! is_array( $posted_answers ) ) {
             wp_die( esc_html__( 'Jawaban tes tidak valid.', 'recruitment-plugin' ), '', [ 'response' => 400 ] );
         }
+        $deadline = $this->get_test_deadline( $test_key, $state['tests'][ $test_key ] );
+        $deadline_expired = $deadline > 0 && time() >= $deadline;
         foreach ( $state['tests'][ $test_key ]['question_order'] as $question_id ) {
             $question_id = absint( $question_id );
-            $raw_answer = $posted_answers[ $question_id ] ?? $state['tests'][ $test_key ]['answers'][ $question_id ] ?? null;
+            $saved_answer = $state['tests'][ $test_key ]['answers'][ $question_id ] ?? null;
+            if ( $deadline_expired && null === $saved_answer ) {
+                continue;
+            }
+            $raw_answer = $deadline_expired
+                ? $saved_answer
+                : ( $posted_answers[ $question_id ] ?? $saved_answer );
             $answer = $this->normalize_answer( $test_key, $raw_answer );
             if ( is_wp_error( $answer ) ) {
+                if ( $deadline_expired ) {
+                    continue;
+                }
                 $redirect_args = [
                     'test' => $test_key,
                     'validation' => 'incomplete',
@@ -413,7 +477,6 @@ class Recruitment_Personality_Assessment {
                 wp_safe_redirect( recruitment_get_public_url( 'psych-personality', $redirect_args ) );
                 exit;
             }
-            $saved_answer = $state['tests'][ $test_key ]['answers'][ $question_id ] ?? null;
             if ( $answer !== $saved_answer ) {
                 $saved = $this->save_answer( $state, $test_key, $question_id, $answer );
                 if ( empty( $saved['success'] ) ) {
@@ -423,7 +486,8 @@ class Recruitment_Personality_Assessment {
             }
         }
 
-        if ( count( $state['tests'][ $test_key ]['question_order'] ?? [] ) !== count( $state['tests'][ $test_key ]['response_ids'] ?? [] ) ) {
+        if ( ! $deadline_expired
+            && count( $state['tests'][ $test_key ]['question_order'] ?? [] ) !== count( $state['tests'][ $test_key ]['response_ids'] ?? [] ) ) {
             wp_die( esc_html__( 'Semua soal harus tersimpan sebelum tes dapat diselesaikan.', 'recruitment-plugin' ), '', [ 'response' => 409 ] );
         }
         $result = $this->database->complete_personality_assessment(

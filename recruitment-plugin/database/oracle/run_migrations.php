@@ -53,6 +53,7 @@ class OracleMigrationRunner {
         '025_interview_evaluation_form.sql',
         '026_hr_interview_drafts.sql',
         '027_user_interview_round_history.sql',
+        '028_hr_user_interview_routing.sql',
     ];
 
     private string $migrationsDir;

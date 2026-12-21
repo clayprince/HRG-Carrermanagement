@@ -51,6 +51,8 @@ $email_notices = [
 	'decision_missing' => 'Keputusan akhir belum tersimpan sebagai keputusan yang valid.',
 	'decision_ineligible' => 'Email keputusan hanya dapat dikirim setelah kandidat lolos wawancara HR dan menyelesaikan wawancara User.',
 	'invalid_recipient' => 'Alamat email pelamar tidak valid. Perbarui alamat email sebelum mengirim.',
+	'recipient_update_failed' => 'Alamat email tidak berhasil diperbarui di profil pelamar. Email belum dikirim.',
+	'empty_fields' => 'Subjek dan isi email wajib diisi.',
 	'final_event_missing' => 'Riwayat keputusan akhir belum tersedia atau tidak cocok dengan keputusan tersimpan.',
 	'stale_preview' => 'Pratinjau sudah kedaluwarsa karena data keputusan berubah. Muat ulang sebelum mengirim.',
 	'sending' => 'Pengiriman untuk lamaran ini sedang diproses. Tunggu sebentar sebelum mencoba lagi.',
@@ -240,6 +242,37 @@ if ( $selected_candidate && 'Menunggu Keputusan' !== $selected_candidate['decisi
 		$selected_final_event_key = recruitment_application_result_event_key( $selected_latest_event );
 	}
 }
+$prepared_final_email_templates = [];
+$selected_final_template_id = 'Diterima' === ( $selected_candidate['decision'] ?? '' )
+	? 'pengumuman_diterima'
+	: 'pengumuman_ditolak';
+$selected_email_content = null;
+if ( $selected_candidate ) {
+	$final_email_vars = [
+		'nama' => $selected_candidate['name'],
+		'posisi' => $selected_candidate['position'],
+		'dealer' => $selected_candidate['dealer'],
+		'tahap' => 'Final Decision',
+		'tanggal' => wp_date( 'j F Y' ),
+	];
+	foreach ( recruitment_get_email_templates() as $template_id => $template ) {
+		$prepared_final_email_templates[ $template_id ] = [
+			'id' => (string) ( $template['id'] ?? $template_id ),
+			'title' => (string) ( $template['title'] ?? $template_id ),
+			'category' => (string) ( $template['category'] ?? '' ),
+			'subject' => recruitment_replace_template_placeholders( (string) ( $template['subject'] ?? '' ), $final_email_vars ),
+			'body' => recruitment_replace_template_placeholders( (string) ( $template['body'] ?? '' ), $final_email_vars ),
+		];
+	}
+	$selected_template = $prepared_final_email_templates[ $selected_final_template_id ] ?? [];
+	$selected_email_content = recruitment_build_final_decision_email(
+		$selected_candidate['name'],
+		$selected_candidate['position'],
+		$selected_candidate['decision'],
+		(string) ( $selected_template['subject'] ?? '' ),
+		(string) ( $selected_template['body'] ?? '' )
+	);
+}
 
 $analytics_filters = [ 'batch', 'year', 'dealer', 'department', 'position', 'period' ];
 $filtered_analytics = [];
@@ -379,8 +412,6 @@ $filter_form = static function ( string $tab, array $fields, string $search_plac
 										<button class="button button-small" type="submit" name="decision" value="accept">Diterima</button>
 										<button class="button button-small daw-fd-reject-button" type="submit" name="decision" value="reject">Tidak Diterima</button>
 									</form>
-								<?php else : ?>
-									<span class="daw-fd-muted-link">Keputusan tersimpan</span>
 								<?php endif; ?>
 							</div></td>
 						</tr>
@@ -402,33 +433,174 @@ $filter_form = static function ( string $tab, array $fields, string $search_plac
 		<?php $filter_form( 'email', [ 'batch' => 'Batch', 'position' => 'Posisi', 'dealer' => 'Dealer', 'decision' => 'Keputusan Akhir', 'email_status' => 'Status Email' ], 'Nama / kode...' ); ?>
 
 		<?php if ( $selected_candidate && 'email' === $section ) : ?>
-			<section class="daw-fd-mail-preview">
-				<div><p class="daw-fd-eyebrow">Pratinjau Email</p><h2><?= esc_html( $selected_candidate['name'] ) ?></h2><p>Kepada: <?= esc_html( $selected_candidate['email'] ) ?></p></div>
-				<p><strong>Subjek:</strong> Hasil Akhir Rekrutmen - <?= esc_html( $selected_candidate['position'] ) ?></p>
-				<p>Halo <?= esc_html( $selected_candidate['name'] ) ?>, kami informasikan hasil akhir proses rekrutmen untuk posisi <strong><?= esc_html( $selected_candidate['position'] ) ?></strong>.</p>
-				<p>Keputusan akhir: <strong><?= esc_html( $selected_candidate['decision'] ) ?></strong>.</p>
-				<?php if ( 'Gagal' === $selected_candidate['email_status'] ) : ?><p class="daw-fd-notice" role="status">Pengiriman terakhir gagal. Periksa konfigurasi email lalu coba kirim ulang.</p><?php elseif ( 'Terkirim' === $selected_candidate['email_status'] && '' !== $selected_candidate['email_error'] ) : ?><p class="daw-fd-notice" role="status">Email sebelumnya sudah terkirim, tetapi percobaan kirim ulang gagal. Hasil tracking tetap tersedia.</p><?php elseif ( 'Perlu Verifikasi' === $selected_candidate['email_status'] ) : ?><p class="daw-fd-notice" role="status">Status percobaan sebelumnya belum terverifikasi. Pastikan email belum diterima pelamar sebelum mencoba ulang.</p><?php endif; ?>
-				<div class="daw-fd-actions">
-					<a class="button" href="<?= esc_url( $tab_url( 'email' ) ) ?>">Tutup</a>
-					<?php if ( '' !== $selected_final_event_key && ! empty( $selected_candidate['user_interview_ready'] ) && 'Sedang Dikirim' !== $selected_candidate['email_status'] && is_email( $selected_candidate['email'] ) ) : ?>
-						<form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>">
-							<input type="hidden" name="action" value="daw_send_final_decision_email" />
-							<input type="hidden" name="application_id" value="<?= esc_attr( (string) $selected_candidate['application_id'] ) ?>" />
-							<input type="hidden" name="event_key" value="<?= esc_attr( $selected_final_event_key ) ?>" />
-							<?php wp_nonce_field( 'daw_send_final_decision_email_' . $selected_candidate['application_id'] ); ?>
-							<button class="button button-primary" type="submit"><?= in_array( $selected_candidate['email_status'], [ 'Terkirim', 'Perlu Verifikasi' ], true ) ? 'Kirim Ulang' : 'Kirim Email' ?></button>
-						</form>
-					<?php elseif ( '' === $selected_final_event_key ) : ?>
-						<p class="daw-fd-inline-notice">Riwayat keputusan akhir belum dapat diverifikasi. Email belum bisa dikirim.</p>
-					<?php elseif ( 'Sedang Dikirim' === $selected_candidate['email_status'] ) : ?>
-						<p class="daw-fd-inline-notice">Pengiriman sedang diproses.</p>
-					<?php elseif ( empty( $selected_candidate['user_interview_ready'] ) ) : ?>
-						<p class="daw-fd-inline-notice">Email keputusan hanya tersedia setelah seluruh tahap wawancara selesai.</p>
-					<?php else : ?>
-						<p class="daw-fd-inline-notice">Alamat email pelamar belum valid.</p>
-					<?php endif; ?>
+			<?php
+			$modal_close_url = add_query_arg(
+				array_merge( $page_base_args, [ 'section' => 'email', 'email_page' => $email_page ], $email_page_filter_args ),
+				$page_url
+			);
+			$can_send_final_email = '' !== $selected_final_event_key
+				&& ! empty( $selected_candidate['user_interview_ready'] )
+				&& 'Sedang Dikirim' !== $selected_candidate['email_status']
+				&& is_email( $selected_candidate['email'] );
+			?>
+			<div class="daw-email-confirmation" role="presentation">
+				<section class="daw-email-confirmation__dialog daw-email-confirmation__dialog--final" role="dialog" aria-modal="true" aria-labelledby="daw-final-email-title" tabindex="-1">
+					<div class="daw-email-confirmation__header">
+						<div>
+							<span class="daw-email-confirmation__eyebrow">FINAL DECISION</span>
+							<h2 id="daw-final-email-title">Pratinjau &amp; kirim email</h2>
+							<p>Periksa dan edit email sebelum dikirim kepada <?= esc_html( $selected_candidate['name'] ) ?>.</p>
+						</div>
+						<a class="daw-email-confirmation__close" href="<?= esc_url( $modal_close_url ) ?>" aria-label="Tutup pratinjau email">&times;</a>
+					</div>
+
+					<form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" id="daw-final-email-form">
+						<input type="hidden" name="action" value="daw_send_final_decision_email" />
+						<input type="hidden" name="application_id" value="<?= esc_attr( (string) $selected_candidate['application_id'] ) ?>" />
+						<input type="hidden" name="event_key" value="<?= esc_attr( $selected_final_event_key ) ?>" />
+						<?php wp_nonce_field( 'daw_send_final_decision_email_' . $selected_candidate['application_id'] ); ?>
+
+						<div class="daw-email-confirmation__body">
+							<div class="daw-email-confirmation__recipient">
+								<label for="daw-final-email-recipient">Email Penerima / Tujuan *</label>
+								<input type="email" id="daw-final-email-recipient" name="recipient_email" value="<?= esc_attr( $selected_candidate['email'] ) ?>" required />
+								<small>Alamat email ini akan diperbarui pada profil pelamar jika Anda mengubahnya.</small>
+							</div>
+
+							<div class="daw-email-confirmation__field">
+								<label for="daw-final-email-template">Template Email (dari Email Recruitment)</label>
+								<select id="daw-final-email-template" name="selected_template_id">
+									<?php foreach ( $prepared_final_email_templates as $template_id => $template ) : ?>
+										<option value="<?= esc_attr( (string) $template_id ) ?>" <?= (string) $template_id === $selected_final_template_id ? 'selected' : '' ?>>[<?= esc_html( strtoupper( $template['category'] ) ) ?>] <?= esc_html( $template['title'] ) ?></option>
+									<?php endforeach; ?>
+								</select>
+							</div>
+
+							<div class="daw-email-confirmation__field">
+								<label for="daw-final-email-subject">Subjek Email</label>
+								<input type="text" id="daw-final-email-subject" name="email_subject" value="<?= esc_attr( $selected_email_content['subject'] ) ?>" required />
+							</div>
+
+							<div class="daw-email-confirmation__field">
+								<label for="daw-final-email-body">Isi Pesan Email</label>
+								<textarea id="daw-final-email-body" name="email_body" rows="6" required><?= esc_textarea( $selected_email_content['body'] ) ?></textarea>
+							</div>
+
+							<div class="daw-email-confirmation__preview-wrap">
+								<span>Pratinjau Tampilan Email:</span>
+								<iframe id="daw-final-email-preview" class="daw-email-confirmation__preview" title="Pratinjau email keputusan akhir" sandbox="" srcdoc="<?= esc_attr( $selected_email_content['html'] ) ?>"></iframe>
+							</div>
+
+							<?php if ( 'Gagal' === $selected_candidate['email_status'] ) : ?><p class="daw-fd-notice" role="status">Pengiriman terakhir gagal. Periksa konfigurasi email lalu coba kirim ulang.</p><?php elseif ( 'Terkirim' === $selected_candidate['email_status'] && '' !== $selected_candidate['email_error'] ) : ?><p class="daw-fd-notice" role="status">Email sebelumnya sudah terkirim, tetapi percobaan kirim ulang gagal. Hasil tracking tetap tersedia.</p><?php elseif ( 'Perlu Verifikasi' === $selected_candidate['email_status'] ) : ?><p class="daw-fd-notice" role="status">Status percobaan sebelumnya belum terverifikasi. Pastikan email belum diterima pelamar sebelum mencoba ulang.</p><?php endif; ?>
+							<?php if ( ! $can_send_final_email ) : ?>
+								<p class="daw-fd-inline-notice"><?= '' === $selected_final_event_key ? 'Riwayat keputusan akhir belum dapat diverifikasi. Email belum bisa dikirim.' : ( 'Sedang Dikirim' === $selected_candidate['email_status'] ? 'Pengiriman sedang diproses.' : ( empty( $selected_candidate['user_interview_ready'] ) ? 'Email keputusan hanya tersedia setelah seluruh tahap wawancara selesai.' : 'Alamat email pelamar belum valid.' ) ) ?></p>
+							<?php endif; ?>
+						</div>
+
+						<div class="daw-email-confirmation__actions">
+							<a class="button daw-email-confirmation__cancel" href="<?= esc_url( $modal_close_url ) ?>">Batal</a>
+							<button type="button" id="daw-final-email-submit" class="button button-primary daw-email-confirmation__approve" data-final-email-confirm-open <?= $can_send_final_email ? '' : 'disabled' ?>><?= in_array( $selected_candidate['email_status'], [ 'Terkirim', 'Perlu Verifikasi' ], true ) ? 'Kirim Ulang' : 'Kirim Email' ?></button>
+						</div>
+					</form>
+				</section>
+			</div>
+
+			<dialog id="daw-final-email-confirmation" class="daw-email-send-confirmation" aria-labelledby="daw-final-email-confirmation-title">
+				<div class="daw-email-confirmation__header">
+					<div>
+						<span class="daw-email-confirmation__eyebrow">KONFIRMASI PENGIRIMAN</span>
+						<h2 id="daw-final-email-confirmation-title">Kirim email keputusan akhir?</h2>
+						<p>Pastikan detail email sudah benar sebelum dikirim.</p>
+					</div>
+					<button type="button" class="daw-email-confirmation__close" data-final-email-confirm-cancel aria-label="Kembali ke edit email">&times;</button>
 				</div>
-			</section>
+				<div class="daw-email-send-confirmation__details">
+					<p><strong>Penerima</strong><span data-final-email-confirm-recipient></span></p>
+					<p><strong>Keputusan</strong><span><?= esc_html( $selected_candidate['decision'] ) ?></span></p>
+					<p><strong>Subjek</strong><span data-final-email-confirm-subject></span></p>
+				</div>
+				<div class="daw-email-confirmation__actions">
+					<button type="button" class="button daw-email-confirmation__cancel" data-final-email-confirm-cancel>Periksa Kembali</button>
+					<button type="button" id="daw-final-email-confirm-submit" class="button button-primary daw-email-confirmation__approve">Ya, Kirim Email</button>
+				</div>
+			</dialog>
+
+			<script>
+			(function() {
+				const templates = <?= wp_json_encode( $prepared_final_email_templates, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) ?>;
+				const select = document.getElementById('daw-final-email-template');
+				const recipientInput = document.getElementById('daw-final-email-recipient');
+				const subjectInput = document.getElementById('daw-final-email-subject');
+				const bodyInput = document.getElementById('daw-final-email-body');
+				const frame = document.getElementById('daw-final-email-preview');
+				const form = document.getElementById('daw-final-email-form');
+				const openConfirmButton = document.querySelector('[data-final-email-confirm-open]');
+				const confirmation = document.getElementById('daw-final-email-confirmation');
+				const confirmRecipient = document.querySelector('[data-final-email-confirm-recipient]');
+				const confirmSubject = document.querySelector('[data-final-email-confirm-subject]');
+				const confirmButtons = document.querySelectorAll('[data-final-email-confirm-cancel]');
+				const confirmSubmitButton = document.getElementById('daw-final-email-confirm-submit');
+				const trackingUrl = <?= wp_json_encode( home_url( '/career/?recruitment_page=applicant-tracking' ) ) ?>;
+				const decisionLabel = <?= wp_json_encode( 'Diterima' === $selected_candidate['decision'] ? 'Diterima' : 'Tidak Diterima' ) ?>;
+
+				function escapeHtml(value) {
+					return String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+				}
+
+				function updatePreview() {
+					if (!frame || !subjectInput || !bodyInput) {
+						return;
+					}
+					const bodyHtml = escapeHtml(bodyInput.value).replace(/\r\n|\r|\n/g, '<br />\n');
+					const badgeHtml = '<div style="margin-bottom:20px;padding:12px 16px;background:#fef2f2;border-left:4px solid #c8102e;border-radius:6px;"><span style="font-size:12px;font-weight:700;color:#c8102e;text-transform:uppercase;letter-spacing:0.5px;">Keputusan Akhir:</span> <strong style="font-size:14px;color:#111827;">' + escapeHtml(decisionLabel) + '</strong></div>';
+					frame.srcdoc = '<!doctype html>\n<html lang="id">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + escapeHtml(subjectInput.value) + '</title></head>\n<body style="margin:0;padding:32px 16px;background:#f3f4f6;color:#111827;font-family:Arial,Helvetica,sans-serif;-webkit-font-smoothing:antialiased;">\n<table role="presentation" style="width:100%;max-width:620px;margin:0 auto;border-collapse:separate;border-spacing:0;background:#fff;border:1px solid #e5e7eb;border-radius:14px;overflow:hidden;box-shadow:0 4px 6px -1px rgba(0,0,0,0.05);">\n<tr><td style="padding:22px 28px;background:#c8102e;color:#fff;"><div style="font-size:18px;font-weight:800;letter-spacing:.04em;display:inline-block;">DAW <span style="color:#fee2e2;font-weight:400;font-size:14px;">| REKRUTMEN</span></div></td></tr>\n<tr><td style="padding:32px 28px 24px;">' + badgeHtml + '<div style="font-size:14px;line-height:1.7;color:#374151;">' + bodyHtml + '</div><div style="margin-top:28px;padding-top:20px;border-top:1px solid #f3f4f6;text-align:center;"><a href="' + escapeHtml(trackingUrl) + '" style="display:inline-block;background:#c8102e;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 28px;border-radius:8px;box-shadow:0 2px 4px rgba(200,16,46,0.25);">Masuk ke Tracking Lamaran</a></div></td></tr>\n<tr><td style="padding:18px 28px;background:#f9fafb;border-top:1px solid #e5e7eb;color:#6b7280;font-size:12px;line-height:1.5;"><strong>PT Daya Adicipta Wisesa</strong><br>Jl. Raya Manado-Bitung KM 9.5, Watutumou II, Kalawat, Minahasa Utara, Sulawesi Utara.<br><span style="color:#9ca3af;font-size:11px;">Email ini dikirim otomatis terkait proses seleksi Anda. Mohon tidak membalas email ini secara langsung.</span></td></tr>\n</table>\n</body>\n</html>';
+				}
+
+				if (select) {
+					select.addEventListener('change', function() {
+						const template = templates[this.value];
+						if (template && subjectInput && bodyInput) {
+							subjectInput.value = template.subject;
+							bodyInput.value = template.body;
+							updatePreview();
+						}
+					});
+				}
+				if (subjectInput) subjectInput.addEventListener('input', updatePreview);
+				if (bodyInput) bodyInput.addEventListener('input', updatePreview);
+				if (openConfirmButton && confirmation && form) {
+					openConfirmButton.addEventListener('click', function() {
+						if (!form.reportValidity()) {
+							return;
+						}
+						if (confirmRecipient && recipientInput) confirmRecipient.textContent = recipientInput.value;
+						if (confirmSubject && subjectInput) confirmSubject.textContent = subjectInput.value;
+						confirmation.showModal();
+					});
+				}
+				confirmButtons.forEach(function(button) {
+					button.addEventListener('click', function() {
+						if (confirmation) confirmation.close();
+					});
+				});
+				if (confirmSubmitButton && confirmation && form) {
+					confirmSubmitButton.addEventListener('click', function() {
+						if (!form.reportValidity()) {
+							return;
+						}
+						confirmation.close();
+						form.requestSubmit();
+					});
+				}
+				if (form && confirmSubmitButton) {
+					form.addEventListener('submit', function() {
+						confirmSubmitButton.disabled = true;
+						confirmSubmitButton.textContent = 'Mengirim email...';
+					});
+				}
+				updatePreview();
+			})();
+			</script>
 		<?php endif; ?>
 
 		<div class="daw-fd-table-card">

@@ -59,7 +59,7 @@
                     <?php endif; ?>
                 </span>
                 <span class="daw-account-menu__label"><strong><?= esc_html( $header_applicant_name ) ?></strong><small>Akun Pelamar</small></span>
-                <span class="daw-account-menu__chevron" aria-hidden="true">⌄</span>
+                <span class="daw-account-menu__menu-icon" aria-hidden="true"></span>
             </button>
             <section class="daw-account-menu__panel" id="daw-account-menu-panel" data-account-menu-panel hidden>
                 <div class="daw-account-menu__identity">

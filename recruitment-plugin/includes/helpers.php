@@ -1579,7 +1579,7 @@ function recruitment_get_public_jobs_result(): array {
             continue;
         }
         $deadline = (string) get_post_meta( $vacancy_post->ID, '_daw_deadline', true );
-        if ( '' !== $deadline && $deadline < current_time( 'Y-m-d' ) ) {
+        if ( ! recruitment_is_valid_vacancy_deadline( $deadline ) ) {
             continue;
         }
         $wordpress_jobs[] = recruitment_map_vacancy( $vacancy_post );
@@ -1593,8 +1593,30 @@ function recruitment_has_approved_vacancy_request( int $post_id ): bool {
     return is_array( $request ) && is_int( $request['headcount'] ) && 1 <= $request['headcount'];
 }
 
+function recruitment_get_pending_department_request_count(): int {
+    if ( ! function_exists( 'get_users' ) ) {
+        return 0;
+    }
+
+    $pending_count = 0;
+    foreach ( get_users( [ 'meta_key' => 'daw_department_job_requests', 'meta_compare' => 'EXISTS', 'fields' => 'all' ] ) as $department_user ) {
+        $requests = get_user_meta( $department_user->ID, 'daw_department_job_requests', true );
+        if ( ! is_array( $requests ) ) {
+            continue;
+        }
+
+        foreach ( $requests as $request ) {
+            if ( is_array( $request ) && in_array( $request['status'] ?? '', [ 'Review HR', 'Menunggu Review HR' ], true ) ) {
+                ++$pending_count;
+            }
+        }
+    }
+
+    return $pending_count;
+}
+
 /**
- * @return array{headcount: int|null, fields: array<string, mixed>}|null
+ * @return array{headcount: int|null, fields: array<string, mixed>, owner_id: int, request_code: string, status: string}|null
  */
 function recruitment_get_approved_vacancy_request( int $post_id ): ?array {
     if ( $post_id < 1 || ! function_exists( 'get_users' ) ) {
@@ -1630,6 +1652,9 @@ function recruitment_get_approved_vacancy_request( int $post_id ): ?array {
                 $approved_requests[ $key ] = [
                     'headcount' => is_int( $headcount ) && 1 <= $headcount ? $headcount : null,
                     'fields' => $fields,
+                    'owner_id' => (int) $department_user->ID,
+                    'request_code' => (string) $code,
+                    'status' => (string) ( $request['status'] ?? '' ),
                 ];
             }
         }
@@ -1661,7 +1686,7 @@ function recruitment_get_vacancy_effective_status( int $post_id ): string {
     }
 
     $deadline = (string) get_post_meta( $post_id, '_daw_deadline', true );
-    if ( 'published' === $status && '' !== $deadline && $deadline < current_time( 'Y-m-d' ) ) {
+    if ( 'published' === $status && ! recruitment_is_valid_vacancy_deadline( $deadline ) ) {
         $status = 'closed';
     }
 
@@ -1680,6 +1705,46 @@ function recruitment_get_vacancy_effective_status( int $post_id ): string {
     }
 
     return $status;
+}
+
+function recruitment_is_valid_vacancy_deadline( string $deadline ): bool {
+    if ( '' === $deadline ) {
+        return false;
+    }
+
+    $valid_date = DateTimeImmutable::createFromFormat( '!Y-m-d', $deadline );
+    $date_errors = DateTimeImmutable::getLastErrors();
+
+    return $valid_date
+        && ( false === $date_errors || ( 0 === $date_errors['warning_count'] && 0 === $date_errors['error_count'] ) )
+        && $valid_date->format( 'Y-m-d' ) === $deadline
+        && $deadline >= current_time( 'Y-m-d' );
+}
+
+function recruitment_get_non_archived_vacancy_count(): int {
+    static $vacancy_count = null;
+    if ( null !== $vacancy_count ) {
+        return $vacancy_count;
+    }
+
+    $vacancy_count = 0;
+    foreach (
+        get_posts(
+            [
+                'post_type' => 'daw_vacancy',
+                'post_status' => [ 'publish', 'draft', 'private' ],
+                'numberposts' => -1,
+                'orderby' => 'date',
+                'order' => 'DESC',
+            ]
+        ) as $vacancy
+    ) {
+        if ( 'archived' !== recruitment_get_vacancy_effective_status( (int) $vacancy->ID ) ) {
+                ++$vacancy_count;
+        }
+    }
+
+        return $vacancy_count;
 }
 
 /**
@@ -2099,12 +2164,12 @@ function recruitment_replace_template_placeholders( string $text, array $vars ):
  * @param string $stage_badge
  * @return string
  */
-function recruitment_build_status_email_html( string $subject, string $body, string $stage_badge = '' ): string {
+function recruitment_build_status_email_html( string $subject, string $body, string $stage_badge = '', string $badge_label = 'Status Lamaran' ): string {
     $body_html = nl2br( esc_html( $body ) );
     $badge_html = '';
     if ( '' !== trim( $stage_badge ) ) {
         $badge_html = '<div style="margin-bottom:20px;padding:12px 16px;background:#fef2f2;border-left:4px solid #c8102e;border-radius:6px;">'
-            . '<span style="font-size:12px;font-weight:700;color:#c8102e;text-transform:uppercase;letter-spacing:0.5px;">Status Lamaran:</span> '
+            . '<span style="font-size:12px;font-weight:700;color:#c8102e;text-transform:uppercase;letter-spacing:0.5px;">' . esc_html( $badge_label ) . ':</span> '
             . '<strong style="font-size:14px;color:#111827;">' . esc_html( $stage_badge ) . '</strong>'
             . '</div>';
     }
@@ -2141,6 +2206,30 @@ function recruitment_build_status_email_html( string $subject, string $body, str
     </table>
 </body>
 </html>';
+}
+
+/**
+ * @return array{subject: string, body: string, html: string}
+ */
+function recruitment_build_final_decision_email( string $name, string $position, string $decision, string $subject = '', string $body = '' ): array {
+    $name = trim( $name ) ?: 'Pelamar';
+    $position = trim( $position ) ?: 'lowongan yang Anda lamar';
+    $normalized_decision = strtoupper( trim( $decision ) );
+    $decision_label = 'DITERIMA' === $normalized_decision
+        ? 'Diterima'
+        : ( 'DITOLAK' === $normalized_decision ? 'Tidak Diterima' : trim( $decision ) );
+    $subject = trim( $subject ) ?: 'Hasil Akhir Rekrutmen - ' . $position;
+    $body = trim( $body ) ?: "Halo {$name},\n\n"
+        . "Kami informasikan hasil akhir proses rekrutmen untuk posisi {$position}.\n\n"
+        . "Keputusan akhir: {$decision_label}.\n\n"
+        . "Terima kasih telah mengikuti proses rekrutmen DAW.\n\n"
+        . "Salam,\nTim Rekrutmen DAW";
+
+    return [
+        'subject' => $subject,
+        'body' => $body,
+        'html' => recruitment_build_status_email_html( $subject, $body, $decision_label, 'Keputusan Akhir' ),
+    ];
 }
 
 /**

@@ -78,6 +78,7 @@ class Recruitment_Plugin {
         add_action( 'wp_ajax_nopriv_recruitment_iq_save_answer', [ $iq_assessment, 'save_answer_ajax' ] );
         $pauli_assessment = new Recruitment_Pauli_Assessment();
         add_action( 'template_redirect', [ $pauli_assessment, 'handle_public_request' ], 2 );
+        add_action( 'admin_post_daw_reset_pauli_assessment', [ $pauli_assessment, 'handle_admin_reset' ] );
         add_action( 'wp_ajax_recruitment_pauli_save_column', [ $pauli_assessment, 'save_column_ajax' ] );
         add_action( 'wp_ajax_nopriv_recruitment_pauli_save_column', [ $pauli_assessment, 'save_column_ajax' ] );
         add_action( 'wp_ajax_recruitment_pauli_extend_column', [ $pauli_assessment, 'extend_column_ajax' ] );
@@ -1658,6 +1659,7 @@ class Recruitment_Plugin {
                 'labels'       => [ 'name' => 'Lowongan', 'singular_name' => 'Lowongan' ],
                 'public'       => true,
                 'show_in_rest' => true,
+                'capabilities' => [ 'create_posts' => 'do_not_allow' ],
                 'supports'     => [ 'title', 'editor', 'excerpt' ],
                 'menu_icon'    => 'dashicons-businessperson',
                 'show_in_menu' => 'recruitment-dashboard',
@@ -1677,7 +1679,12 @@ class Recruitment_Plugin {
         }
 
         $post_id = absint( $postarr['ID'] ?? 0 );
-        if ( ! $post_id || ! recruitment_has_approved_vacancy_request( $post_id ) ) {
+        $deadline = $post_id ? (string) get_post_meta( $post_id, '_daw_deadline', true ) : '';
+        if (
+            ! $post_id
+            || ! recruitment_has_approved_vacancy_request( $post_id )
+            || ! recruitment_is_valid_vacancy_deadline( $deadline )
+        ) {
             $data['post_status'] = 'draft';
             $this->blocked_vacancy_publication = true;
         }
@@ -1686,11 +1693,13 @@ class Recruitment_Plugin {
     }
 
     public function enforce_vacancy_publication_source( int $post_id, WP_Post $post ): void {
-        if ( 'publish' === $post->post_status && ! recruitment_has_approved_vacancy_request( $post_id ) ) {
+        $has_approved_request = recruitment_has_approved_vacancy_request( $post_id );
+        $has_valid_deadline = recruitment_is_valid_vacancy_deadline( (string) get_post_meta( $post_id, '_daw_deadline', true ) );
+        if ( 'publish' === $post->post_status && ( ! $has_approved_request || ! $has_valid_deadline ) ) {
             $this->blocked_vacancy_publication = true;
             $updated = wp_update_post( [ 'ID' => $post_id, 'post_status' => 'draft' ], true );
             if ( is_wp_error( $updated ) || ! $updated ) {
-                $error = is_wp_error( $updated ) ? $updated->get_error_message() : 'WordPress did not demote the unapproved vacancy.';
+                $error = is_wp_error( $updated ) ? $updated->get_error_message() : 'WordPress did not demote the invalid vacancy.';
                 error_log( 'Recruitment vacancy publication was blocked but the post could not be set to draft: ' . $error );
                 return;
             }
@@ -1699,7 +1708,7 @@ class Recruitment_Plugin {
         if (
             'draft' === get_post_status( $post_id )
             && 'published' === (string) get_post_meta( $post_id, '_daw_vacancy_status', true )
-            && ! recruitment_has_approved_vacancy_request( $post_id )
+            && ( ! $has_approved_request || ! $has_valid_deadline )
         ) {
             update_post_meta( $post_id, '_daw_vacancy_status', 'draft' );
         }
@@ -1727,7 +1736,7 @@ class Recruitment_Plugin {
             return;
         }
 
-        echo '<div class="notice notice-error"><p>' . esc_html__( 'Lowongan tidak dipublikasikan karena tidak tertaut ke request FPTK yang disetujui.', 'recruitment-plugin' ) . '</p></div>';
+        echo '<div class="notice notice-error"><p>' . esc_html__( 'Lowongan tidak dipublikasikan. Pastikan lowongan tertaut ke FPTK yang disetujui dan memiliki deadline lamaran yang valid (hari ini atau sesudahnya).', 'recruitment-plugin' ) . '</p></div>';
     }
 
     public function hide_unapproved_vacancy_page(): void {
@@ -1739,7 +1748,7 @@ class Recruitment_Plugin {
         if (
             $post_id
             && (
-                recruitment_has_approved_vacancy_request( $post_id )
+                ( recruitment_has_approved_vacancy_request( $post_id ) && recruitment_is_valid_vacancy_deadline( (string) get_post_meta( $post_id, '_daw_deadline', true ) ) )
                 || ( is_preview() && current_user_can( 'edit_post', $post_id ) )
             )
         ) {

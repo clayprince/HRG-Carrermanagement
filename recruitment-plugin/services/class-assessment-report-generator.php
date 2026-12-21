@@ -185,10 +185,26 @@ class Recruitment_Assessment_Report_Generator {
     .page-footer { position: absolute; bottom: 0; left: 0; right: 0; border-top: 1px solid #e2e8f0; padding-top: 6px; font-size: 8.5px; color: #94a3b8; display: table; width: 100%; }
     .page-footer-left { display: table-cell; }
     .page-footer-right { display: table-cell; text-align: right; }
-    .cover-top { margin-top: 20px; margin-bottom: 14px; }
-    .cover-badge { display: inline-block; padding: 4px 10px; background: #fee2e2; color: #991b1b; font-size: 10px; font-weight: bold; border-radius: 4px; text-transform: uppercase; }
-    .cover-main-title { font-size: 26px; font-weight: 800; color: #c8102e; letter-spacing: 0.5px; margin: 8px 0 4px; }
-    .cover-sub-title { font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 16px; }
+    .cover-page { padding-top: 10px; }
+    .cover-brand { display: table; width: 100%; border-bottom: 2px solid #c8102e; padding-bottom: 12px; }
+    .cover-brand-mark { display: table-cell; width: 42px; vertical-align: middle; }
+    .cover-brand-mark span { display: block; width: 32px; height: 32px; background: #c8102e; }
+    .cover-brand-name { display: table-cell; vertical-align: middle; color: #0f172a; font-size: 10px; font-weight: bold; letter-spacing: 0.5px; }
+    .cover-brand-name small { display: block; margin-top: 2px; color: #64748b; font-size: 8px; font-weight: normal; letter-spacing: 0; }
+    .cover-top { margin: 34px 0 24px; }
+    .cover-badge { display: inline-block; padding: 5px 10px; background: #fee2e2; color: #991b1b; font-size: 9px; font-weight: bold; border-radius: 3px; text-transform: uppercase; letter-spacing: 0.6px; }
+    .cover-main-title { font-size: 34px; line-height: 1.05; font-weight: 800; color: #0f172a; letter-spacing: -0.5px; margin: 12px 0 6px; }
+    .cover-sub-title { font-size: 11px; font-weight: 500; color: #64748b; margin: 0; }
+    .cover-info-table { width: 100%; border-collapse: separate; border-spacing: 8px; margin: 0 -8px 16px; table-layout: fixed; }
+    .cover-info-table td { width: 50%; padding: 10px 12px; border: 1px solid #e2e8f0; background: #f8fafc; vertical-align: top; }
+    .cover-info-label { display: block; margin-bottom: 4px; color: #64748b; font-size: 8px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.4px; }
+    .cover-info-value { display: block; color: #0f172a; font-size: 11px; font-weight: bold; }
+    .cover-info-value--recommendation { color: #059669; }
+    .cover-tests { margin-top: 10px; padding: 12px 14px; border-left: 3px solid #c8102e; background: #fff7f7; }
+    .cover-tests-title { display: block; margin-bottom: 8px; color: #334155; font-size: 9px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.4px; }
+    .cover-tests-table { width: 100%; border-collapse: collapse; }
+    .cover-tests-table td { width: 50%; padding: 4px 8px 4px 0; color: #334155; font-size: 9px; vertical-align: top; }
+    .cover-tests-table strong { color: #c8102e; }
     .info-table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
     .info-table th { background: #f8fafc; color: #475569; font-size: 9.5px; font-weight: 600; text-transform: uppercase; padding: 6px 10px; border: 1px solid #e2e8f0; text-align: left; }
     .info-table td { padding: 6px 10px; border: 1px solid #e2e8f0; font-size: 10px; vertical-align: middle; }
@@ -220,69 +236,60 @@ class Recruitment_Assessment_Report_Generator {
     .pauli-matrix-table .pauli-row-label { color: #d00; font-weight: bold; }
     .photo-box { width: 140px; height: 170px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; text-align: center; line-height: 170px; color: #94a3b8; font-size: 11px; overflow: hidden; }
     .photo-box img { max-width: 100%; max-height: 100%; object-fit: cover; }
+    .profile-photo-frame { width: 205px; height: 154px; border: 1px solid #cbd5e1; border-radius: 5px; background: #f1f5f9; text-align: center; line-height: 152px; overflow: hidden; }
+    .profile-photo-frame img { max-width: 100%; max-height: 100%; vertical-align: middle; }
+    .profile-photo-caption { display: block; margin-top: 5px; color: #64748b; font-size: 8px; text-align: center; }
     .callout { padding: 10px 14px; background: #f8fafc; border-left: 3px solid #64748b; margin: 10px 0; font-size: 10px; color: #334155; }
 </style>
 </head>
 <body>
 
 <!-- ==================== HALAMAN 1: COVER ==================== -->
-<div class="page">
-    <div class="cover-top">
-        <span class="cover-badge">Provided By: PT Daya Adicipta Wisesa</span>
-        <h1 class="cover-main-title">Assessment Report</h1>
-        <div class="cover-sub-title">Laporan Komprehensif Hasil Evaluasi Psikotes Peserta</div>
+<div class="page cover-page">
+    <div class="cover-brand">
+        <div class="cover-brand-mark"><span aria-hidden="true"></span></div>
+        <div class="cover-brand-name">
+            PT DAYA ADICIPTA WISESA
+            <small>LAPORAN ASESMEN PSIKOLOGIS</small>
+        </div>
     </div>
 
-    <table class="info-table" style="margin-top: 15px;">
-        <tr>
-            <th style="width: 35%;">Nama Peserta</th>
-            <td style="font-weight: bold; font-size: 12px; color: #0f172a;"><?= $escape( $candidate_name ) ?></td>
-        </tr>
-        <tr>
-            <th>Nama Batch Rekrutmen</th>
-            <td><?= $escape( $batch_name ) ?></td>
-        </tr>
-        <tr>
-            <th>Tanggal Penyelesaian Asesmen</th>
-            <td><?= $escape( $completed_date ) ?></td>
-        </tr>
-        <tr>
-            <th>Jabatan Tujuan</th>
-            <td><strong><?= $escape( $job_title ) ?></strong></td>
-        </tr>
-        <tr>
-            <th>Nomor Lamaran</th>
-            <td><?= $escape( $code ) ?></td>
-        </tr>
-        <tr>
-            <th>Hasil Rekomendasi Asesmen</th>
-            <td>
-                <span style="display:inline-block;padding:4px 12px;background:<?= $rec_color ?>;color:#ffffff;font-weight:bold;font-size:11px;border-radius:4px;">
-                    <?= $escape( $recommendation ) ?> (<?= number_format( $score_total, 1 ) ?>%)
-                </span>
-            </td>
-        </tr>
+    <div class="cover-top">
+        <span class="cover-badge">Laporan Hasil Asesmen</span>
+        <h1 class="cover-main-title">Assessment<br>Report</h1>
+        <div class="cover-sub-title">Ringkasan hasil evaluasi psikotes kandidat</div>
+    </div>
+
+    <table class="cover-info-table">
+        <tbody>
+            <tr>
+                <td><span class="cover-info-label">Nama Peserta</span><span class="cover-info-value"><?= $escape( $candidate_name ) ?></span></td>
+                <td><span class="cover-info-label">Jabatan Tujuan</span><span class="cover-info-value"><?= $escape( $job_title ) ?></span></td>
+            </tr>
+            <tr>
+                <td><span class="cover-info-label">Nama Batch Rekrutmen</span><span class="cover-info-value"><?= $escape( $batch_name ) ?></span></td>
+                <td><span class="cover-info-label">Hasil Rekomendasi</span><span class="cover-info-value cover-info-value--recommendation"><?= $escape( $recommendation ) ?> (<?= number_format( $score_total, 1 ) ?>%)</span></td>
+            </tr>
+            <tr>
+                <td><span class="cover-info-label">Tanggal Penyelesaian</span><span class="cover-info-value"><?= $escape( $completed_date ) ?></span></td>
+                <td><span class="cover-info-label">Nomor Lamaran</span><span class="cover-info-value"><?= $escape( $code ) ?></span></td>
+            </tr>
+        </tbody>
     </table>
 
-    <div style="margin-top: 18px;">
-        <strong style="font-size: 11px; color: #334155; text-transform: uppercase; letter-spacing: 0.5px;">Rangkaian Ujian Yang Diikuti:</strong>
-        <table class="info-table" style="margin-top: 8px;">
-            <tr>
-                <td style="width: 25%; font-weight: bold; color: #c8102e;">1. TIKI / Kognitif</td>
-                <td>Tes Intelegensi Kolektif Indonesia (Berhitung Angka, Gabungan Bagian, Hubungan Kata, Abstraksi Nonverbal)</td>
-            </tr>
-            <tr>
-                <td style="font-weight: bold; color: #c8102e;">2. WPA (DISC)</td>
-                <td>Work Personality Analytics (Dominance, Influence, Steadiness, Compliance — Grafik MOST, LEAST, CHANGE)</td>
-            </tr>
-            <tr>
-                <td style="font-weight: bold; color: #c8102e;">3. WBA (PAPI)</td>
-                <td>Work Behavioural Assessment (PAPI Kostick — 20 Aspek Peran dan Kebutuhan Kerja)</td>
-            </tr>
-            <tr>
-                <td style="font-weight: bold; color: #c8102e;">4. Tes Pauli</td>
-                <td>Tes Kecepatan, Ketelitian, dan Ketahanan Kerja Numerik Acak</td>
-            </tr>
+    <div class="cover-tests">
+        <strong class="cover-tests-title">Rangkaian Ujian yang Diikuti</strong>
+        <table class="cover-tests-table">
+            <tbody>
+                <tr>
+                    <td><strong>01 · TIKI / Kognitif</strong><br>Tes Intelegensi Kolektif Indonesia</td>
+                    <td><strong>02 · WPA (DISC)</strong><br>Work Personality Analytics</td>
+                </tr>
+                <tr>
+                    <td><strong>03 · WBA (PAPI)</strong><br>Work Behavioural Assessment</td>
+                    <td><strong>04 · Tes Pauli</strong><br>Kecepatan, ketelitian, dan ketahanan kerja</td>
+                </tr>
+            </tbody>
         </table>
     </div>
 
@@ -342,15 +349,15 @@ class Recruitment_Assessment_Report_Generator {
 
     <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
         <tr>
-            <td style="width: 160px; vertical-align: top; padding-right: 18px;">
-                <div class="photo-box">
+            <td style="width: 40%; vertical-align: top; padding-right: 18px;">
+                <div class="profile-photo-frame">
                     <?php if ( '' !== $identity_photo_src ) : ?>
                         <img src="<?= $escape( $identity_photo_src ) ?>" alt="Foto Identitas">
                     <?php else : ?>
-                        Foto Identitas / Selfie KTP
+                        <span style="display:inline-block;vertical-align:middle;line-height:1.4;color:#64748b;font-size:9px;">Foto identitas tidak tersedia</span>
                     <?php endif; ?>
                 </div>
-                <small style="display:block;text-align:center;color:#64748b;margin-top:6px;font-size:8.5px;">Verifikasi Identitas Kamera</small>
+                <small class="profile-photo-caption">Foto selfie bersama KTP untuk verifikasi identitas</small>
             </td>
             <td style="vertical-align: top;">
                 <table class="info-table" style="margin: 0;">
@@ -1264,7 +1271,7 @@ class Recruitment_Assessment_Report_Generator {
                     <tr style="text-align: center;">
                         <td class="pauli-row-label"><?= $escape( (string) ( $matrix_row['label'] ?? '' ) ) ?></td>
                         <?php foreach ( (array) ( $matrix_row['values'] ?? [] ) as $value ) : ?>
-                            <td style="padding: 3px 1px;"><?= (int) $value ?></td>
+                            <td style="padding: 3px 1px;"><?= null === $value ? '' : (int) $value ?></td>
                         <?php endforeach; ?>
                     </tr>
                 <?php endforeach; ?>
@@ -1296,12 +1303,12 @@ class Recruitment_Assessment_Report_Generator {
     <div style="margin-bottom: 24px;">
         <strong style="font-size: 11px; color: #0f172a; text-transform: uppercase;">Foto Identitas Peserta (Selfie &amp; KTP):</strong>
         <div style="margin-top: 8px; display: table; width: 100%;">
-            <div style="display: table-cell; width: 40%; vertical-align: top;">
-                <div class="photo-box" style="width: 180px; height: 140px; line-height: 140px;">
+            <div style="display: table-cell; width: 42%; vertical-align: top;">
+                <div class="profile-photo-frame" style="width: 210px; height: 158px; line-height: 156px;">
                     <?php if ( '' !== $identity_photo_src ) : ?>
                         <img src="<?= $escape( $identity_photo_src ) ?>" alt="Selfie Identitas KTP">
                     <?php else : ?>
-                        Foto Identitas Terverifikasi
+                        <span style="display:inline-block;vertical-align:middle;line-height:1.4;color:#64748b;font-size:9px;">Foto identitas tidak tersedia</span>
                     <?php endif; ?>
                 </div>
             </div>

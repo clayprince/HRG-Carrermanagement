@@ -1120,10 +1120,8 @@ class Recruitment_Psychotest_Scoring_Service {
                 ? min( $raw_worked, self::PAULI_GROUP_SIZE - $carry_in )
                 : 0;
             $remaining = $raw_worked - $kurun1;
-            $kurun3 = $remaining > 0
-                ? ( ( $remaining % self::PAULI_GROUP_SIZE ) ?: self::PAULI_GROUP_SIZE )
-                : 0;
-            $kurun2 = $remaining - $kurun3;
+            $kurun2 = intdiv( $remaining, self::PAULI_GROUP_SIZE ) * self::PAULI_GROUP_SIZE;
+            $kurun3 = $remaining - $kurun2;
             $carryover = ( $carry_in + $raw_worked ) % self::PAULI_GROUP_SIZE;
 
             $column_totals[] = [
@@ -1137,7 +1135,7 @@ class Recruitment_Psychotest_Scoring_Service {
                 'correct'  => $correct,
                 'wrong'    => $wrong,
             ];
-            $pauli_matrix[0]['values'][] = $kurun1;
+            $pauli_matrix[0]['values'][] = 0 === $idx ? null : $kurun1;
             $pauli_matrix[1]['values'][] = $kurun2;
             $pauli_matrix[2]['values'][] = $kurun3;
             $pauli_matrix[3]['values'][] = $raw_worked;

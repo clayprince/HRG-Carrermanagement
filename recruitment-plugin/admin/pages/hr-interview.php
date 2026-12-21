@@ -45,6 +45,9 @@ foreach ( $database->get_hr_interview_results() as $application ) {
 		'hr_interview_date' => (string) ( $application['hr_interview_date'] ?? '' ),
 		'hr_interview_notes' => (string) ( $application['hr_interview_notes'] ?? '' ),
 		'hr_department_notes' => (string) ( $application['hr_department_notes'] ?? '' ),
+		'user_interview_mode' => strtoupper( trim( (string) ( $application['user_interview_mode'] ?? 'DEPARTMENT' ) ) ),
+		'user_interview_assignee_id' => absint( $application['user_interview_assignee_id'] ?? 0 ),
+		'assigned_department_id' => (string) ( $application['assigned_department_id'] ?? '' ),
 		'hr_aspect_ratings_json' => (string) ( $application['hr_aspect_ratings_json'] ?? '' ),
 		'hr_psychotest_checklist_json' => (string) ( $application['hr_psychotest_checklist_json'] ?? '' ),
 		'assigned_department' => (string) ( $application['assigned_department'] ?? '' ),
@@ -99,7 +102,10 @@ $department_accounts = array_values(
 	)
 );
 $load_error = $load_error || $database->has_error();
+$hr_accounts = $database->get_active_hr_accounts();
+$load_error = $load_error || $database->has_error();
 $evaluation_schema_available = $database->is_interview_evaluation_schema_available();
+$routing_schema_available = $database->is_hr_user_interview_routing_schema_available();
 
 $application_id = absint( $_GET['application_id'] ?? 0 );
 $selected_candidate = null;
@@ -160,6 +166,9 @@ if ( $selected_candidate && ! $is_hr_result_saved ) {
 
 $latest_note = $history[0] ?? [];
 $notice = sanitize_key( wp_unslash( $_GET['hr_interview'] ?? '' ) );
+$saved_user_interview_mode = isset( $_GET['user_interview_mode'] ) && is_scalar( $_GET['user_interview_mode'] )
+	? strtoupper( sanitize_key( wp_unslash( (string) $_GET['user_interview_mode'] ) ) )
+	: 'DEPARTMENT';
 $notice_error = isset( $_GET['error'] ) && is_scalar( $_GET['error'] )
 	? sanitize_text_field( wp_unslash( (string) $_GET['error'] ) )
 	: 'Keputusan belum tersimpan. Kandidat masih berada di Wawancara HR.';
@@ -245,8 +254,9 @@ $selected_status_filter = [
 	?>
 
 	<main class="daw-user-interview__main">
-		<?php if ( 'saved' === $notice ) : ?><div class="notice notice-success inline"><p>Keputusan tersimpan. Kandidat telah diteruskan ke Wawancara User.</p></div><?php elseif ( 'failed' === $notice ) : ?><div class="notice notice-success inline"><p>Keputusan tersimpan. Kandidat dinyatakan tidak lolos.</p></div><?php elseif ( 'save_error' === $notice ) : ?><div class="notice notice-error inline" role="alert"><p><?= esc_html( $notice_error ) ?></p></div><?php endif; ?>
+		<?php if ( 'saved' === $notice ) : ?><div class="notice notice-success inline"><p>Keputusan tersimpan. Kandidat dirutekan ke Wawancara User <?= 'HR' === $saved_user_interview_mode ? 'Admin HR' : 'User Department' ?>.</p></div><?php elseif ( 'failed' === $notice ) : ?><div class="notice notice-success inline"><p>Keputusan tersimpan. Kandidat dinyatakan tidak lolos.</p></div><?php elseif ( 'save_error' === $notice ) : ?><div class="notice notice-error inline" role="alert"><p><?= esc_html( $notice_error ) ?></p></div><?php endif; ?>
 		<?php if ( ! $is_hr_result_saved && ! $evaluation_schema_available ) : ?><div class="notice notice-warning inline" role="alert"><p>Form penilaian terstruktur belum dapat disimpan. Minta pemilik Oracle meninjau dan menerapkan migrasi 025 terlebih dahulu.</p></div><?php endif; ?>
+		<?php if ( ! $is_hr_result_saved && ! $routing_schema_available ) : ?><div class="notice notice-warning inline" role="alert"><p>Rute Wawancara User belum tersedia. Minta pemilik Oracle meninjau dan menerapkan migrasi 028 terlebih dahulu.</p></div><?php endif; ?>
 		<?php if ( $selected_candidate && ! $is_hr_result_saved && ! $draft_schema_available && ! $draft_schema_error ) : ?><div class="notice notice-warning inline" role="alert"><p>Simpan otomatis catatan belum tersedia. Minta pemilik Oracle meninjau dan menerapkan migrasi 026.</p></div><?php endif; ?>
 		<?php if ( $load_error ) : ?><div class="notice notice-error inline" role="alert"><p>Data wawancara HR, akun tujuan, atau riwayat catatan tidak dapat dimuat dari Oracle. Periksa penerapan migrasi database yang diperlukan.</p></div><?php endif; ?>
 
@@ -297,6 +307,7 @@ $selected_status_filter = [
 										<div><small>Pewawancara</small><strong><?= esc_html( $interviewer_name ?: '—' ) ?></strong></div>
 										<div><small>Tanggal Wawancara</small><strong><?= esc_html( $scheduled_interview_date ) ?></strong></div>
 										<div><small>Departemen Penempatan</small><strong><?= esc_html( (string) ( $selected_candidate['assigned_department'] ?? '' ) ?: '—' ) ?></strong></div>
+										<?php if ( 'LOLOS' === strtoupper( (string) ( $selected_candidate['hr_interview_result'] ?? '' ) ) ) : ?><div><small>Rute Wawancara User</small><strong><?= 'HR' === ( $selected_candidate['user_interview_mode'] ?? '' ) ? 'Admin HR' : 'User Department' ?></strong></div><?php endif; ?>
 									</div>
 								</div>
 								<h3>Penilaian per Aspek</h3>
@@ -319,7 +330,7 @@ $selected_status_filter = [
 								<p><strong>Menunggu Jadwal Wawancara</strong><br>Pelamar belum memesan jadwal wawancara HR. Form penilaian dan keputusan akan tersedia setelah pemesanan dikonfirmasi.</p>
 							</div>
 						<?php else : ?>
-						<form class="daw-hr-interview__form" method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" data-hr-interview-form data-hr-vacancy-department-id="<?= esc_attr( $selected_department_id ) ?>" data-hr-draft-available="<?= $draft_schema_available ? '1' : '0' ?>" data-hr-evaluation-available="<?= $evaluation_schema_available ? '1' : '0' ?>" data-hr-draft-nonce="<?= esc_attr( wp_create_nonce( 'daw_autosave_hr_interview_draft_' . $application_id ) ) ?>">
+						<form class="daw-hr-interview__form" method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" data-hr-interview-form data-hr-vacancy-department-id="<?= esc_attr( $selected_department_id ) ?>" data-hr-draft-available="<?= $draft_schema_available ? '1' : '0' ?>" data-hr-evaluation-available="<?= $evaluation_schema_available ? '1' : '0' ?>" data-hr-routing-available="<?= $routing_schema_available ? '1' : '0' ?>" data-hr-draft-nonce="<?= esc_attr( wp_create_nonce( 'daw_autosave_hr_interview_draft_' . $application_id ) ) ?>">
 							<input type="hidden" name="action" value="daw_save_hr_interview">
 							<input type="hidden" name="application_id" value="<?= esc_attr( (string) $application_id ) ?>">
 							<?php wp_nonce_field( 'daw_save_hr_interview_' . $application_id ); ?>
@@ -389,9 +400,15 @@ $selected_status_filter = [
 							</section>
 
 							<fieldset class="daw-hr-interview__department" data-hr-department-fields hidden disabled>
-								<legend>PENEMPATAN USER DEPARTMENT</legend>
-								<p>Bagian ini hanya tersedia jika keputusan HR adalah ACC / Lolos. Departemen lowongan menjadi tujuan utama; pengalihan ke departemen lain memerlukan alasan.</p>
+								<legend>RUTE WAWANCARA USER</legend>
+								<p>Bagian ini hanya tersedia jika keputusan HR adalah ACC / Lolos. Tentukan departemen tujuan dan pihak yang akan mewawancarai kandidat.</p>
 								<div class="daw-hr-interview__form-grid">
+									<label>Wawancara oleh
+										<select name="user_interview_mode" data-hr-route>
+											<option value="DEPARTMENT">User Department</option>
+											<option value="HR">Admin HR</option>
+										</select>
+									</label>
 									<label>Departemen Lowongan
 										<input type="text" value="<?= esc_attr( '' !== $selected_department ? $selected_department : 'Belum diatur pada lowongan' ) ?>" readonly>
 									</label>
@@ -403,17 +420,20 @@ $selected_status_filter = [
 											<?php endforeach; ?>
 										</select>
 									</label>
-									<label>User Department
+									<label>Pewawancara
 										<select name="department_account_id" data-hr-account>
 											<option value="0">Pilih akun penerima...</option>
 											<?php foreach ( $department_accounts as $account ) : ?>
-												<option value="<?= esc_attr( (string) $account['id'] ) ?>" data-department-id="<?= esc_attr( (string) ( $account['department_id'] ?? '' ) ) ?>" <?= selected( $selected_account_id, (string) $account['id'], false ) ?>><?= esc_html( (string) $account['full_name'] . ' — ' . (string) ( $account['department'] ?: 'Departemen belum diatur' ) ) ?></option>
+												<option value="<?= esc_attr( (string) $account['id'] ) ?>" data-role="DEPARTMENT" data-department-id="<?= esc_attr( (string) ( $account['department_id'] ?? '' ) ) ?>" <?= selected( $selected_account_id, (string) $account['id'], false ) ?>><?= esc_html( (string) $account['full_name'] . ' — ' . (string) ( $account['department'] ?: 'Departemen belum diatur' ) ) ?></option>
 											<?php endforeach; ?>
-											<?php if ( empty( $department_accounts ) ) : ?><option value="" disabled>Tidak ada akun User Department aktif</option><?php endif; ?>
+											<?php foreach ( $hr_accounts as $account ) : ?>
+												<option value="<?= esc_attr( (string) $account['id'] ) ?>" data-role="HR"><?= esc_html( (string) $account['full_name'] . ' — Admin HR' ) ?></option>
+											<?php endforeach; ?>
+											<?php if ( empty( $department_accounts ) && empty( $hr_accounts ) ) : ?><option value="" disabled>Tidak ada akun pewawancara aktif</option><?php endif; ?>
 										</select>
 									</label>
 								</div>
-								<p class="daw-hr-interview__routing-status" data-hr-routing-status role="status">Pilih departemen penempatan dan akun aktif di departemen tersebut.</p>
+								<p class="daw-hr-interview__routing-status" data-hr-routing-status role="status">Pilih rute, departemen tujuan, dan akun pewawancara aktif.</p>
 								<label>Alasan Pengalihan
 									<textarea name="department_notes" data-hr-department-reason rows="2" maxlength="1000" placeholder="Wajib diisi jika departemen penempatan berbeda dari departemen lowongan..."><?= esc_textarea( (string) ( $latest_note['department_notes'] ?? '' ) ) ?></textarea>
 								</label>
@@ -496,6 +516,7 @@ $selected_status_filter = [
 document.querySelectorAll('[data-hr-interview-form]').forEach((form) => {
 	const accountSelect = form.querySelector('[data-hr-account]');
 	const departmentSelect = form.querySelector('[data-hr-department]');
+	const routeSelect = form.querySelector('[data-hr-route]');
 	const reasonInput = form.querySelector('[data-hr-department-reason]');
 	const departmentFields = form.querySelector('[data-hr-department-fields]');
 	const decisionInputs = form.querySelectorAll('input[name="decision"]');
@@ -506,7 +527,8 @@ document.querySelectorAll('[data-hr-interview-form]').forEach((form) => {
 	const draftStatus = form.querySelector('[data-hr-draft-status]');
 	const draftAvailable = '1' === form.dataset.hrDraftAvailable;
 	const evaluationAvailable = '1' === form.dataset.hrEvaluationAvailable;
-	if (!accountSelect || !departmentSelect || !departmentFields || !forwardButton || !intentInput || !notesInput) return;
+	const routingAvailable = '1' === form.dataset.hrRoutingAvailable;
+	if (!accountSelect || !departmentSelect || !routeSelect || !departmentFields || !forwardButton || !intentInput || !notesInput) return;
 
 	let saveTimer = null;
 	let isSavingDraft = false;
@@ -517,44 +539,54 @@ document.querySelectorAll('[data-hr-interview-form]').forEach((form) => {
 		const decision = form.querySelector('input[name="decision"]:checked')?.value || '';
 		const selectedDepartmentId = departmentSelect.value;
 		const vacancyDepartmentId = form.dataset.hrVacancyDepartmentId || '';
+		const route = routeSelect.value;
 		let targetAccountCount = 0;
 		Array.from(accountSelect.options).forEach((option) => {
-			if (option.value === '0' || !option.dataset.departmentId) return;
-			const isInSelectedDepartment = option.dataset.departmentId === selectedDepartmentId;
-			if (isInSelectedDepartment) targetAccountCount += 1;
-			option.hidden = !isInSelectedDepartment;
-			option.disabled = !isInSelectedDepartment;
+			if (option.value === '0') return;
+			const isMatchingRoute = option.dataset.role === route;
+			const isInSelectedDepartment = 'HR' === route || option.dataset.departmentId === selectedDepartmentId;
+			const isAvailable = isMatchingRoute && isInSelectedDepartment;
+			if (isAvailable) targetAccountCount += 1;
+			option.hidden = !isAvailable;
+			option.disabled = !isAvailable;
 		});
-		if (accountSelect.value !== '0' && accountSelect.selectedOptions[0]?.dataset.departmentId !== selectedDepartmentId) {
+		const selectedAccount = accountSelect.selectedOptions[0];
+		if (
+			accountSelect.value !== '0'
+			&& (
+				selectedAccount?.dataset.role !== route
+				|| ( 'DEPARTMENT' === route && selectedAccount?.dataset.departmentId !== selectedDepartmentId )
+			)
+		) {
 			accountSelect.value = '0';
 		}
-		const selectedAccount = accountSelect.selectedOptions[0];
 		const recipientSelected = Boolean(
 			selectedDepartmentId
 			&& selectedDepartmentId !== '0'
 			&& accountSelect.value !== '0'
-			&& selectedAccount?.dataset.departmentId === selectedDepartmentId
+			&& selectedAccount?.dataset.role === route
+			&& ( 'HR' === route || selectedAccount?.dataset.departmentId === selectedDepartmentId )
 		);
 		const hasOverrideReason = selectedDepartmentId === vacancyDepartmentId || Boolean(reasonInput?.value.trim());
 		if (reasonInput) reasonInput.required = 'pass' === decision && selectedDepartmentId !== vacancyDepartmentId;
 		const isPass = 'pass' === decision;
 		departmentFields.hidden = !isPass;
 		departmentFields.disabled = !isPass;
-		forwardButton.disabled = !evaluationAvailable || !decision || (isPass && ( !recipientSelected || !hasOverrideReason ));
+		forwardButton.disabled = !evaluationAvailable || !routingAvailable || !decision || (isPass && ( !recipientSelected || !hasOverrideReason ));
 		if (routingStatus) {
 			routingStatus.textContent = !decision
 				? 'Pilih keputusan HR terlebih dahulu.'
 				: !isPass
-					? 'Keputusan Tidak Lolos tidak memerlukan penempatan User Department.'
+					? 'Keputusan Tidak Lolos tidak memerlukan rute Wawancara User.'
 					: recipientSelected && hasOverrideReason
-						? 'Kandidat akan diteruskan ke User Department setelah keputusan disimpan.'
+						? 'Kandidat akan dirutekan ke ' + ( 'HR' === route ? 'Admin HR' : 'User Department' ) + ' setelah keputusan disimpan.'
 						: !selectedDepartmentId || selectedDepartmentId === '0'
 							? 'Pilih departemen penempatan.'
 							: !hasOverrideReason
 								? 'Isi alasan wajib untuk penempatan yang berbeda dari departemen lowongan.'
 								: targetAccountCount === 0
-									? 'Belum ada akun User Department aktif di departemen penempatan ini.'
-									: 'Pilih akun aktif pada departemen penempatan.';
+									? 'Tidak ada akun aktif untuk rute wawancara yang dipilih.'
+									: 'Pilih akun aktif untuk rute wawancara ini.';
 		}
 	};
 
@@ -619,6 +651,7 @@ document.querySelectorAll('[data-hr-interview-form]').forEach((form) => {
 	}
 
 	departmentSelect.addEventListener('change', updateDecision);
+	routeSelect.addEventListener('change', updateDecision);
 	accountSelect.addEventListener('change', updateDecision);
 	reasonInput?.addEventListener('input', updateDecision);
 	decisionInputs.forEach((input) => input.addEventListener('change', updateDecision));
@@ -626,11 +659,18 @@ document.querySelectorAll('[data-hr-interview-form]').forEach((form) => {
 		const decision = form.querySelector('input[name="decision"]:checked')?.value || '';
 		const selectedDepartmentId = departmentSelect.value;
 		const selectedAccountDepartmentId = accountSelect.selectedOptions[0]?.dataset.departmentId || '';
+		const route = routeSelect.value;
 		const hasOverrideReason = selectedDepartmentId === (form.dataset.hrVacancyDepartmentId || '') || Boolean(reasonInput?.value.trim());
 		if (
 			!decision
 			|| !evaluationAvailable
-			|| ('pass' === decision && (accountSelect.value === '0' || selectedAccountDepartmentId !== selectedDepartmentId || !hasOverrideReason))
+			|| !routingAvailable
+			|| ('pass' === decision && (
+				accountSelect.value === '0'
+				|| accountSelect.selectedOptions[0]?.dataset.role !== route
+				|| ( 'DEPARTMENT' === route && selectedAccountDepartmentId !== selectedDepartmentId )
+				|| !hasOverrideReason
+			))
 		) {
 			event.preventDefault();
 			updateDecision();

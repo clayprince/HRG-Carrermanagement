@@ -221,7 +221,6 @@ class Recruitment_IQ_Assessment {
                 'index' => $index,
                 'count' => count( $state['tests'] ),
                 'deadline_expired' => $deadline_expired,
-                'instructions' => 'Baca setiap soal dengan teliti dan pilih jawaban sesuai petunjuk pada soal. Jawaban disimpan otomatis. Waktu subtes: ' . (int) $test['DURATION'] . ' menit.',
             ],
             'questions' => $questions,
             'validation_notice' => $validation_notice,

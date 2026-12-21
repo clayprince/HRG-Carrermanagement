@@ -9,8 +9,10 @@ $settings_section = sanitize_key( $_GET['section'] ?? 'email' );
 $dashboard_url = recruitment_get_admin_url( 'dashboard' );
 $settings_url = recruitment_get_admin_url( 'settings' );
 $hr_identity = recruitment_get_current_hr_identity();
-$vacancy_view = 'create' === sanitize_key( $_GET['view'] ?? '' ) ? 'create' : ( 'recruitment-applications' === $current_page ? 'requests' : 'list' );
+$vacancy_view = 'recruitment-applications' === $current_page ? 'requests' : 'list';
 $active_candidate_count = ( new Recruitment_Database() )->get_active_application_count();
+$active_vacancy_count = recruitment_get_non_archived_vacancy_count();
+$pending_department_request_count = recruitment_get_pending_department_request_count();
 $stage_url = static function ( string $stage ) use ( $dashboard_url ): string {
     return add_query_arg( 'stage', $stage, $dashboard_url );
 };
@@ -46,7 +48,6 @@ $is_management_group_active = in_array( $current_page, [
 $root_links = [
     [ 'label' => 'Lowongan', 'icon' => 'dashicons-portfolio', 'page' => 'recruitment-vacancies', 'post_type' => 'daw_vacancy', 'url' => recruitment_get_admin_url( 'vacancies' ), 'children' => [
         [ 'label' => 'Semua Lowongan', 'view' => 'list', 'url' => recruitment_get_admin_url( 'vacancies' ) ],
-        [ 'label' => 'Tambah Lowongan', 'view' => 'create', 'url' => add_query_arg( 'view', 'create', recruitment_get_admin_url( 'vacancies' ) ) ],
         [ 'label' => 'Pengajuan Lowongan', 'view' => 'requests', 'url' => recruitment_get_admin_url( 'applications' ) ],
     ] ],
 ];
@@ -103,7 +104,7 @@ $root_links = [
                             $child_is_active = ( $is_active && $vacancy_view === $child['view'] )
                                 || ( 'requests' === $child['view'] && 'recruitment-applications' === $current_page );
                             ?>
-                            <a href="<?= esc_url( $child['url'] ) ?>" class="<?= $child_is_active ? 'is-active' : '' ?>" <?= $child_is_active ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label"><?= esc_html( $child['label'] ) ?></span></a>
+                            <a href="<?= esc_url( $child['url'] ) ?>" class="<?= $child_is_active ? 'is-active' : '' ?>" <?= $child_is_active ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label"><?= esc_html( $child['label'] ) ?></span><?php if ( 'list' === $child['view'] && $active_vacancy_count > 0 ) : ?><span class="recruitment-dashboard__nav-count" aria-label="<?= esc_attr( sprintf( '%d lowongan dalam daftar', $active_vacancy_count ) ) ?>"><?= esc_html( number_format_i18n( $active_vacancy_count ) ) ?></span><?php elseif ( 'requests' === $child['view'] && $pending_department_request_count > 0 ) : ?><span class="recruitment-dashboard__nav-count" aria-label="<?= esc_attr( sprintf( '%d pengajuan menunggu review HR', $pending_department_request_count ) ) ?>"><?= esc_html( number_format_i18n( $pending_department_request_count ) ) ?></span><?php endif; ?></a>
                         <?php endforeach; ?>
                     </div>
                 </div>

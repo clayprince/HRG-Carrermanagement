@@ -134,7 +134,7 @@ $first_available_test = (string) ( $tests[0]['test'] ?? 'iq' );
                 <div class="daw-recruitment__psychotest-header-copy">
                     <span class="daw-recruitment__eyebrow daw-recruitment__eyebrow--red">TES PSIKOLOGI ONLINE</span>
                     <h1>Tes Psikologi</h1>
-                    <p>Kerjakan tes yang diaktifkan oleh HR. Label status pada setiap tes menunjukkan apakah tes sudah selesai, siap dimulai, atau masih menunggu tahap sebelumnya. Tahap Kepribadian terdiri dari DISC dan PAPI Kostick.</p>
+                    <p>Pilih tes yang tersedia untuk memulai.</p>
                 </div>
                 <div class="daw-recruitment__psychotest-counter" aria-label="Progress tes psikologi">
                     <span class="daw-recruitment__muted-small"><?= esc_html( (string) $completed_count ) ?> / <?= esc_html( (string) $test_count ) ?></span>

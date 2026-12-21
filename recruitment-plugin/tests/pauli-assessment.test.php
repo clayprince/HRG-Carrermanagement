@@ -11,6 +11,12 @@ require_once dirname( __DIR__ ) . '/services/class-assessment-report-generator.p
 require_once dirname( __DIR__ ) . '/database/class-database.php';
 require_once dirname( __DIR__ ) . '/includes/class-pauli-assessment.php';
 
+class Recruitment_Pauli_Test_Database extends Recruitment_Database {
+    public function save_pauli_column_response( int $candidate_id, int $test_id, int $question_id, int $response_id, string $answers, array $numbers, int $answer_width = 1, int $period_seconds = 0 ): array {
+        return [ 'success' => true, 'response_id' => $response_id > 0 ? $response_id : 1 ];
+    }
+}
+
 $sample_totals = [ 92, 90, 76, 81, 92, 89, 80, 92, 84, 87, 93, 95, 90, 93, 85, 85, 90, 94, 100, 104 ];
 $columns = [];
 foreach ( $sample_totals as $index => $total ) {
@@ -27,9 +33,9 @@ foreach ( $sample_totals as $index => $total ) {
 
 $evaluation = ( new Recruitment_Psychotest_Scoring_Service() )->evaluate_pauli( $columns );
 $expected_matrix = [
-    [ 0, 8, 18, 42, 11, 19, 30, 0, 8, 24, 37, 44, 49, 9, 16, 31, 46, 6, 12, 12 ],
-    [ 50, 50, 50, 0, 50, 50, 0, 50, 50, 50, 50, 50, 0, 50, 50, 50, 0, 50, 50, 50 ],
-    [ 42, 32, 8, 39, 31, 20, 50, 42, 26, 13, 6, 1, 41, 34, 19, 4, 44, 38, 38, 42 ],
+    [ null, 8, 18, 42, 11, 19, 30, 0, 8, 24, 37, 44, 49, 9, 16, 31, 46, 6, 12, 12 ],
+    [ 50, 50, 50, 0, 50, 50, 50, 50, 50, 50, 50, 50, 0, 50, 50, 50, 0, 50, 50, 50 ],
+    [ 42, 32, 8, 39, 31, 20, 0, 42, 26, 13, 6, 1, 41, 34, 19, 4, 44, 38, 38, 42 ],
     $sample_totals,
 ];
 $actual_matrix = array_map(
@@ -52,6 +58,32 @@ $expected_row_labels = [
 ];
 if ( $expected_row_labels !== array_column( $evaluation['pauli_matrix'], 'label' ) ) {
     throw new RuntimeException( 'Pauli report rows must use the reference Kurun 1–3 and Total labels.' );
+}
+
+$carry_columns = [];
+foreach ( [ 50, 48, 50, 0, 19 ] as $index => $total ) {
+    $carry_columns[] = [
+        'column' => $index + 1,
+        'period_seconds' => 180,
+        'total_answered' => $total,
+        'total_correct' => $total,
+        'total_wrong' => 0,
+        'corrections_known' => true,
+        'corrected_count' => 0,
+    ];
+}
+$carry_evaluation = ( new Recruitment_Psychotest_Scoring_Service() )->evaluate_pauli( $carry_columns );
+$carry_matrix = array_map(
+    static fn ( array $row ): array => $row['values'],
+    $carry_evaluation['pauli_matrix']
+);
+if ( [
+    [ null, 0, 2, 0, 2 ],
+    [ 50, 0, 0, 0, 0 ],
+    [ 0, 48, 48, 0, 17 ],
+    [ 50, 48, 50, 0, 19 ],
+] !== $carry_matrix ) {
+    throw new RuntimeException( 'Pauli matrix must carry pending pairs forward and stack complete groups of 50.' );
 }
 
 $empty_columns = [];
@@ -186,7 +218,7 @@ $workbook_matrix = array_map(
     $workbook_evaluation['pauli_matrix']
 );
 if ( [
-    [ 0, 30, 46, 9, 26, 29, 30, 24, 26, 18, 49, 45, 43, 29, 19, 16, 22, 19, 19, 22 ],
+    [ null, 30, 46, 9, 26, 29, 30, 24, 26, 18, 49, 45, 43, 29, 19, 16, 22, 19, 19, 22 ],
     [ 150, 100, 50, 100, 100, 100, 100, 100, 100, 150, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100 ],
     [ 20, 4, 41, 24, 21, 20, 26, 24, 32, 1, 5, 7, 21, 31, 34, 28, 31, 31, 28, 17 ],
     $workbook_totals,
@@ -217,32 +249,72 @@ $correction_method = new ReflectionMethod( Recruitment_Database::class, 'build_p
 if ( PHP_VERSION_ID < 80100 ) {
     $correction_method->setAccessible( true );
 }
-$initial_state = $correction_method->invoke( null, null, str_repeat( '0', 900 ), 1, 900 );
-if ( true !== $initial_state['corrections_known'] || 0 !== $initial_state['correction_count'] ) {
+$correction_numbers = [ 1, 2, 2, 3, 4 ];
+$initial_answers = '0000';
+$initial_state = $correction_method->invoke( null, null, $initial_answers, $correction_numbers, 1, 4 );
+if (
+    true !== $initial_state['corrections_known']
+    || 2 !== $initial_state['correction_version']
+    || 0 !== $initial_state['correction_count']
+) {
     throw new RuntimeException( 'New Pauli responses must start with known zero corrections.' );
 }
 
 $stored_response = [
-    'answers' => str_repeat( '0', 900 ),
+    'numbers' => $correction_numbers,
+    'answers' => $initial_answers,
+    'correction_version' => 2,
     'corrections_known' => true,
-    'correction_mask' => base64_encode( str_repeat( chr( 0 ), 113 ) ),
+    'correction_mask' => base64_encode( str_repeat( chr( 0 ), 1 ) ),
     'correction_count' => 0,
 ];
-$updated_answers = str_repeat( '0', 900 );
-$updated_answers[0] = '1';
-$updated_answers[9] = '2';
-$updated_state = $correction_method->invoke( null, json_encode( $stored_response ), $updated_answers, 1, 900 );
+$updated_answers = '3400';
+$updated_state = $correction_method->invoke( null, json_encode( $stored_response ), $updated_answers, $correction_numbers, 1, 4 );
 if ( true !== $updated_state['corrections_known'] || 2 !== $updated_state['correction_count'] ) {
-    throw new RuntimeException( 'Changed Pauli answers were not recorded as corrections.' );
+    throw new RuntimeException( 'Only wrong-to-correct Pauli answer changes must count as corrections.' );
 }
 
 $stored_response = array_merge( $stored_response, $updated_state, [ 'answers' => $updated_answers ] );
-$repeated_state = $correction_method->invoke( null, json_encode( $stored_response ), $updated_answers, 1, 900 );
+$repeated_state = $correction_method->invoke( null, json_encode( $stored_response ), $updated_answers, $correction_numbers, 1, 4 );
 if ( 2 !== $repeated_state['correction_count'] ) {
     throw new RuntimeException( 'Repeated saves must not double-count corrected answers.' );
 }
 
-$legacy_state = $correction_method->invoke( null, json_encode( [ 'answers' => str_repeat( '0', 900 ) ] ), $updated_answers, 1, 900 );
+$changed_back_to_wrong = '1400';
+$wrong_again_state = $correction_method->invoke(
+    null,
+    json_encode( $stored_response ),
+    $changed_back_to_wrong,
+    $correction_numbers,
+    1,
+    4
+);
+if ( 2 !== $wrong_again_state['correction_count'] ) {
+    throw new RuntimeException( 'Changing a corrected answer back to wrong must not erase or double-count its correction.' );
+}
+
+$extended_numbers = [ 1, 2, 2, 3, 4, 5, 6 ];
+$extended_answers = '340000';
+$extended_state = $correction_method->invoke(
+    null,
+    json_encode( $stored_response ),
+    $extended_answers,
+    $extended_numbers,
+    1,
+    6
+);
+if ( true !== $extended_state['corrections_known'] || 2 !== $extended_state['correction_count'] ) {
+    throw new RuntimeException( 'Extending a Pauli response must preserve its correction metadata.' );
+}
+
+$legacy_state = $correction_method->invoke(
+    null,
+    json_encode( [ 'answers' => $initial_answers, 'numbers' => $correction_numbers ] ),
+    $updated_answers,
+    $correction_numbers,
+    1,
+    4
+);
 if ( true === $legacy_state['corrections_known'] ) {
     throw new RuntimeException( 'Legacy Pauli correction history must remain unavailable.' );
 }
@@ -250,20 +322,24 @@ if ( true === $legacy_state['corrections_known'] ) {
 $database_answer_validator = new ReflectionMethod( Recruitment_Database::class, 'matches_pauli_answers' );
 $legacy_answer_metrics = new ReflectionMethod( Recruitment_Database::class, 'calculate_legacy_pauli_response_metrics' );
 $assessment_answer_validator = new ReflectionMethod( Recruitment_Pauli_Assessment::class, 'is_valid_answers' );
+$sequential_answer_validator = new ReflectionMethod( Recruitment_Pauli_Assessment::class, 'answers_are_sequential' );
 $legacy_answer_expander = new ReflectionMethod( Recruitment_Pauli_Assessment::class, 'expand_legacy_answers' );
 $number_sequence_generator = new ReflectionMethod( Recruitment_Pauli_Assessment::class, 'generate_number_sequence' );
 $sequence_randomization_inference = new ReflectionMethod( Recruitment_Pauli_Assessment::class, 'infer_sequence_randomization' );
 $column_extension = new ReflectionMethod( Recruitment_Pauli_Assessment::class, 'extend_column' );
+$advance_grid_period = new ReflectionMethod( Recruitment_Pauli_Assessment::class, 'advance_grid_period' );
 $target_segment = new ReflectionMethod( Recruitment_Pauli_Assessment::class, 'get_target_segment' );
 $segment_deadline = new ReflectionMethod( Recruitment_Pauli_Assessment::class, 'get_segment_deadline' );
 if ( PHP_VERSION_ID < 80100 ) {
     $database_answer_validator->setAccessible( true );
     $legacy_answer_metrics->setAccessible( true );
     $assessment_answer_validator->setAccessible( true );
+    $sequential_answer_validator->setAccessible( true );
     $legacy_answer_expander->setAccessible( true );
     $number_sequence_generator->setAccessible( true );
     $sequence_randomization_inference->setAccessible( true );
     $column_extension->setAccessible( true );
+    $advance_grid_period->setAccessible( true );
     $target_segment->setAccessible( true );
     $segment_deadline->setAccessible( true );
 }
@@ -329,6 +405,75 @@ for ( $batch = 1; $batch <= 23; $batch++ ) {
 if ( '012' !== substr( $extension_state['columns'][0]['answers'], 0, 3 )
     || ! $assessment_answer_validator->invoke( $assessment, $extension_state['columns'][0]['answers'], 3, 1200 ) ) {
     throw new RuntimeException( 'Extending a Pauli period must preserve prior answers and allow more than 50 pairs.' );
+}
+$grid_extension_state = [
+    'answer_width' => 3,
+    'initial_pairs' => 2000,
+    'randomize' => false,
+    'columns' => [
+        [
+            'numbers' => $number_sequence_generator->invoke( $assessment, 2000, false, 0 ),
+            'answers' => '003' . str_repeat( '---', 1999 ),
+            'answer_width' => 3,
+        ],
+    ],
+];
+$grid_extension_arguments = [ &$grid_extension_state, 0 ];
+$grid_extension = $column_extension->invokeArgs( $assessment, $grid_extension_arguments );
+if (
+    empty( $grid_extension['success'] )
+    || 4000 !== $grid_extension['answer_count']
+    || 4001 !== count( $grid_extension_state['columns'][0]['numbers'] )
+    || 12000 !== strlen( $grid_extension_state['columns'][0]['answers'] )
+    || '003' !== substr( $grid_extension_state['columns'][0]['answers'], 0, 3 )
+) {
+    throw new RuntimeException( 'The Pauli grid must append another 20-column batch without changing earlier answers.' );
+}
+if (
+    ! $sequential_answer_validator->invoke( $assessment, '001002---', 3 )
+    || $sequential_answer_validator->invoke( $assessment, '---001', 3 )
+) {
+    throw new RuntimeException( 'Grid answers must be contiguous and cannot skip an unanswered cell.' );
+}
+$database_property = new ReflectionProperty( Recruitment_Pauli_Assessment::class, 'database' );
+if ( PHP_VERSION_ID < 80100 ) {
+    $database_property->setAccessible( true );
+}
+$database_property->setValue( $assessment, ( new ReflectionClass( Recruitment_Pauli_Test_Database::class ) )->newInstanceWithoutConstructor() );
+$grid_period_state = [
+    'version' => 7,
+    'interface' => 'grid',
+    'candidate_id' => 1,
+    'test_id' => 1,
+    'answer_width' => 3,
+    'initial_pairs' => 2000,
+    'randomize' => false,
+    'columns' => [
+        [
+            'question_id' => 1,
+            'numbers' => [ 1, 2, 3, 4, 5 ],
+            'answers' => '003' . str_repeat( '---', 3 ),
+            'answer_width' => 3,
+            'response_id' => 0,
+        ],
+        [
+            'question_id' => 2,
+            'numbers' => [],
+            'answers' => '',
+            'answer_width' => 3,
+            'response_id' => 0,
+        ],
+    ],
+];
+$grid_period_arguments = [ &$grid_period_state, 0, $grid_period_state['columns'][0]['answers'] ];
+$advance_grid_period->invokeArgs( $assessment, $grid_period_arguments );
+if (
+    [ 1, 2 ] !== $grid_period_state['columns'][0]['numbers']
+    || '003' !== $grid_period_state['columns'][0]['answers']
+    || [ 2, 3, 4, 5 ] !== $grid_period_state['columns'][1]['numbers']
+    || str_repeat( '---', 3 ) !== $grid_period_state['columns'][1]['answers']
+) {
+    throw new RuntimeException( 'Unanswered grid cells must carry into the next timed period without skipping the next question.' );
 }
 $lob_converter = new ReflectionMethod( Recruitment_Database::class, 'oracle_lob_to_string' );
 if ( PHP_VERSION_ID < 80100 ) {

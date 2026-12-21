@@ -1297,6 +1297,802 @@
     if (!root) {
       return;
     }
+    if ("grid" === root.dataset.interface) {
+      setupPauliGridAssessment(root);
+      return;
+    }
+    setupPauliSequentialAssessment();
+  }
+
+  function setupPauliGridAssessment(root) {
+    const status = root.querySelector("[data-pauli-save-status]");
+    const grid = root.querySelector("[data-pauli-grid]");
+    const viewport = root.querySelector("[data-pauli-grid-viewport]");
+    const segmentTimer = root.querySelector("[data-pauli-segment-timer]");
+    const totalTimer = root.querySelector("[data-pauli-total-timer]");
+    const correctCount = root.querySelector("[data-pauli-correct]");
+    const incorrectCount = root.querySelector("[data-pauli-incorrect]");
+    const answeredCount = root.querySelector("[data-pauli-answered]");
+    const segmentLabel = root.querySelector("[data-pauli-period-label]");
+    const periodCount = root.querySelector("[data-pauli-period-count]");
+    const answerWidth = Number(root.dataset.answerWidth || 3);
+    const answerPlaceholder = "-".repeat(answerWidth);
+    const maxAnswerValue = 1 === answerWidth ? 9 : 198;
+    const pairsPerColumn = 100;
+    const pairsPerBatch = 20 * pairsPerColumn;
+    if (!status || !grid || !viewport || ![1, 3].includes(answerWidth)) {
+      return;
+    }
+
+    let periods;
+    try {
+      periods = JSON.parse(root.dataset.periods || "[]");
+    } catch (error) {
+      status.textContent = "Data periode Pauli tidak dapat dibaca.";
+      return;
+    }
+    if (!Array.isArray(periods) || !periods.length) {
+      status.textContent = "Data soal Pauli tidak tersedia. Muat ulang halaman.";
+      return;
+    }
+
+    periods = periods.map(function normalizeGridPeriod(period, index) {
+      const numbers = Array.isArray(period.numbers) ? period.numbers.map(Number) : [];
+      const answerText = String(period.answers || "");
+      const answers = [];
+      for (let answerIndex = 0; answerIndex < answerText.length; answerIndex += answerWidth) {
+        answers.push(answerText.slice(answerIndex, answerIndex + answerWidth));
+      }
+      return {
+        segment: Number(period.segment ?? index),
+        deadline: Number(period.deadline || 0),
+        numbers,
+        answers,
+        loaded: numbers.length > 1,
+        version: 0,
+        savedVersion: 0,
+        queuedVersion: 0,
+        saveTimer: 0,
+        extending: false,
+      };
+    });
+
+    let activeSegment = Number(root.dataset.segment || 0);
+    const initialPeriod = periods[activeSegment];
+    if (
+      !initialPeriod ||
+      !initialPeriod.loaded ||
+      periods.some(function invalidGridPeriod(period, index) {
+        if (!period.loaded) {
+          return period.numbers.length !== 0 || period.answers.length !== 0;
+        }
+        return period.numbers.length - 1 !== period.answers.length ||
+          period.numbers.some(function invalidNumber(number) {
+            return !Number.isInteger(number) || number < 0 || number > 9;
+          }) ||
+          period.answers.some(function invalidAnswer(answer) {
+            return answer !== answerPlaceholder && !/^[0-9]{1,3}$/.test(answer);
+          }) ||
+          (index < activeSegment && (function hasAnswerAfterGap() {
+            let gap = false;
+            return period.answers.some(function findGap(answer) {
+              if (answer === answerPlaceholder) {
+                gap = true;
+                return false;
+              }
+              return gap;
+            });
+          })());
+      })
+    ) {
+      status.textContent = "Data grid Pauli tidak sesuai. Muat ulang halaman atau hubungi tim HR.";
+      return;
+    }
+
+    let visibleLimit = pairsPerBatch;
+    let raguCells = new Set();
+    let sessionFinished = false;
+    let finishInProgress = false;
+    let switchInProgress = false;
+    let returnToActiveAfterCorrection = false;
+    let rewindCursor = null;
+    let saveQueue = Promise.resolve();
+    let extensionPromise = Promise.resolve();
+    let currentCells = [];
+    let nextGlobalIndex = 0;
+    let answeredScore = 0;
+    let correctScore = 0;
+
+    const countAnswered = function countGridAnswers(answers) {
+      return answers.filter(function isAnswered(answer) {
+        return answer !== answerPlaceholder;
+      }).length;
+    };
+    const getLocalCursor = function getGridPeriodCursor(period) {
+      const firstEmpty = period.answers.findIndex(function findFirstEmpty(answer) {
+        return answer === answerPlaceholder;
+      });
+      return firstEmpty < 0 ? period.answers.length : firstEmpty;
+    };
+    const getCells = function getPauliGridCells() {
+      const cells = [];
+      periods.forEach(function appendPeriodCells(period, segment) {
+        if (segment > activeSegment || !period.loaded) {
+          return;
+        }
+        const pairCount = Math.max(0, period.numbers.length - 1);
+        const visiblePairs = segment < activeSegment
+          ? Math.min(pairCount, countAnswered(period.answers))
+          : pairCount;
+        for (let index = 0; index < visiblePairs; index += 1) {
+          cells.push({
+            segment,
+            index,
+            left: period.numbers[index],
+            right: period.numbers[index + 1],
+            answer: period.answers[index],
+            answered: period.answers[index] !== answerPlaceholder,
+          });
+        }
+      });
+      return cells;
+    };
+    const keepGridInputVisible = function keepPauliGridInputVisible(input) {
+      const inputBounds = input.getBoundingClientRect();
+      const viewportBounds = viewport.getBoundingClientRect();
+      const viewportTop = viewportBounds.top + viewport.clientTop + 8;
+      const viewportBottom = viewportBounds.top + viewport.clientTop + viewport.clientHeight - 8;
+      let scrollTop = viewport.scrollTop;
+      let scrollLeft = viewport.scrollLeft;
+      const preferredTop = viewportTop + viewport.clientHeight * 0.25;
+      const lowerBoundary = viewportTop + viewport.clientHeight * 0.45;
+      if (inputBounds.top < viewportTop || inputBounds.top > lowerBoundary) {
+        scrollTop = Math.max(0, scrollTop + inputBounds.top - preferredTop);
+      } else if (inputBounds.bottom > viewportBottom) {
+        scrollTop += inputBounds.bottom - viewportBottom;
+      }
+
+      const activeColumn = input.closest("[data-pauli-grid-column]");
+      if (activeColumn) {
+        const columnLeft = activeColumn.offsetLeft;
+        const columnRight = columnLeft + activeColumn.offsetWidth;
+        if (columnLeft < scrollLeft + 8) {
+          scrollLeft = Math.max(0, columnLeft - 8);
+        } else if (columnRight > scrollLeft + viewport.clientWidth - 8) {
+          scrollLeft = columnRight - viewport.clientWidth + 8;
+        }
+      }
+      viewport.scrollTo({ top: scrollTop, left: scrollLeft, behavior: "auto" });
+    };
+    const updatePeriodLabels = function updateGridPeriodLabels() {
+      if (segmentLabel) {
+        segmentLabel.textContent =
+          `TES PAULI · PERIODE REKAP ${activeSegment + 1} DARI ${periods.length}`;
+      }
+      if (periodCount) {
+        periodCount.textContent = `${activeSegment + 1} / ${periods.length} periode`;
+      }
+    };
+    const setGridInputsDisabled = function setGridInputsDisabled(disabled) {
+      grid.querySelectorAll("[data-pauli-cell]").forEach(function setGridInputDisabled(input) {
+        input.disabled = disabled;
+        const cell = input.closest(".daw-pauli-grid__cell");
+        if (cell) {
+          cell.classList.toggle("is-locked", disabled);
+        }
+      });
+    };
+    const updateScoreboard = function updateGridScoreboard() {
+      answeredScore = 0;
+      correctScore = 0;
+      periods.forEach(function countPeriodScore(period, segment) {
+        if (segment > activeSegment || !period.loaded) {
+          return;
+        }
+        const pairCount = Math.min(period.answers.length, Math.max(0, period.numbers.length - 1));
+        for (let index = 0; index < pairCount; index += 1) {
+          const answer = period.answers[index];
+          if (answer === answerPlaceholder) {
+            continue;
+          }
+          answeredScore += 1;
+          const expected = period.numbers[index] + period.numbers[index + 1];
+          const value = Number(answer);
+          if (value === expected || value === expected % 10) {
+            correctScore += 1;
+          }
+        }
+      });
+      displayScoreboard();
+    };
+    const displayScoreboard = function displayGridScoreboard() {
+      if (correctCount) {
+        correctCount.textContent = String(correctScore);
+      }
+      if (incorrectCount) {
+        incorrectCount.textContent = String(answeredScore - correctScore);
+      }
+      if (answeredCount) {
+        answeredCount.textContent = String(answeredScore);
+      }
+      root.dataset.correct = String(correctScore);
+      root.dataset.incorrect = String(answeredScore - correctScore);
+    };
+    const updateActiveColumn = function updateGridActiveColumn() {
+      grid.querySelectorAll(".daw-pauli-grid__column.is-active").forEach(function clearActiveColumn(column) {
+        column.classList.remove("is-active");
+      });
+      const activeIndex = Math.min(nextGlobalIndex, Math.max(0, currentCells.length - 1));
+      if (currentCells.length) {
+        const activeColumn = grid.querySelector(
+          `[data-pauli-grid-column="${Math.floor(activeIndex / pairsPerColumn)}"]`
+        );
+        if (activeColumn) {
+          activeColumn.classList.add("is-active");
+        }
+      }
+    };
+    const focusNextCell = function focusNextGridCell() {
+      const nextInput = grid.querySelector(`[data-pauli-cell="${nextGlobalIndex}"]`);
+      if (nextInput && !nextInput.disabled) {
+        nextInput.focus({ preventScroll: true });
+        window.requestAnimationFrame(function revealNextGridInput() {
+          if (
+            grid.contains(nextInput) &&
+            Number(nextInput.dataset.pauliCell) === nextGlobalIndex &&
+            !nextInput.disabled
+          ) {
+            keepGridInputVisible(nextInput);
+          }
+        });
+      }
+    };
+    const saveColumn = function saveGridPauliColumn(segment) {
+      const column = periods[segment];
+      if (!column || !column.loaded) {
+        return Promise.reject(new Error("Periode Pauli tidak ditemukan."));
+      }
+      const answerPattern = new RegExp(`^[0-9]{${answerWidth}}$`);
+      if (column.answers.some(function invalidGridAnswer(answer) {
+        return answer !== answerPlaceholder &&
+          (!answerPattern.test(answer) || Number(answer) > maxAnswerValue);
+      })) {
+        return Promise.reject(new Error(`Jawaban Pauli maksimal ${maxAnswerValue}. Periksa kembali jawaban.`));
+      }
+      const submittedVersion = column.version;
+      const body = new URLSearchParams({
+        action: "recruitment_pauli_save_column",
+        nonce: root.dataset.saveNonce || "",
+        segment: String(segment),
+        answers: column.answers.join(""),
+      });
+      if (!sessionFinished) {
+        status.textContent = "Menyimpan jawaban...";
+      }
+      column.queuedVersion = Math.max(column.queuedVersion, submittedVersion);
+      saveQueue = saveQueue
+        .catch(function continueAfterGridSaveFailure() {})
+        .then(function sendGridPeriod() {
+          return postAssessment(root.dataset.ajaxUrl, body);
+        })
+        .then(function gridPeriodSaved() {
+          column.savedVersion = Math.max(column.savedVersion, submittedVersion);
+          if (!sessionFinished) {
+            status.textContent = "Jawaban tersimpan.";
+          }
+        })
+        .catch(function reportGridSaveFailure(error) {
+          column.queuedVersion = column.savedVersion;
+          if (!sessionFinished) {
+            status.textContent = error.message;
+          }
+          throw error;
+        });
+      return saveQueue;
+    };
+    const scheduleSave = function scheduleGridSave(segment) {
+      const column = periods[segment];
+      window.clearTimeout(column.saveTimer);
+      if (
+        column.version - Math.max(column.savedVersion, column.queuedVersion) >= 10 &&
+        column.version > column.queuedVersion
+      ) {
+        saveColumn(segment).catch(function keepGridSaveFailureVisible() {});
+        return;
+      }
+      column.saveTimer = window.setTimeout(function persistGridPeriod() {
+        if (column.version > column.savedVersion && column.version > column.queuedVersion) {
+          saveColumn(segment).catch(function keepGridSaveFailureVisible() {});
+        }
+      }, 2500);
+    };
+    const flushDirtyPeriods = function flushGridPeriodChanges() {
+      const dirtyPeriods = periods
+        .map(function getDirtyGridPeriod(period, index) {
+          return period.loaded && period.version > period.savedVersion ? index : -1;
+        })
+        .filter(function validGridPeriod(index) {
+          return index >= 0;
+        });
+      return dirtyPeriods.reduce(function saveDirtyGridPeriod(chain, segment) {
+        return chain.then(function saveGridPeriod() {
+          return saveColumn(segment);
+        });
+      }, saveQueue.catch(function continueAfterQueuedSaveFailure() {}));
+    };
+    const renderGrid = function renderPauliGrid(focusNext) {
+      currentCells = getCells();
+      nextGlobalIndex = currentCells.findIndex(function firstUnansweredCell(cell) {
+        return !cell.answered;
+      });
+      if (nextGlobalIndex < 0) {
+        nextGlobalIndex = currentCells.length;
+      }
+      while (nextGlobalIndex >= visibleLimit && visibleLimit < currentCells.length) {
+        visibleLimit += pairsPerBatch;
+      }
+
+      const renderCount = Math.min(currentCells.length, visibleLimit);
+      const columnCount = Math.ceil(renderCount / pairsPerColumn);
+      const fragment = document.createDocumentFragment();
+      for (let columnIndex = 0; columnIndex < columnCount; columnIndex += 1) {
+        const column = document.createElement("section");
+        column.className = "daw-pauli-grid__column";
+        column.dataset.pauliGridColumn = String(columnIndex);
+        const activeIndex = Math.min(nextGlobalIndex, Math.max(0, currentCells.length - 1));
+        if (currentCells.length && Math.floor(activeIndex / pairsPerColumn) === columnIndex) {
+          column.classList.add("is-active");
+        }
+        const heading = document.createElement("div");
+        heading.className = "daw-pauli-grid__heading";
+        heading.textContent = `KOL ${columnIndex + 1}`;
+        column.appendChild(heading);
+
+        const start = columnIndex * pairsPerColumn;
+        const end = Math.min(start + pairsPerColumn, renderCount);
+        for (let cellIndex = start; cellIndex < end; cellIndex += 1) {
+          const cellData = currentCells[cellIndex];
+          const cell = document.createElement("div");
+          cell.className = "daw-pauli-grid__cell";
+          cell.dataset.pauliGridCell = String(cellIndex);
+          const question = document.createElement("span");
+          question.className = "daw-pauli-grid__question";
+          question.textContent = `${cellData.left} + ${cellData.right}`;
+          cell.appendChild(question);
+
+          const input = document.createElement("input");
+          input.className = "daw-pauli-grid__answer";
+          input.type = "text";
+          input.inputMode = "numeric";
+          input.maxLength = 3;
+          input.autocomplete = "off";
+          input.dataset.pauliCell = String(cellIndex);
+          input.dataset.pauliSegment = String(cellData.segment);
+          input.dataset.pauliIndex = String(cellData.index);
+          input.value = cellData.answered ? String(Number(cellData.answer)) : "";
+          const isLocked = sessionFinished ||
+            cellIndex > nextGlobalIndex ||
+            (!cellData.answered && cellIndex < nextGlobalIndex);
+          input.disabled = isLocked;
+          if (isLocked) {
+            cell.classList.add("is-locked");
+          }
+          input.setAttribute(
+            "aria-label",
+            `Jawaban ${cellData.left} tambah ${cellData.right}, kolom ${columnIndex + 1}, baris ${cellIndex - start + 1}`
+          );
+          cell.appendChild(input);
+
+          const doubt = document.createElement("button");
+          doubt.className = "daw-pauli-grid__doubt";
+          doubt.type = "button";
+          doubt.dataset.pauliDoubt = String(cellIndex);
+          doubt.textContent = "?";
+          doubt.setAttribute("aria-label", "Tandai ragu");
+          doubt.setAttribute("aria-pressed", String(raguCells.has(cellIndex)));
+          if (raguCells.has(cellIndex)) {
+            cell.classList.add("is-doubt");
+          }
+          cell.appendChild(doubt);
+          column.appendChild(cell);
+        }
+        fragment.appendChild(column);
+      }
+      grid.replaceChildren(fragment);
+      updateScoreboard();
+      if (focusNext && nextGlobalIndex < renderCount) {
+        focusNextCell();
+      }
+    };
+    const maybeExtendColumn = function maybeExtendGridPeriod() {
+      const currentPeriod = periods[activeSegment];
+      if (
+        !currentPeriod ||
+        !currentPeriod.loaded ||
+        currentPeriod.extending ||
+        sessionFinished ||
+        Date.now() >= currentPeriod.deadline * 1000 ||
+        Date.now() >= Number(root.dataset.deadline || 0) * 1000
+      ) {
+        return;
+      }
+      const cursor = getLocalCursor(currentPeriod);
+      const answerLimit = currentPeriod.answers.length;
+      if (cursor < answerLimit - 10) {
+        return;
+      }
+
+      currentPeriod.extending = true;
+      const expectedCount = currentPeriod.numbers.length - 1;
+      const request = function requestMoreGridPairs() {
+        const body = new URLSearchParams({
+          action: "recruitment_pauli_extend_column",
+          nonce: root.dataset.extendNonce || "",
+          segment: String(activeSegment),
+          answer_count: String(expectedCount),
+        });
+        return saveColumn(activeSegment)
+          .then(function saveBeforeGridExtension() {
+            return postAssessment(root.dataset.ajaxUrl, body);
+          })
+          .then(function addGridPairs(response) {
+            const data = response.data || {};
+            const addedNumbers = Array.isArray(data.numbers) ? data.numbers.map(Number) : [];
+            const addedCount = Number(data.answer_count || 0) - (currentPeriod.numbers.length - 1);
+            if (
+              addedCount < 1 ||
+              addedCount !== addedNumbers.length ||
+              addedNumbers.some(function invalidExtendedNumber(number) {
+                return !Number.isInteger(number) || number < 0 || number > 9;
+              })
+            ) {
+              throw new Error("Soal Pauli tambahan tidak valid. Muat ulang halaman.");
+            }
+            currentPeriod.numbers.push(...addedNumbers);
+            for (let index = 0; index < addedCount; index += 1) {
+              currentPeriod.answers.push(answerPlaceholder);
+            }
+            currentPeriod.version += 1;
+            currentPeriod.extending = false;
+            scheduleSave(currentPeriod.segment);
+            currentCells = getCells();
+            const nextInput = grid.querySelector(`[data-pauli-cell="${nextGlobalIndex}"]`);
+            if (!nextInput && nextGlobalIndex < currentCells.length) {
+              renderGrid(true);
+            }
+          })
+          .catch(function reportGridExtensionFailure(error) {
+            currentPeriod.extending = false;
+            if (error.status !== 409 && activeSegment === currentPeriod.segment) {
+              status.textContent = error.message;
+            }
+            if (
+              activeSegment === currentPeriod.segment &&
+              getLocalCursor(currentPeriod) >= currentPeriod.answers.length &&
+              !sessionFinished
+            ) {
+              window.setTimeout(maybeExtendColumn, 2000);
+            }
+          });
+      };
+      extensionPromise = request();
+    };
+    const adoptLoadedPeriod = function adoptGridPeriod(segment, data) {
+      const target = periods[segment];
+      const numbers = Array.isArray(data.numbers) ? data.numbers.map(Number) : [];
+      const answerText = String(data.answers || "");
+      const loadedAnswers = [];
+      for (let index = 0; index < answerText.length; index += answerWidth) {
+        loadedAnswers.push(answerText.slice(index, index + answerWidth));
+      }
+      if (
+        !target ||
+        Number(data.segment) !== segment ||
+        numbers.length < 2 ||
+        loadedAnswers.length !== numbers.length - 1 ||
+        numbers.some(function invalidLoadedGridNumber(number) {
+          return !Number.isInteger(number) || number < 0 || number > 9;
+        })
+      ) {
+        throw new Error("Data periode Pauli tidak valid. Muat ulang halaman.");
+      }
+      target.numbers = numbers;
+      target.answers = loadedAnswers;
+      target.deadline = Number(data.deadline || target.deadline);
+      target.loaded = true;
+      target.version = 0;
+      target.savedVersion = 0;
+      target.queuedVersion = 0;
+    };
+
+    const totalDeadline = Number(root.dataset.deadline || 0);
+    const formatRemaining = function formatGridRemaining(deadline) {
+      const remaining = Math.max(0, deadline - Math.floor(Date.now() / 1000));
+      const minutes = Math.floor(remaining / 60);
+      const seconds = remaining % 60;
+      return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+    };
+    const switchPauliPeriod = function switchGridPauliPeriod() {
+      if (switchInProgress) {
+        return;
+      }
+      const previousSegment = activeSegment;
+      const previousPeriod = periods[previousSegment];
+      if (previousPeriod) {
+        window.clearTimeout(previousPeriod.saveTimer);
+      }
+      if (activeSegment + 1 >= periods.length) {
+        return;
+      }
+      switchInProgress = true;
+      returnToActiveAfterCorrection = false;
+      rewindCursor = null;
+      const nextSegment = activeSegment + 1;
+      activeSegment = nextSegment;
+      setGridInputsDisabled(true);
+      updatePeriodLabels();
+      status.textContent = "Periode rekap berganti. Memuat soal...";
+      saveQueue
+        .catch(function continueAfterPeriodSaveFailure() {})
+        .then(function waitForPendingExtension() {
+          return extensionPromise.catch(function ignoreExpiredExtension() {});
+        })
+        .then(function saveGridPeriodChanges() {
+          return flushDirtyPeriods();
+        })
+        .then(function fetchNextGridPeriod() {
+          const body = new URLSearchParams({
+            action: "recruitment_pauli_load_column",
+            nonce: root.dataset.loadNonce || "",
+            segment: String(nextSegment),
+          });
+          return postAssessment(root.dataset.ajaxUrl, body);
+        })
+        .then(function activateNextGridPeriod(response) {
+          const data = response.data || {};
+          if (activeSegment !== nextSegment) {
+            return;
+          }
+          adoptLoadedPeriod(nextSegment, data);
+          root.dataset.segment = String(nextSegment);
+          root.dataset.segmentDeadline = String(periods[nextSegment].deadline);
+          periods.slice(0, nextSegment).forEach(function closePreviousGridPeriod(period, index) {
+            if (!period.loaded || index >= nextSegment) {
+              return;
+            }
+            const answered = countAnswered(period.answers);
+            if (answered < period.answers.length) {
+              period.answers = period.answers.slice(0, answered);
+              period.numbers = period.numbers.slice(0, answered + 1);
+            }
+          });
+          renderGrid(true);
+          status.textContent = "Periode rekap berganti. Silakan lanjut menjawab.";
+          switchInProgress = false;
+        })
+        .catch(function reportGridPeriodLoadError(error) {
+          if (activeSegment !== nextSegment) {
+            return;
+          }
+          activeSegment = previousSegment;
+          root.dataset.segment = String(previousSegment);
+          updatePeriodLabels();
+          switchInProgress = false;
+          status.textContent = 409 === error.status
+            ? "Menunggu periode rekap dimulai..."
+            : `${error.message} Mencoba memuat kembali...`;
+          window.setTimeout(switchPauliPeriod, 1000);
+        });
+    };
+    const finishPauliSession = function finishGridPauliSession() {
+      if (finishInProgress) {
+        return;
+      }
+      finishInProgress = true;
+      sessionFinished = true;
+      renderGrid(false);
+      status.textContent = "Waktu tes habis. Menyelesaikan dan menyimpan hasil...";
+      extensionPromise
+        .catch(function continueAfterFinalExtensionFailure() {})
+        .then(flushDirtyPeriods)
+        .then(function reloadAfterGridCompletion() {
+          window.location.reload();
+        })
+        .catch(function retryGridCompletion(error) {
+          if (409 === error.status) {
+            window.location.reload();
+            return;
+          }
+          status.textContent = `${error.message} Mencoba menyelesaikan kembali...`;
+          finishInProgress = false;
+          window.setTimeout(finishPauliSession, 2500);
+        });
+    };
+    const acceptGridAnswer = function acceptGridPauliAnswer(input) {
+      if (sessionFinished || !input || !/^[0-9]{1,3}$/.test(input.value)) {
+        return;
+      }
+      const globalIndex = Number(input.dataset.pauliCell);
+      const cellData = currentCells[globalIndex];
+      if (!cellData) {
+        return;
+      }
+      if (Number(input.value) > maxAnswerValue) {
+        status.textContent = `Jawaban Pauli maksimal ${maxAnswerValue}. Periksa kembali jawaban.`;
+        input.select();
+        return;
+      }
+      const isNewAnswer = !cellData.answered;
+      if (isNewAnswer) {
+        returnToActiveAfterCorrection = false;
+        rewindCursor = null;
+      }
+      if (isNewAnswer && globalIndex !== nextGlobalIndex) {
+        status.textContent = "Jawab soal secara berurutan.";
+        return;
+      }
+      if (isNewAnswer && cellData.segment !== activeSegment) {
+        status.textContent = "Soal baru hanya dapat dijawab pada periode aktif.";
+        return;
+      }
+      const column = periods[cellData.segment];
+      const answer = input.value.padStart(answerWidth, "0");
+      if (column.answers[cellData.index] === answer) {
+        if (returnToActiveAfterCorrection) {
+          returnToActiveAfterCorrection = false;
+          focusNextCell();
+        }
+        return;
+      }
+      const expected = cellData.left + cellData.right;
+      const previousValue = Number(cellData.answer);
+      const wasCorrect = cellData.answered &&
+        (previousValue === expected || previousValue === expected % 10);
+      const isCorrect = Number(answer) === expected || Number(answer) === expected % 10;
+      column.answers[cellData.index] = answer;
+      column.version += 1;
+      cellData.answer = answer;
+      cellData.answered = true;
+      if (isNewAnswer) {
+        answeredScore += 1;
+        if (isCorrect) {
+          correctScore += 1;
+        }
+      } else if (wasCorrect !== isCorrect) {
+        correctScore += isCorrect ? 1 : -1;
+      }
+      status.textContent = isNewAnswer ? "Jawaban diterima." : "Jawaban diperbarui.";
+      input.value = String(Number(answer));
+      if (isNewAnswer) {
+        nextGlobalIndex = globalIndex + 1;
+        const nextInput = grid.querySelector(`[data-pauli-cell="${nextGlobalIndex}"]`);
+        if (nextGlobalIndex < currentCells.length && !nextInput) {
+          renderGrid(true);
+        } else {
+          if (nextInput) {
+            nextInput.disabled = false;
+            const nextCell = nextInput.closest(".daw-pauli-grid__cell");
+            if (nextCell) {
+              nextCell.classList.remove("is-locked");
+            }
+          }
+          updateActiveColumn();
+          if (nextInput && !nextInput.disabled) {
+            focusNextCell();
+          } else if (nextGlobalIndex >= currentCells.length) {
+            status.textContent = "Menyiapkan pasangan angka berikutnya...";
+          }
+        }
+      } else {
+        if (returnToActiveAfterCorrection) {
+          returnToActiveAfterCorrection = false;
+          focusNextCell();
+        } else {
+          input.focus({ preventScroll: true });
+          input.select();
+        }
+      }
+      displayScoreboard();
+      scheduleSave(cellData.segment);
+      if (isNewAnswer && cellData.segment === activeSegment) {
+        maybeExtendColumn();
+      }
+    };
+
+    grid.addEventListener("input", function validateGridAnswer(event) {
+      const input = event.target.closest("[data-pauli-cell]");
+      if (input) {
+        input.value = input.value.replace(/[^0-9]/g, "").slice(0, answerWidth);
+      }
+    });
+    grid.addEventListener("keydown", function returnToPreviousGridCell(event) {
+      const input = event.target.closest("[data-pauli-cell]");
+      const inputIndex = input ? Number(input.dataset.pauliCell) : -1;
+      const isActiveEmptyCell =
+        inputIndex === nextGlobalIndex && input && input.value === "";
+      const isSelectedRewindCell =
+        input &&
+        rewindCursor !== null &&
+        inputIndex === rewindCursor &&
+        input.value !== "" &&
+        input.selectionStart === 0 &&
+        input.selectionEnd === input.value.length;
+      if (
+        !input ||
+        sessionFinished ||
+        !["Backspace", "Delete"].includes(event.key) ||
+        (!isActiveEmptyCell && !isSelectedRewindCell)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      const previousIndex = rewindCursor === null ? nextGlobalIndex - 1 : rewindCursor - 1;
+      const previousInput = grid.querySelector(`[data-pauli-cell="${previousIndex}"]`);
+      if (!previousInput || previousInput.disabled || previousInput.value === "") {
+        status.textContent = "Tidak ada jawaban sebelumnya untuk diperbaiki.";
+        return;
+      }
+      rewindCursor = previousIndex;
+      returnToActiveAfterCorrection = true;
+      previousInput.focus({ preventScroll: true });
+      previousInput.select();
+      keepGridInputVisible(previousInput);
+      status.textContent = "Perbaiki jawaban sebelumnya, lalu tekan Enter.";
+    });
+    grid.addEventListener("keydown", function confirmGridAnswer(event) {
+      const input = event.target.closest("[data-pauli-cell]");
+      if (input && "Enter" === event.key) {
+        event.preventDefault();
+        acceptGridAnswer(input);
+      }
+    });
+    grid.addEventListener("click", function toggleGridDoubt(event) {
+      const button = event.target.closest("[data-pauli-doubt]");
+      if (!button) {
+        return;
+      }
+      const index = Number(button.dataset.pauliDoubt);
+      if (raguCells.has(index)) {
+        raguCells.delete(index);
+      } else {
+        raguCells.add(index);
+      }
+      const cell = button.closest(".daw-pauli-grid__cell");
+      const marked = raguCells.has(index);
+      if (cell) {
+        cell.classList.toggle("is-doubt", marked);
+      }
+      button.setAttribute("aria-pressed", String(marked));
+    });
+
+    const refreshPauliTimers = function refreshGridPauliTimers() {
+      if (segmentTimer) {
+        segmentTimer.textContent = formatRemaining(periods[activeSegment].deadline);
+      }
+      if (totalTimer) {
+        totalTimer.textContent = formatRemaining(totalDeadline);
+      }
+      const now = Math.floor(Date.now() / 1000);
+      if (now >= totalDeadline) {
+        finishPauliSession();
+        return;
+      }
+      if (now >= periods[activeSegment].deadline && activeSegment + 1 < periods.length) {
+        switchPauliPeriod();
+      }
+      window.setTimeout(refreshPauliTimers, 1000);
+    };
+
+    updatePeriodLabels();
+    renderGrid(true);
+    refreshPauliTimers();
+  }
+
+  function setupPauliSequentialAssessment() {
+    const root = document.querySelector("[data-pauli-assessment]");
+    if (!root) {
+      return;
+    }
 
     const form = root.querySelector("[data-pauli-assessment-form]");
     const payload = root.querySelector("[data-pauli-answer-payload]");
@@ -1900,6 +2696,9 @@
     const finishButton = root.querySelector("[data-exam-finish]");
     const questionCounter = document.querySelector("[data-exam-question-counter]");
     const answeredCount = root.querySelector("[data-exam-answered-count]");
+    const deadline = Number(root.dataset.deadline || 0);
+    let deadlineReached = deadline > 0 && Math.floor(Date.now() / 1000) >= deadline;
+    let deadlineSubmitAttempted = false;
     const isAnswered = function isPersonalityQuestionAnswered(question) {
       const selected = [...question.querySelectorAll("[data-personality-answer]:checked")];
       if ("disc" === root.dataset.testKey) {
@@ -2070,17 +2869,28 @@
       if (completionSubmitting) {
         return;
       }
-      if (focusFirstUnansweredQuestion()) {
+      if (deadline > 0 && Math.floor(Date.now() / 1000) >= deadline) {
+        deadlineReached = true;
+      }
+      if (!deadlineReached && focusFirstUnansweredQuestion()) {
         return;
       }
       completionSubmitting = true;
       if (finishButton) {
         finishButton.disabled = true;
       }
-      status.textContent = "Menyelesaikan tes...";
-      saveQueue
+      status.textContent = deadlineReached
+        ? "Waktu habis. Mengumpulkan jawaban yang tersimpan..."
+        : "Menyelesaikan tes...";
+      const pendingSaves = deadlineReached
+        ? saveQueue.catch(function continueAfterExpiredSaveFailure() {})
+        : saveQueue;
+      pendingSaves
         .then(function submitPersonalityForm() {
-          if (focusFirstUnansweredQuestion()) {
+          if (deadline > 0 && Math.floor(Date.now() / 1000) >= deadline) {
+            deadlineReached = true;
+          }
+          if (!deadlineReached && focusFirstUnansweredQuestion()) {
             completionSubmitting = false;
             if (finishButton) {
               finishButton.disabled = false;
@@ -2110,21 +2920,34 @@
       }
     });
 
-    const reminderMinutes = Number(root.dataset.reminderMinutes || 0);
-    const startedAt = Number(root.dataset.startedAt || 0);
-    const elapsed = document.querySelector("[data-personality-elapsed]");
-    const reminder = root.querySelector("[data-personality-reminder]");
-    if (elapsed && startedAt) {
-      const updateElapsed = function updateElapsedTime() {
-        const seconds = Math.max(0, Math.floor(Date.now() / 1000) - startedAt);
-        elapsed.textContent = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-        if (reminder && reminderMinutes && seconds >= reminderMinutes * 60) {
-          reminder.hidden = false;
-          reminder.textContent = `Pengingat: standar waktu pengerjaan ${reminderMinutes} menit telah tercapai. Anda dapat melanjutkan hingga seluruh soal selesai.`;
+    const timer = document.querySelector("[data-personality-timer]");
+    if (timer && deadline > 0) {
+      const updateTimer = function updatePersonalityCountdown() {
+        if (!document.documentElement.contains(root)) {
+          return;
         }
-        window.setTimeout(updateElapsed, 1000);
+        const remaining = Math.max(0, deadline - Math.floor(Date.now() / 1000));
+        const hours = Math.floor(remaining / 3600);
+        const minutes = Math.floor((remaining % 3600) / 60);
+        const seconds = remaining % 60;
+        timer.textContent = hours > 0
+          ? `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
+          : `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+        if (remaining === 0) {
+          deadlineReached = true;
+          if (!deadlineSubmitAttempted) {
+            deadlineSubmitAttempted = true;
+            if (warning) {
+              warning.textContent = "Waktu tes habis. Jawaban kosong dihitung sebagai tidak dijawab.";
+              warning.hidden = false;
+            }
+            form.requestSubmit();
+          }
+          return;
+        }
+        window.setTimeout(updateTimer, 1000);
       };
-      updateElapsed();
+      updateTimer();
     }
     showQuestion(currentIndex);
     if (warning && !warning.hidden) {

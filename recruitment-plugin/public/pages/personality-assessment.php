@@ -7,6 +7,14 @@ $application_id = recruitment_get_psychotest_application_id();
 $psychotest_home_args = $application_id > 0 ? [ 'application_id' => $application_id ] : [];
 $psychotest_home_url = recruitment_get_public_url( 'psychotest', $psychotest_home_args );
 $test_ready = ! empty( $view['ready'] ) && empty( $view['error'] );
+$deadline = $test_ready ? absint( $view['deadline'] ?? 0 ) : 0;
+$remaining_seconds = max( 0, $deadline - time() );
+$remaining_hours = intdiv( $remaining_seconds, 3600 );
+$remaining_minutes = intdiv( $remaining_seconds % 3600, 60 );
+$remaining_clock_seconds = $remaining_seconds % 60;
+$initial_timer = $remaining_hours > 0
+    ? sprintf( '%02d:%02d:%02d', $remaining_hours, $remaining_minutes, $remaining_clock_seconds )
+    : sprintf( '%02d:%02d', intdiv( $remaining_seconds, 60 ), $remaining_clock_seconds );
 $questions = (array) ( $view['questions'] ?? [] );
 $question_count = count( $questions );
 $initial_question_index = 0;
@@ -31,7 +39,7 @@ foreach ( $questions as $question_index => $question ) {
             </a>
             <span class="daw-exam-bar__stage">Tes Kepribadian</span>
             <div class="daw-exam-bar__details">
-                <span class="daw-exam-bar__timer"><span aria-hidden="true">&#9711;</span> <time data-personality-elapsed aria-live="off">00:00</time></span>
+                <span class="daw-exam-bar__timer"><span aria-hidden="true">SISA WAKTU</span> <time data-personality-timer aria-live="off"><?= esc_html( $initial_timer ) ?></time></span>
                 <span data-exam-question-counter>1 / <?= esc_html( (string) $question_count ) ?></span>
             </div>
         </header>
@@ -75,8 +83,7 @@ foreach ( $questions as $question_index => $question ) {
                             class="daw-psych-test-card daw-personality-assessment"
                             data-personality-assessment
                             data-test-key="<?= esc_attr( $view['test_key'] ) ?>"
-                            data-reminder-minutes="<?= esc_attr( (string) $view['duration'] ) ?>"
-                            data-started-at="<?= esc_attr( (string) $view['started_at'] ) ?>"
+                            data-deadline="<?= esc_attr( (string) $deadline ) ?>"
                             data-ajax-url="<?= esc_url( $view['ajax_url'] ) ?>"
                             data-save-nonce="<?= esc_attr( $view['nonce'] ) ?>"
                             data-current-index="<?= esc_attr( (string) $initial_question_index ) ?>"
@@ -86,8 +93,9 @@ foreach ( $questions as $question_index => $question ) {
                                 <span><i aria-hidden="true"></i> <?= esc_html( 'disc' === $view['test_key'] ? 'Tes Kepribadian' : 'Tes PAPI Kostick' ) ?></span>
                                 <p class="daw-personality-assessment__save-status" data-personality-save-status role="status">Jawaban disimpan otomatis.</p>
                             </div>
-                            <p class="daw-exam-card__instructions"><?= esc_html( $view['instructions'] ) ?></p>
-                            <p class="daw-personality-assessment__reminder" data-personality-reminder role="status" hidden></p>
+                            <?php if ( '' !== (string) ( $view['instructions'] ?? '' ) ) : ?>
+                                <p class="daw-exam-card__instructions"><?= esc_html( $view['instructions'] ) ?></p>
+                            <?php endif; ?>
                             <nav class="daw-exam-navigator" aria-label="Navigator soal">
                                 <div class="daw-exam-navigator__heading">
                                     <strong>Navigator Soal</strong>

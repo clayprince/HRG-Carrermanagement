@@ -30,6 +30,23 @@ $hr_account_messages = [
     'schema' => [ 'Struktur tabel Oracle belum sesuai dengan fitur akun Admin HR. Minta DBA memeriksa skema HRS_ROLE_AKSES sebelum mencoba lagi.', 'error' ],
     'invalid' => [ 'Periksa username, nama lengkap, departemen, email, serta password minimal 8 karakter dan konfirmasinya.', 'error' ],
 ];
+$account_popups = [];
+if ( isset( $messages[ $notice ] ) ) {
+    $is_error = 'error' === $messages[ $notice ][1];
+    $account_popups[] = [
+        'type' => $is_error ? 'error' : 'success',
+        'title' => 'status_updated' === $notice ? 'Status Akun Diperbarui' : ( $is_error ? 'Perhatian Akun' : 'Akun Diperbarui' ),
+        'message' => $messages[ $notice ][0],
+    ];
+}
+if ( isset( $hr_account_messages[ $hr_account_notice ] ) ) {
+    $is_error = 'error' === $hr_account_messages[ $hr_account_notice ][1];
+    $account_popups[] = [
+        'type' => $is_error ? 'error' : 'success',
+        'title' => $is_error ? 'Perhatian Akun Admin HR' : 'Akun Admin HR Diperbarui',
+        'message' => $hr_account_messages[ $hr_account_notice ][0],
+    ];
+}
 $can_create_account = ! $department_error && ! $account_error && ! empty( $departments );
 $active_accounts = count(
     array_filter(
@@ -41,17 +58,21 @@ $active_accounts = count(
 );
 $inactive_accounts = count( $accounts ) - $active_accounts;
 $can_create_hr_account = current_user_can( 'manage_recruitment' );
+$account_page_size = 10;
+$total_account_count = count( $accounts );
+$total_account_pages = max( 1, (int) ceil( $total_account_count / $account_page_size ) );
+$requested_account_page = isset( $_GET['account_page'] ) && is_scalar( $_GET['account_page'] )
+    ? absint( wp_unslash( $_GET['account_page'] ) )
+    : 1;
+$current_account_page = min( max( 1, $requested_account_page ), $total_account_pages );
+$account_offset = ( $current_account_page - 1 ) * $account_page_size;
+$page_accounts = array_slice( $accounts, $account_offset, $account_page_size );
+$account_pagination_args = [ 'page' => 'recruitment-user-management' ];
 ?>
 <div class="daw-account-settings">
     <?php require recruitment_get_plugin_path( 'admin/components/header.php' ); ?>
-    <div class="daw-account-settings__toolbar">
-        <button class="daw-account-settings__add" type="button" data-open-account-dialog <?= $can_create_account || $can_create_hr_account ? '' : 'disabled' ?>>
-            <span class="dashicons dashicons-plus-alt2" aria-hidden="true"></span> Tambah Akun
-        </button>
-    </div>
-
-    <?php if ( isset( $messages[ $notice ] ) ) : ?>
-        <div class="daw-account-settings__notice <?= esc_attr( 'error' === $messages[ $notice ][1] ? 'is-error' : '' ) ?>" role="status"><?= esc_html( $messages[ $notice ][0] ) ?></div>
+    <?php if ( $account_popups ) : ?>
+        <?= recruitment_render_notice_popup( $account_popups ) ?>
     <?php endif; ?>
 
     <?php if ( $department_error ) : ?>
@@ -70,11 +91,20 @@ $can_create_hr_account = current_user_can( 'manage_recruitment' );
         </section>
 
         <section class="daw-account-settings__panel" aria-label="Daftar akun portal">
+            <header class="daw-account-settings__panel-header">
+                <div>
+                    <h2>Daftar Akun</h2>
+                    <p>Kelola akun portal dan status akses department.</p>
+                </div>
+                <button class="daw-account-settings__add" type="button" data-open-account-dialog <?= $can_create_account || $can_create_hr_account ? '' : 'disabled' ?>>
+                    <span class="dashicons dashicons-plus-alt2" aria-hidden="true"></span> Tambah Akun
+                </button>
+            </header>
             <div class="daw-account-settings__table-wrap">
                 <table class="daw-account-settings__table">
                     <thead><tr><th scope="col">Nama</th><th scope="col">Email</th><th scope="col">Departemen</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Aksi</th></tr></thead>
                     <tbody>
-                        <?php foreach ( $accounts as $account ) :
+                        <?php foreach ( $page_accounts as $account ) :
                             $status = strtoupper( (string) $account['status'] );
                             $is_active = 'ACTIVE' === $status;
                             $is_hr = 'ADMIN_HR' === strtoupper( (string) $account['role'] );
@@ -92,34 +122,34 @@ $can_create_hr_account = current_user_can( 'manage_recruitment' );
                                 <td data-label="Aksi">
                                     <?php if ( $is_hr && current_user_can( 'manage_recruitment' ) ) : ?>
                                         <div class="daw-account-settings__actions">
-                                            <a class="daw-account-settings__text-action" href="<?= esc_url( recruitment_get_admin_url( 'hr-profile' ) ) ?>">Profil</a>
+                                            <a class="daw-account-settings__icon-button" href="<?= esc_url( recruitment_get_admin_url( 'hr-profile' ) ) ?>" aria-label="Buka profil HR" title="Buka profil HR"><span class="dashicons dashicons-admin-users" aria-hidden="true"></span></a>
                                             <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" onsubmit="return confirm('Yakin mau hapus akun HR?');">
                                                 <input type="hidden" name="action" value="daw_delete_hr_account">
                                                 <input type="hidden" name="account_id" value="<?= esc_attr( $account['id'] ) ?>">
                                                 <?php wp_nonce_field( 'daw_delete_hr_account_' . absint( $account['id'] ) ); ?>
-                                                <button type="submit" class="daw-account-settings__text-action is-danger">Hapus</button>
+                                                <button type="submit" class="daw-account-settings__icon-button is-danger" aria-label="Hapus akun HR" title="Hapus akun HR"><span class="dashicons dashicons-trash" aria-hidden="true"></span></button>
                                             </form>
                                         </div>
                                     <?php elseif ( ! $is_hr && in_array( $status, [ 'ACTIVE', 'INACTIVE' ], true ) ) : ?>
                                         <div class="daw-account-settings__actions">
-                                        <button type="button" class="daw-account-settings__text-action" data-edit-oracle-account
+                                        <button type="button" class="daw-account-settings__icon-button" data-edit-oracle-account
                                             data-account-id="<?= esc_attr( $account['id'] ) ?>"
                                             data-account-username="<?= esc_attr( $account['username'] ) ?>"
                                             data-account-full-name="<?= esc_attr( $account['full_name'] ?: $account['username'] ) ?>"
                                             data-account-email="<?= esc_attr( $account['email'] ) ?>"
-                                            data-account-department="<?= esc_attr( $account['department'] ) ?>">Edit</button>
+                                            data-account-department="<?= esc_attr( $account['department'] ) ?>" aria-label="Edit akun" title="Edit akun"><span class="dashicons dashicons-edit" aria-hidden="true"></span></button>
                                         <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" onsubmit="return confirm('Yakin mau hapus akun?');">
                                             <input type="hidden" name="action" value="daw_delete_department_account">
                                             <input type="hidden" name="account_id" value="<?= esc_attr( $account['id'] ) ?>">
                                             <?php wp_nonce_field( 'daw_delete_department_account_' . absint( $account['id'] ) ); ?>
-                                            <button type="submit" class="daw-account-settings__text-action is-danger">Hapus</button>
+                                            <button type="submit" class="daw-account-settings__icon-button is-danger" aria-label="Hapus akun" title="Hapus akun"><span class="dashicons dashicons-trash" aria-hidden="true"></span></button>
                                         </form>
                                         <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>">
                                             <input type="hidden" name="action" value="daw_set_department_account_status">
                                             <input type="hidden" name="account_id" value="<?= esc_attr( $account['id'] ) ?>">
                                             <input type="hidden" name="status" value="<?= esc_attr( $is_active ? 'INACTIVE' : 'ACTIVE' ) ?>">
                                             <?php wp_nonce_field( 'daw_set_department_account_status_' . absint( $account['id'] ) ); ?>
-                                            <button type="submit" class="daw-account-settings__text-action"><?= esc_html( $is_active ? 'Nonaktifkan' : 'Aktifkan' ) ?></button>
+                                            <button type="submit" class="daw-account-settings__icon-button" aria-label="<?= $is_active ? 'Nonaktifkan akun' : 'Aktifkan akun' ?>" title="<?= $is_active ? 'Nonaktifkan akun' : 'Aktifkan akun' ?>"><span class="dashicons <?= $is_active ? 'dashicons-controls-pause' : 'dashicons-controls-play' ?>" aria-hidden="true"></span></button>
                                         </form>
                                         </div>
                                     <?php else : ?>
@@ -134,6 +164,35 @@ $can_create_hr_account = current_user_can( 'manage_recruitment' );
                     </tbody>
                 </table>
             </div>
+            <?php if ( $total_account_count > 0 ) : ?>
+                <nav class="daw-account-settings__pagination" aria-label="Navigasi halaman daftar akun">
+                    <span class="daw-account-settings__pagination-summary">
+                        Menampilkan <?= esc_html( (string) ( $account_offset + 1 ) ) ?>–<?= esc_html( (string) min( $account_offset + $account_page_size, $total_account_count ) ) ?>
+                        dari <?= esc_html( (string) $total_account_count ) ?> akun
+                    </span>
+                    <div class="daw-account-settings__pagination-controls">
+                        <?php if ( $current_account_page > 1 ) : ?>
+                            <a class="daw-account-settings__pagination-step" href="<?= esc_url( add_query_arg( array_merge( $account_pagination_args, [ 'account_page' => $current_account_page - 1 ] ), admin_url( 'admin.php' ) ) ) ?>">‹ Sebelumnya</a>
+                        <?php else : ?>
+                            <span class="daw-account-settings__pagination-step is-disabled" aria-disabled="true">‹ Sebelumnya</span>
+                        <?php endif; ?>
+                        <div class="daw-account-settings__pagination-pages">
+                            <?php for ( $page_number = 1; $page_number <= $total_account_pages; $page_number++ ) : ?>
+                                <?php if ( $page_number === $current_account_page ) : ?>
+                                    <span class="daw-account-settings__pagination-page is-current" aria-current="page"><?= esc_html( (string) $page_number ) ?></span>
+                                <?php else : ?>
+                                    <a class="daw-account-settings__pagination-page" href="<?= esc_url( add_query_arg( array_merge( $account_pagination_args, [ 'account_page' => $page_number ] ), admin_url( 'admin.php' ) ) ) ?>" aria-label="<?= esc_attr( 'Halaman ' . $page_number ) ?>"><?= esc_html( (string) $page_number ) ?></a>
+                                <?php endif; ?>
+                            <?php endfor; ?>
+                        </div>
+                        <?php if ( $current_account_page < $total_account_pages ) : ?>
+                            <a class="daw-account-settings__pagination-step" href="<?= esc_url( add_query_arg( array_merge( $account_pagination_args, [ 'account_page' => $current_account_page + 1 ] ), admin_url( 'admin.php' ) ) ) ?>">Berikutnya ›</a>
+                        <?php else : ?>
+                            <span class="daw-account-settings__pagination-step is-disabled" aria-disabled="true">Berikutnya ›</span>
+                        <?php endif; ?>
+                    </div>
+                </nav>
+            <?php endif; ?>
         </section>
     <?php endif; ?>
 
@@ -252,9 +311,6 @@ $can_create_hr_account = current_user_can( 'manage_recruitment' );
                 <h2>Buat akun Admin HR awal</h2>
                 <p>Akun ini disimpan di Oracle. Password tidak disimpan dalam bentuk plaintext dan dapat diubah melalui fitur lupa password.</p>
             </header>
-            <?php if ( isset( $hr_account_messages[ $hr_account_notice ] ) ) : ?>
-                <div class="daw-account-settings__notice <?= esc_attr( 'error' === $hr_account_messages[ $hr_account_notice ][1] ? 'is-error' : '' ) ?>" role="status"><?= esc_html( $hr_account_messages[ $hr_account_notice ][0] ) ?></div>
-            <?php endif; ?>
             <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>">
                 <input type="hidden" name="action" value="daw_create_hr_account">
                 <?php wp_nonce_field( 'daw_create_hr_account' ); ?>

@@ -21,13 +21,6 @@ if ( ! $stage_status ) {
     wp_die( esc_html__( 'Persetujuan hanya tersedia untuk lamaran yang sedang berada pada tahap psikotes.', 'recruitment-plugin' ), '', [ 'response' => 403 ] );
 }
 $proctoring = new Recruitment_Psychotest_Proctoring();
-$proctoring_violation_config = $proctoring->get_violation_config();
-$violation_threshold_label = static function ( array $config, string $event_type ): string {
-    if ( empty( $config[ $event_type ]['enabled'] ) ) {
-        return 'tidak aktif';
-    }
-    return number_format_i18n( (float) $config[ $event_type ]['threshold_ms'] / 1000, 1 ) . ' detik';
-};
 if ( $proctoring->has_current_consent( $requested_application_id ) ) {
     wp_safe_redirect( recruitment_get_public_url( 'psychotest', [ 'application_id' => $requested_application_id ] ) );
     exit;
@@ -63,34 +56,30 @@ $device_url = recruitment_get_public_url( 'psychotest-device', $consent_argument
                     <div class="daw-consent__facts">
                         <article class="daw-consent__fact">
                             <h3>Jawaban tes</h3>
-                            <p>Jawaban dan waktu pengerjaan dicatat dan disimpan untuk proses seleksi.</p>
+                            <p>Jawaban dan waktu pengerjaan disimpan untuk keperluan seleksi.</p>
                         </article>
                         <article class="daw-consent__fact">
                             <h3>Foto identitas</h3>
-                            <p>Satu foto selfie sambil memegang sisi depan KTP disimpan untuk pemeriksaan identitas.</p>
+                            <p>Foto selfie sambil memegang bagian depan KTP disimpan untuk memastikan identitas Anda.</p>
                         </article>
                         <article class="daw-consent__fact">
                             <h3>Log aktivitas</h3>
-                            <p>Browser (User-Agent) dan alamat IP yang terlihat oleh server dicatat bersama aktivitas pengawasan untuk laporan seleksi. Jika koneksi melewati proxy atau gateway, alamat yang tercatat dapat merupakan alamat proxy atau gateway tersebut.</p>
+                            <p>Aktivitas selama tes, termasuk browser dan alamat IP, dicatat untuk laporan seleksi.</p>
                         </article>
                         <article class="daw-consent__fact">
                             <h3>Pemeriksaan kamera</h3>
-                            <p>Browser menganalisis gambar kamera secara lokal. Event baru dicatat setelah indikasi berlangsung sesuai threshold: wajah tidak terlihat <?= esc_html( $violation_threshold_label( $proctoring_violation_config, 'FACE_NOT_DETECTED' ) ) ?>, lebih dari satu wajah <?= esc_html( $violation_threshold_label( $proctoring_violation_config, 'MULTIPLE_FACES' ) ) ?>, arah wajah menyamping <?= esc_html( $violation_threshold_label( $proctoring_violation_config, 'FACE_TURNED_AWAY' ) ) ?>, atau kamera terputus <?= esc_html( $violation_threshold_label( $proctoring_violation_config, 'CAMERA_STOPPED' ) ) ?>. Jika frame tersedia, snapshot diambil saat threshold terpenuhi; kamera terputus tidak memiliki snapshot. Video utuh tidak dikirim atau disimpan.</p>
-                        </article>
-                        <article class="daw-consent__fact">
-                            <h3>Audio</h3>
-                            <p>Mikrofon tidak diakses selama psikotes. Audio tidak direkam atau disimpan.</p>
+                            <p>Kamera membantu memastikan tes berjalan sesuai aturan. Jika ada hal yang perlu diperiksa, foto sesaat dapat disimpan untuk ditinjau HR. Rekaman video tidak dikirim atau disimpan.</p>
                         </article>
                     </div>
-                    <p class="daw-consent__note">Deteksi dapat keliru dan pemulihan menunggu perilaku normal yang konsisten. Peringatan ditampilkan saat threshold terpenuhi; event ditandai untuk tinjauan manusia dan tidak otomatis menyimpulkan kecurangan atau menggagalkan tes. Arah wajah hanya perkiraan lokal; sistem tidak mencocokkan identitas wajah, membaca KTP dengan OCR, atau mengirim video untuk analisis.</p>
+                    <p class="daw-consent__note">Sistem bisa keliru. HR akan memeriksa peringatan; peringatan tidak otomatis berarti Anda curang atau gagal.</p>
                 </section>
 
                 <section class="daw-consent__section daw-consent__section--review" aria-labelledby="daw-consent-review-title">
                     <h2 id="daw-consent-review-title">Penggunaan dan perlindungan data</h2>
                     <ul class="daw-consent__list">
-                        <li>Peringatan dapat dicatat saat wajah tidak terlihat, lebih dari satu wajah terdeteksi, wajah menghadap menyamping cukup lama, halaman ujian disembunyikan/dibuka kembali, atau kamera terputus. Browser tidak mengungkap tab atau situs mana yang dibuka. HR dapat mengonfirmasi atau mengesampingkan event setelah meninjau bukti dan konteks.</li>
-                        <li>Jika kamera tidak tersedia, Anda dapat meminta verifikasi identitas manual oleh HR.</li>
-                        <li>Gambar dan laporan hanya dapat diakses HR berwenang, dan akses dicatat. Gambar serta log aktivitas dihapus otomatis paling lambat satu tahun setelah tes selesai. Jika tes tidak selesai, masa simpan dihitung sejak persetujuan diberikan.</li>
+                        <li>Sistem dapat mencatat hal yang perlu diperiksa, seperti wajah tidak terlihat, lebih dari satu wajah, kamera terputus, atau halaman tes ditinggalkan. HR akan memeriksa catatan sebelum mengambil keputusan.</li>
+                        <li>Jika kamera bermasalah, hubungi HR untuk pemeriksaan identitas secara manual.</li>
+                        <li>Data hanya dapat diakses HR berwenang dan dihapus paling lambat satu tahun setelah tes selesai. Jika tes tidak selesai, masa penyimpanan dihitung sejak persetujuan diberikan.</li>
                     </ul>
                 </section>
 
@@ -99,7 +88,7 @@ $device_url = recruitment_get_public_url( 'psychotest-device', $consent_argument
                     <input type="hidden" name="test" value="<?= esc_attr( $test_key ) ?>">
                     <label class="daw-consent__checkbox">
                         <input type="checkbox" name="consent" value="1" required>
-                        <span>Saya telah membaca dan memahami informasi di atas, termasuk pencatatan browser dan alamat IP, pemrosesan lokal arah/jumlah wajah, pencatatan saat halaman ujian disembunyikan, peringatan berbasis durasi, serta penyimpanan snapshot jika frame tersedia. Saya memahami bahwa audio tidak direkam, event memerlukan tinjauan manusia, dan verifikasi manual dapat diminta jika kamera tidak tersedia.</span>
+                        <span>Saya telah membaca dan memahami penggunaan data selama tes, serta menyetujuinya untuk keperluan seleksi.</span>
                     </label>
                     <button class="daw-recruitment__button" type="submit">Setuju dan lanjutkan</button>
                 </form>

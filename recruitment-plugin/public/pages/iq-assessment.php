@@ -83,12 +83,7 @@ foreach ( $questions as $question_index => $question ) {
                                 <span><i aria-hidden="true"></i> Tes Kemampuan Intelektual</span>
                                 <p class="daw-iq-assessment__save-status" data-iq-save-status role="status">Jawaban disimpan otomatis.</p>
                             </div>
-                            <div class="daw-iq-assessment__timer" role="timer" aria-label="Sisa waktu subtes" aria-live="off">
-                                <span>SISA WAKTU SUBTES</span>
-                                <time data-iq-timer><?= esc_html( $initial_timer ) ?></time>
-                            </div>
                             <p class="daw-iq-assessment__validation" data-iq-validation-warning role="alert" <?= empty( $view['validation_notice'] ) ? 'hidden' : '' ?>><?= esc_html( $view['validation_notice'] ?? '' ) ?></p>
-                            <p class="daw-exam-card__instructions"><?= esc_html( $view['test']['instructions'] ) ?></p>
                             <nav class="daw-exam-navigator" aria-label="Navigator soal">
                                 <div class="daw-exam-navigator__heading">
                                     <strong>Navigator Soal</strong>

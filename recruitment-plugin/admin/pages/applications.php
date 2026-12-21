@@ -1,5 +1,8 @@
 <?php
 $current_user = wp_get_current_user();
+$coverage_database = new Recruitment_Database();
+$active_department_account_counts = $coverage_database->get_active_department_account_counts();
+$department_account_coverage_error = $coverage_database->has_error();
 $filter = sanitize_key( wp_unslash( $_GET['status'] ?? 'all' ) );
 $filters = [
 	'all' => 'Semua',
@@ -37,6 +40,7 @@ foreach ( $department_users as $department_user ) {
 		$requests[ $code ] = [
 			'code' => (string) $code,
 			'department' => (string) ( $fields['department'] ?? get_user_meta( $department_user->ID, 'department', true ) ?: '—' ),
+			'department_id' => absint( $fields['department_id'] ?? get_user_meta( $department_user->ID, 'daw_department_id', true ) ),
 			'position' => (string) ( $fields['position'] ?? 'Posisi belum diisi' ),
 			'hiring_user' => (string) ( $fields['hiring_user'] ?? $department_user->display_name ),
 			'count' => is_int( $request_headcount ) && 1 <= $request_headcount ? (string) $request_headcount : 'Belum diatur',
@@ -66,6 +70,16 @@ $filtered_requests = array_filter(
 		return 'all' === $filter || in_array( $request['status'], $status_filters[ $filter ] ?? [ $filters[ $filter ] ], true );
 	}
 );
+$filtered_requests = array_values( $filtered_requests );
+$request_page_size = 20;
+$total_request_count = count( $filtered_requests );
+$total_request_pages = max( 1, (int) ceil( $total_request_count / $request_page_size ) );
+$requested_request_page = isset( $_GET['request_page'] ) && is_scalar( $_GET['request_page'] )
+	? absint( wp_unslash( $_GET['request_page'] ) )
+	: 1;
+$current_request_page = min( max( 1, $requested_request_page ), $total_request_pages );
+$request_offset = ( $current_request_page - 1 ) * $request_page_size;
+$page_requests = array_slice( $filtered_requests, $request_offset, $request_page_size );
 $status_counts = [ 'all' => count( $requests ), 'review' => 0, 'revision' => 0, 'approved' => 0, 'ready' => 0 ];
 foreach ( $requests as $request ) {
 	if ( in_array( $request['status'], $status_filters['review'], true ) ) {
@@ -94,23 +108,32 @@ $status_classes = [
 	'Ditolak' => 'rejected',
 	'Draft' => 'draft',
 ];
-$filter_url = static function ( string $requested_filter ): string {
+$filter_url = static function ( string $requested_filter ) use ( $filter, $current_request_page ): string {
+	$args = [ 'page' => 'recruitment-applications', 'status' => $requested_filter ];
+	if ( $requested_filter === $filter ) {
+		$args['request_page'] = $current_request_page;
+	}
 	return add_query_arg(
-		[ 'page' => 'recruitment-applications', 'status' => $requested_filter ],
+		$args,
 		admin_url( 'admin.php' )
 	);
 };
-$detail_url = static function ( array $request ): string {
+$detail_url = static function ( array $request ) use ( $current_request_page ): string {
 	return add_query_arg(
 		[
 			'page' => 'recruitment-applications',
 			'request_code' => $request['code'],
 			'owner_id' => (int) ( $request['owner_id'] ?? 0 ),
 			'status' => sanitize_key( wp_unslash( $_GET['status'] ?? 'all' ) ),
+			'request_page' => $current_request_page,
 		],
 		admin_url( 'admin.php' )
 	);
 };
+$request_pagination_args = [
+	'page' => 'recruitment-applications',
+	'status' => $filter,
+];
 $review_error = sanitize_key( wp_unslash( $_GET['review_error'] ?? '' ) );
 $review_error_messages = [
 	'note_required' => 'Tambahkan catatan untuk meminta revisi atau menolak pengajuan.',
@@ -131,11 +154,14 @@ $hr_identity = recruitment_get_current_hr_identity();
 			<?php
 			$fields = is_array( $selected_request['fields'] ?? null ) ? $selected_request['fields'] : [];
 			$status = $selected_request['status'];
+			$selected_department_account_count = (int) ( $active_department_account_counts[ (string) $selected_request['department_id'] ] ?? 0 );
 			$display_status = [ 'Menunggu Review HR' => 'Review HR', 'Lowongan Dibuka' => 'Ready for Recruitment' ][ $status ] ?? $status;
 			$detail_fields = [
 				'No. FPTK' => $selected_request['code'],
 				'Tanggal Pengajuan' => $selected_request['date'],
 				'Departemen' => $selected_request['department'],
+				'Status Akun User Dept' => $department_account_coverage_error ? 'Tidak diketahui' : ( $selected_department_account_count > 0 ? 'Aktif' : 'Tidak aktif' ),
+				'Jumlah Akun User Dept' => $department_account_coverage_error ? '—' : (string) $selected_department_account_count,
 				'Posisi' => $selected_request['position'],
 				'Level Jabatan' => $fields['job_level'] ?? '—',
 				'Kategori KJ' => $fields['employment_type'] ?? '—',
@@ -196,14 +222,52 @@ $hr_identity = recruitment_get_current_hr_identity();
 		<?php else : ?>
 			<?php if ( $status_counts['review'] > 0 ) : ?><div class="daw-requests__alert"><span aria-hidden="true">◷</span><strong><?= esc_html( (string) $status_counts['review'] ) ?> permintaan menunggu review Anda</strong></div><?php endif; ?>
 			<nav class="daw-requests__tabs" aria-label="Filter status pengajuan"><?php foreach ( $filters as $key => $label ) : ?><a class="<?= $filter === $key ? 'is-active' : '' ?>" href="<?= esc_url( $filter_url( $key ) ) ?>" <?= $filter === $key ? 'aria-current="page"' : '' ?>><?= esc_html( $label ) ?><?php if ( 'all' === $key ) : ?><span><?= esc_html( (string) $status_counts[ $key ] ) ?></span><?php endif; ?></a><?php endforeach; ?></nav>
-			<div class="daw-requests__table-wrap"><table class="daw-requests__table"><caption class="screen-reader-text">Daftar pengajuan lowongan</caption><thead><tr><th>No. FPTK</th><th>Departemen</th><th>Posisi</th><th>Hiring User</th><th>Jml</th><th>Prioritas</th><th>Tgl Pengajuan</th><th>Status</th><th></th></tr></thead><tbody>
-				<?php if ( empty( $filtered_requests ) ) : ?><tr><td class="daw-requests__empty" colspan="9">Belum ada pengajuan yang sesuai dengan filter ini.</td></tr><?php endif; ?>
-				<?php foreach ( $filtered_requests as $request ) : ?>
+			<div class="daw-requests__table-wrap"><table class="daw-requests__table"><caption class="screen-reader-text">Daftar pengajuan lowongan</caption><thead><tr><th scope="col">No. FPTK</th><th scope="col">Departemen</th><th scope="col">Akun User Dept</th><th scope="col">Posisi</th><th scope="col">Hiring User</th><th scope="col">Jml</th><th scope="col">Prioritas</th><th scope="col">Tgl Pengajuan</th><th scope="col">Status</th><th scope="col"></th></tr></thead><tbody>
+				<?php if ( empty( $filtered_requests ) ) : ?><tr><td class="daw-requests__empty" colspan="10">Belum ada pengajuan yang sesuai dengan filter ini.</td></tr><?php endif; ?>
+				<?php foreach ( $page_requests as $request ) : ?>
 					<?php $request_status = $request['status']; $is_review = in_array( $request_status, $status_filters['review'], true ); ?>
 					<?php $display_status = [ 'Menunggu Review HR' => 'Review HR', 'Lowongan Dibuka' => 'Ready for Recruitment' ][ $request_status ] ?? $request_status; ?>
-					<tr><td><strong><?= esc_html( $request['code'] ) ?></strong></td><td><?= esc_html( $request['department'] ) ?></td><td><?= esc_html( $request['position'] ) ?></td><td><?= esc_html( $request['hiring_user'] ) ?></td><td><?= esc_html( (string) $request['count'] ) ?></td><td class="daw-requests__priority daw-requests__priority--<?= esc_attr( sanitize_title( $request['priority'] ) ) ?>"><?= esc_html( $request['priority'] ) ?></td><td><?= esc_html( $request['date'] ) ?></td><td><span class="daw-requests__status daw-requests__status--<?= esc_attr( $status_classes[ $request_status ] ?? 'draft' ) ?>"><?= esc_html( $display_status ) ?></span></td><td><a class="daw-requests__action <?= $is_review ? 'is-review' : '' ?>" href="<?= esc_url( $detail_url( $request ) ) ?>"><?= $is_review ? 'Review' : 'Lihat' ?></a></td></tr>
+					<?php $department_account_count = (int) ( $active_department_account_counts[ (string) $request['department_id'] ] ?? 0 ); ?>
+					<tr><td><strong><?= esc_html( $request['code'] ) ?></strong></td><td><?= esc_html( $request['department'] ) ?></td><td class="daw-requests__account-coverage">
+						<?php if ( $department_account_coverage_error ) : ?>
+							<span class="daw-requests__account-state daw-requests__account-state--unknown">Tidak diketahui</span>
+							<span class="daw-requests__account-count" aria-label="Jumlah akun tidak diketahui">—</span>
+						<?php else : ?>
+							<span class="daw-requests__account-state <?= $department_account_count > 0 ? 'daw-requests__account-state--active' : 'daw-requests__account-state--inactive' ?>"><?= $department_account_count > 0 ? 'Aktif' : 'Tidak aktif' ?></span>
+							<span class="daw-requests__account-count" aria-label="<?= esc_attr( sprintf( '%d akun aktif', $department_account_count ) ) ?>"><span class="dashicons dashicons-admin-users" aria-hidden="true"></span><strong><?= esc_html( (string) $department_account_count ) ?></strong></span>
+						<?php endif; ?>
+					</td><td><?= esc_html( $request['position'] ) ?></td><td><?= esc_html( $request['hiring_user'] ) ?></td><td><?= esc_html( (string) $request['count'] ) ?></td><td class="daw-requests__priority daw-requests__priority--<?= esc_attr( sanitize_title( $request['priority'] ) ) ?>"><?= esc_html( $request['priority'] ) ?></td><td><?= esc_html( $request['date'] ) ?></td><td><span class="daw-requests__status daw-requests__status--<?= esc_attr( $status_classes[ $request_status ] ?? 'draft' ) ?>"><?= esc_html( $display_status ) ?></span></td><td><a class="daw-requests__action <?= $is_review ? 'is-review' : '' ?>" href="<?= esc_url( $detail_url( $request ) ) ?>"><?= $is_review ? 'Review' : 'Lihat' ?></a></td></tr>
 				<?php endforeach; ?>
 			</tbody></table></div>
+			<?php if ( $total_request_count > 0 ) : ?>
+				<nav class="daw-requests__pagination" aria-label="Navigasi halaman pengajuan lowongan">
+					<span class="daw-requests__pagination-summary">
+						Menampilkan <?= esc_html( (string) ( $request_offset + 1 ) ) ?>–<?= esc_html( (string) min( $request_offset + $request_page_size, $total_request_count ) ) ?>
+						dari <?= esc_html( number_format_i18n( $total_request_count ) ) ?> pengajuan
+					</span>
+					<div class="daw-requests__pagination-controls">
+						<?php if ( $current_request_page > 1 ) : ?>
+							<a class="daw-requests__pagination-step" href="<?= esc_url( add_query_arg( array_merge( $request_pagination_args, [ 'request_page' => $current_request_page - 1 ] ), admin_url( 'admin.php' ) ) ) ?>" rel="prev">‹ Sebelumnya</a>
+						<?php else : ?>
+							<span class="daw-requests__pagination-step is-disabled" aria-disabled="true">‹ Sebelumnya</span>
+						<?php endif; ?>
+						<div class="daw-requests__pagination-pages">
+							<?php for ( $page_number = 1; $page_number <= $total_request_pages; $page_number++ ) : ?>
+								<?php if ( $page_number === $current_request_page ) : ?>
+									<span class="daw-requests__pagination-page is-current" aria-current="page"><?= esc_html( (string) $page_number ) ?></span>
+								<?php else : ?>
+									<a class="daw-requests__pagination-page" href="<?= esc_url( add_query_arg( array_merge( $request_pagination_args, [ 'request_page' => $page_number ] ), admin_url( 'admin.php' ) ) ) ?>" aria-label="<?= esc_attr( 'Halaman ' . $page_number ) ?>"><?= esc_html( (string) $page_number ) ?></a>
+								<?php endif; ?>
+							<?php endfor; ?>
+						</div>
+						<?php if ( $current_request_page < $total_request_pages ) : ?>
+							<a class="daw-requests__pagination-step" href="<?= esc_url( add_query_arg( array_merge( $request_pagination_args, [ 'request_page' => $current_request_page + 1 ] ), admin_url( 'admin.php' ) ) ) ?>" rel="next">Berikutnya ›</a>
+						<?php else : ?>
+							<span class="daw-requests__pagination-step is-disabled" aria-disabled="true">Berikutnya ›</span>
+						<?php endif; ?>
+					</div>
+				</nav>
+			<?php endif; ?>
 		<?php endif; ?>
 	</main>
 </div>

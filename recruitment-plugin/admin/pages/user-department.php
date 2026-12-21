@@ -167,12 +167,14 @@ foreach ( $stored_department_requests as $saved_code => $saved_request ) {
 if ( 'request-form' === $view ) {
 	if ( '' === $request_code || 'new' === $request_code || ( $request_code === $new_request_code && ! isset( $stored_department_requests[ $request_code ] ) ) ) {
 		$request_code = $new_request_code;
-		$request_form_values = [ 'department' => $department, 'headcount' => '1', 'hiring_user' => $display_name ];
+		$request_form_values = [ 'department' => $department, 'department_id' => $department_id, 'headcount' => '1', 'hiring_user' => $display_name ];
 	} elseif ( isset( $stored_department_requests[ $request_code ] ) ) {
 		$request_form_values = (array) ( $stored_department_requests[ $request_code ]['fields'] ?? [] );
 	} else {
 		wp_die( esc_html__( 'Draft request tidak ditemukan atau bukan milik akun ini.', 'recruitment-plugin' ) );
 	}
+	$request_form_values['department'] = $department;
+	$request_form_values['department_id'] = $department_id;
 
 	if ( 'POST' === strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) ) && 'save_department_request' === sanitize_key( wp_unslash( $_POST['daw_ud_action'] ?? '' ) ) ) {
 		$nonce = sanitize_text_field( wp_unslash( $_POST['daw_ud_request_nonce'] ?? '' ) );
@@ -212,6 +214,8 @@ if ( 'request-form' === $view ) {
 					: sanitize_text_field( $posted_fields[ $key ] );
 			}
 		}
+		$request_form_values['department'] = $department;
+		$request_form_values['department_id'] = $department_id;
 
 		$missing_fields = [];
 		if ( in_array( $action, [ 'next', 'submit' ], true ) ) {
@@ -799,7 +803,8 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 								<?php if ( 'checkboxes' === $field['type'] ) : ?><fieldset class="daw-ud-request-checkboxes"><legend><?= esc_html( $field['label'] ) ?></legend><?php foreach ( $field['options'] as $option ) : ?><label><input type="checkbox" name="request_data[<?= esc_attr( $key ) ?>][]" value="<?= esc_attr( $option ) ?>" <?= checked( in_array( $option, (array) $value, true ), true, false ) ?> /><span><?= esc_html( $option ) ?></span></label><?php endforeach; ?></fieldset>
 								<?php elseif ( 'checkbox' === $field['type'] ) : ?><label class="daw-ud-request-approval"><input type="checkbox" name="request_data[<?= esc_attr( $key ) ?>]" value="1" <?= checked( '1', (string) $value, false ) ?> /><span><?= esc_html( $field['label'] ) ?><?php if ( $required ) : ?> <b>*</b><?php endif; ?></span></label>
 								<?php else : ?><label class="daw-ud-request-field"><span><?= esc_html( $field['label'] ) ?><?php if ( $required ) : ?> <b>*</b><?php endif; ?></span>
-									<?php if ( 'select' === $field['type'] ) : ?><select name="request_data[<?= esc_attr( $key ) ?>]" <?= $required ? 'required' : '' ?>><option value="">Pilih...</option><?php foreach ( $field['options'] as $option ) : ?><option value="<?= esc_attr( $option ) ?>" <?= selected( $value, $option, false ) ?>><?= esc_html( $option ) ?></option><?php endforeach; ?></select>
+									<?php if ( 'department' === $key ) : ?><input type="text" value="<?= esc_attr( $department ) ?>" readonly aria-readonly="true" />
+									<?php elseif ( 'select' === $field['type'] ) : ?><select name="request_data[<?= esc_attr( $key ) ?>]" <?= $required ? 'required' : '' ?>><option value="">Pilih...</option><?php foreach ( $field['options'] as $option ) : ?><option value="<?= esc_attr( $option ) ?>" <?= selected( $value, $option, false ) ?>><?= esc_html( $option ) ?></option><?php endforeach; ?></select>
 									<?php elseif ( 'textarea' === $field['type'] ) : ?><textarea name="request_data[<?= esc_attr( $key ) ?>]" rows="3" placeholder="<?= esc_attr( $field['placeholder'] ?? '' ) ?>" <?= $required ? 'required' : '' ?>><?= esc_textarea( (string) $value ) ?></textarea>
 									<?php else : ?><input type="<?= esc_attr( $field['type'] ) ?>" name="request_data[<?= esc_attr( $key ) ?>]" value="<?= esc_attr( (string) $value ) ?>" placeholder="<?= esc_attr( $field['placeholder'] ?? '' ) ?>" <?= 'number' === $field['type'] ? 'min="1" step="1"' : '' ?> <?= $required ? 'required' : '' ?> /><?php endif; ?>
 								</label><?php endif; ?>
@@ -1024,7 +1029,51 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 			<?php elseif ( 'applicants' === $view ) : ?>
 				<section class="daw-ud-stats daw-ud-stats--four daw-ud-applicant-stats"><article><span>Total Diarahkan</span><strong><?= esc_html( (string) count( $applicants ) ) ?></strong></article><article><span>Diterima</span><strong class="is-green"><?= esc_html( (string) $applicant_stats['accepted'] ) ?></strong></article><article><span>Ditolak</span><strong class="is-red"><?= esc_html( (string) $applicant_stats['rejected'] ) ?></strong></article><article><span>Sedang Proses</span><strong class="is-orange"><?= esc_html( (string) $applicant_stats['in_progress'] ) ?></strong></article></section>
 				<form class="daw-ud-search" method="get" action="<?= esc_url( admin_url( 'admin.php' ) ) ?>"><input type="hidden" name="page" value="daw-user-department" /><input type="hidden" name="view" value="applicants" /><label><span class="screen-reader-text">Cari pelamar</span><input type="search" name="search" value="<?= esc_attr( $search ) ?>" placeholder="Cari nama, kode, atau posisi..." /></label><button class="button" type="submit">Cari</button></form>
-				<div class="daw-ud-table-wrap"><table class="daw-ud-table"><thead><tr><th>Nama Pelamar</th><th>Posisi</th><th>Cabang / Lokasi</th><th>Tgl Masuk</th><th>Hasil HR</th><?php if ( $can_view_psychotest ) : ?><th>Nilai Psikotes</th><?php endif; ?><th>Hasil User</th><th>Status Final</th><th>Aksi</th></tr></thead><tbody><?php foreach ( $filtered_applicants as $applicant ) : ?><tr><td><strong><?= esc_html( $applicant['name'] ) ?></strong><small><?= esc_html( $applicant['code'] ) ?></small></td><td><?= esc_html( $applicant['position'] ) ?></td><td><?= esc_html( $applicant['branch'] ) ?></td><td><?= esc_html( $applicant['date'] ) ?></td><td><?= esc_html( $applicant['hr_result'] ) ?></td><?php if ( $can_view_psychotest ) : ?><td><strong style="color:#059669;"><?= esc_html( (float) $applicant['psychotest_score'] > 0 ? (string) $applicant['psychotest_score'] : '—' ) ?></strong></td><?php endif; ?><td><?= esc_html( $applicant['user_result'] ) ?></td><td><span class="daw-ud-status <?= esc_attr( sanitize_title( $applicant['status'] ) ) ?>"><?= esc_html( $applicant['status'] ) ?></span></td><td><a class="daw-ud-link" href="<?= esc_url( add_query_arg( [ 'view' => 'profile', 'candidate_code' => $applicant['code'], 'return' => 'applicants' ], $page_url ) ) ?>">Profil</a> | <a href="<?= esc_url( $department_profile_pdf_url( (int) $applicant['code'] ) ) ?>">Download PDF</a><?php if ( $can_view_psychotest && $applicant['candidate_id'] > 0 && $applicant['application_id'] > 0 && (float) $applicant['psychotest_score'] > 0 ) : ?> | <a href="<?= esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=daw_download_assessment_report&candidate_id=' . $applicant['candidate_id'] . '&application_id=' . $applicant['application_id'] ), 'daw_download_assessment_report_' . $applicant['candidate_id'] ) ) ?>">Laporan Psikotes</a><?php endif; ?></td></tr><?php endforeach; ?><?php if ( empty( $filtered_applicants ) ) : ?><tr><td colspan="<?= esc_attr( $can_view_psychotest ? '9' : '8' ) ?>" class="daw-ud-empty">Tidak ada pelamar yang cocok.</td></tr><?php endif; ?></tbody></table></div>
+				<div class="daw-ud-table-wrap">
+					<table class="daw-ud-table">
+						<thead>
+							<tr>
+								<th>Nama Pelamar</th>
+								<th>Posisi</th>
+								<th>Cabang / Lokasi</th>
+								<th>Tgl Masuk</th>
+								<th>Hasil HR</th>
+								<?php if ( $can_view_psychotest ) : ?><th>Nilai Psikotes</th><?php endif; ?>
+								<th>Hasil User</th>
+								<th>Status Final</th>
+								<th>Aksi</th>
+							</tr>
+						</thead>
+						<tbody>
+							<?php foreach ( $filtered_applicants as $applicant ) : ?>
+								<tr>
+									<td><strong><?= esc_html( $applicant['name'] ) ?></strong><small><?= esc_html( $applicant['code'] ) ?></small></td>
+									<td><?= esc_html( $applicant['position'] ) ?></td>
+									<td><?= esc_html( $applicant['branch'] ) ?></td>
+									<td><?= esc_html( $applicant['date'] ) ?></td>
+									<td><?= esc_html( $applicant['hr_result'] ) ?></td>
+									<?php if ( $can_view_psychotest ) : ?>
+										<td><strong style="color:#059669;"><?= esc_html( (float) $applicant['psychotest_score'] > 0 ? (string) $applicant['psychotest_score'] : '—' ) ?></strong></td>
+									<?php endif; ?>
+									<td><?= esc_html( $applicant['user_result'] ) ?></td>
+									<td><span class="daw-ud-status <?= esc_attr( sanitize_title( $applicant['status'] ) ) ?>"><?= esc_html( $applicant['status'] ) ?></span></td>
+									<td>
+										<div class="daw-ud-applicant-actions">
+											<a class="daw-ud-icon-action" href="<?= esc_url( add_query_arg( [ 'view' => 'profile', 'candidate_code' => $applicant['code'], 'return' => 'applicants' ], $page_url ) ) ?>" aria-label="Lihat profil pelamar" title="Lihat profil pelamar"><span class="dashicons dashicons-admin-users" aria-hidden="true"></span></a>
+											<a class="daw-ud-icon-action" href="<?= esc_url( $department_profile_pdf_url( (int) $applicant['code'] ) ) ?>" aria-label="Unduh profil PDF" title="Unduh profil PDF"><span class="dashicons dashicons-download" aria-hidden="true"></span></a>
+											<?php if ( $can_view_psychotest && $applicant['candidate_id'] > 0 && $applicant['application_id'] > 0 && (float) $applicant['psychotest_score'] > 0 ) : ?>
+												<a class="daw-ud-icon-action" href="<?= esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=daw_download_assessment_report&candidate_id=' . $applicant['candidate_id'] . '&application_id=' . $applicant['application_id'] ), 'daw_download_assessment_report_' . $applicant['candidate_id'] ) ) ?>" aria-label="Unduh laporan psikotes" title="Unduh laporan psikotes"><span class="dashicons dashicons-media-document" aria-hidden="true"></span></a>
+											<?php endif; ?>
+										</div>
+									</td>
+								</tr>
+							<?php endforeach; ?>
+							<?php if ( empty( $filtered_applicants ) ) : ?>
+								<tr><td colspan="<?= esc_attr( $can_view_psychotest ? '9' : '8' ) ?>" class="daw-ud-empty">Tidak ada pelamar yang cocok.</td></tr>
+							<?php endif; ?>
+						</tbody>
+					</table>
+				</div>
 			<?php else : ?>
 				<section class="daw-ud-stats daw-ud-stats--four daw-ud-result-stats"><article><span>Total Dinilai</span><strong><?= esc_html( (string) count( $results ) ) ?></strong></article><article><span>Direkomendasikan Terima</span><strong class="is-green"><?= esc_html( (string) $result_stats['recommended'] ) ?></strong></article><article><span>Diterima HR</span><strong class="is-green"><?= esc_html( (string) $result_stats['accepted'] ) ?></strong></article><article><span>Menunggu Keputusan</span><strong class="is-orange"><?= esc_html( (string) $result_stats['pending'] ) ?></strong></article></section>
 				<div class="daw-ud-table-wrap"><table class="daw-ud-table"><thead><tr><th>Kandidat</th><th>Posisi</th><th>Tgl Wawancara</th><th>Skor</th><th>Rekomendasi Anda</th><th>Keputusan Final HR</th></tr></thead><tbody><?php foreach ( $results as $result ) : ?><tr><td><strong><?= esc_html( $result['name'] ) ?></strong><small><?= esc_html( $result['code'] ) ?></small></td><td><?= esc_html( $result['position'] ) ?></td><td><?= esc_html( $result['date'] ) ?></td><td class="score-<?= (int) $result['score'] >= 75 ? 'good' : 'low' ?>"><?= esc_html( (string) $result['score'] ) ?></td><td><span class="daw-ud-status <?= esc_attr( sanitize_title( $result['recommendation'] ) ) ?>"><?= esc_html( $result['recommendation'] ) ?></span></td><td class="decision-<?= esc_attr( sanitize_title( $result['decision'] ) ) ?>"><?= esc_html( $result['decision'] ) ?></td></tr><?php endforeach; ?></tbody></table></div>

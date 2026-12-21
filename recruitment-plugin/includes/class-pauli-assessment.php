@@ -29,11 +29,90 @@ class Recruitment_Pauli_Assessment {
     private const COLUMN_DURATION = 180;
     private const SEGMENT_COUNT = 20;
     private const ANSWER_WIDTH = 3;
+    private const GRID_COLUMN_COUNT = 20;
+    private const GRID_ROWS_PER_COLUMN = 100;
+    private const GRID_BATCH_PAIRS = self::GRID_COLUMN_COUNT * self::GRID_ROWS_PER_COLUMN;
 
     private Recruitment_Database $database;
 
     public function __construct() {
         $this->database = new Recruitment_Database();
+    }
+
+    public function handle_admin_reset(): void {
+        if ( ! current_user_can( 'manage_recruitment' ) && ! current_user_can( 'manage_options' ) ) {
+            wp_die( esc_html__( 'Anda tidak memiliki izin untuk mereset tes Pauli.', 'recruitment-plugin' ), '', [ 'response' => 403 ] );
+        }
+
+        $candidate_id = isset( $_POST['candidate_id'] ) && is_scalar( $_POST['candidate_id'] )
+            ? absint( wp_unslash( (string) $_POST['candidate_id'] ) )
+            : 0;
+        $application_id = isset( $_POST['application_id'] ) && is_scalar( $_POST['application_id'] )
+            ? absint( wp_unslash( (string) $_POST['application_id'] ) )
+            : 0;
+        if ( $candidate_id < 1 || $application_id < 1 ) {
+            wp_die( esc_html__( 'Kandidat atau lamaran untuk reset Pauli tidak valid.', 'recruitment-plugin' ), '', [ 'response' => 400 ] );
+        }
+        check_admin_referer( 'daw_reset_pauli_assessment_' . $candidate_id . '_' . $application_id );
+
+        $scoped_option = recruitment_assessment_option_name( $candidate_id, self::USER_META_KEY, $application_id );
+        $legacy_option = recruitment_assessment_option_name( $candidate_id, self::USER_META_KEY );
+        $state_stores = [
+            [ 'option', $scoped_option, 0, get_option( $scoped_option, null ) ],
+            [ 'option', $legacy_option, 0, get_option( $legacy_option, null ) ],
+            [ 'meta', self::USER_META_KEY . '_' . $application_id, $candidate_id, get_user_meta( $candidate_id, self::USER_META_KEY . '_' . $application_id, true ) ],
+            [ 'meta', self::USER_META_KEY, $candidate_id, get_user_meta( $candidate_id, self::USER_META_KEY, true ) ],
+        ];
+        $reset_state = null;
+        foreach ( $state_stores as $store ) {
+            if ( recruitment_assessment_state_matches_candidate( $store[3], $candidate_id, $application_id ) ) {
+                $reset_state = $store[3];
+                break;
+            }
+        }
+        $response_ids = is_array( $reset_state )
+            ? array_values( array_filter( array_map( 'absint', array_column( (array) ( $reset_state['columns'] ?? [] ), 'response_id' ) ) ) )
+            : [];
+
+        $pauli_tests = $this->database->get_pauli_assessment( true );
+        $test_id = absint( $pauli_tests[0]['ID'] ?? 0 );
+        if ( $this->database->has_error() || $test_id < 1 ) {
+            wp_die( esc_html__( 'Tes Pauli tidak dapat diverifikasi. Tidak ada perubahan yang dilakukan.', 'recruitment-plugin' ), '', [ 'response' => 503 ] );
+        }
+
+        $result = $this->database->reset_pauli_assessment( $candidate_id, $application_id, $test_id, $response_ids );
+        if ( empty( $result['success'] ) ) {
+            wp_die( esc_html( $result['error'] ?? 'Reset tes Pauli gagal.' ), '', [ 'response' => 500 ] );
+        }
+
+        foreach ( $state_stores as $store ) {
+            if ( ! recruitment_assessment_state_matches_candidate( $store[3], $candidate_id, $application_id ) ) {
+                continue;
+            }
+            if ( 'option' === $store[0] ) {
+                delete_option( $store[1] );
+                if ( recruitment_assessment_state_matches_candidate( get_option( $store[1], null ), $candidate_id, $application_id ) ) {
+                    update_option( $store[1], [], false );
+                }
+            } else {
+                delete_user_meta( $store[2], $store[1] );
+                if ( recruitment_assessment_state_matches_candidate( get_user_meta( $store[2], $store[1], true ), $candidate_id, $application_id ) ) {
+                    update_user_meta( $store[2], $store[1], [] );
+                }
+            }
+        }
+
+        $redirect_url = add_query_arg(
+            [
+                'page' => 'recruitment-applicants',
+                'candidate_id' => $candidate_id,
+                'application_id' => $application_id,
+                'pauli_reset' => 'success',
+            ],
+            admin_url( 'admin.php' )
+        );
+        wp_safe_redirect( $redirect_url );
+        exit;
     }
 
     public function handle_public_request(): void {
@@ -129,6 +208,17 @@ class Recruitment_Pauli_Assessment {
         $answer_width = absint( $state['answer_width'] ?? 1 );
         if ( ! is_string( $answers ) || ! $this->is_valid_answers( $answers, $answer_width, $answer_count ) ) {
             wp_send_json_error( [ 'message' => 'Jawaban kolom Pauli tidak valid.' ], 400 );
+        }
+        if ( 'grid' === ( $state['interface'] ?? '' ) ) {
+            $existing_answers = (string) ( $column['answers'] ?? '' );
+            $existing_count = $this->count_answered_answers( $existing_answers, $answer_width );
+            $submitted_count = $this->count_answered_answers( $answers, $answer_width );
+            if ( $segment < absint( $state['current_segment'] ?? 0 ) && $submitted_count !== $existing_count ) {
+                wp_send_json_error( [ 'message' => 'Jawaban periode lama hanya dapat dikoreksi, bukan ditambah.' ], 409 );
+            }
+            if ( ! $this->answers_are_sequential( $answers, $answer_width ) ) {
+                wp_send_json_error( [ 'message' => 'Jawaban Pauli harus diisi berurutan.' ], 400 );
+            }
         }
 
         $saved = $this->save_column( $state, $segment, $answers );
@@ -241,7 +331,7 @@ class Recruitment_Pauli_Assessment {
                 $this->sync_elapsed_columns( $user_id, $candidate_id, $state );
             }
             if ( 'active' !== ( $state['status'] ?? '' )
-                || $segment !== absint( $state['current_segment'] ?? 0 ) ) {
+                || $segment > absint( $state['current_segment'] ?? 0 ) ) {
                 wp_send_json_error( [ 'message' => 'Periode Pauli belum dimulai atau sudah berganti.' ], 409 );
             }
         }
@@ -347,16 +437,19 @@ class Recruitment_Pauli_Assessment {
         $cursor_offset = strpos( $answers, str_repeat( '-', $answer_width ) );
         $cursor = false === $cursor_offset ? $answer_count : intdiv( $cursor_offset, $answer_width );
         $periods = [];
+        $is_grid = 'grid' === ( $state['interface'] ?? '' );
         foreach ( (array) ( $state['columns'] ?? [] ) as $period_index => $period ) {
             if ( ! is_array( $period ) ) {
                 continue;
             }
-            $is_current_period = (int) $period_index === $segment;
+            $include_period = $is_grid
+                ? (int) $period_index <= $segment
+                : (int) $period_index === $segment;
             $periods[] = [
                 'segment' => (int) $period_index,
                 'deadline' => $this->get_segment_deadline( $state, (int) $period_index ),
-                'numbers' => $is_current_period ? array_map( 'absint', (array) ( $period['numbers'] ?? [] ) ) : [],
-                'answers' => $is_current_period ? (string) ( $period['answers'] ?? '' ) : '',
+                'numbers' => $include_period ? array_map( 'absint', (array) ( $period['numbers'] ?? [] ) ) : [],
+                'answers' => $include_period ? (string) ( $period['answers'] ?? '' ) : '',
             ];
         }
         $answered_total = 0;
@@ -374,6 +467,7 @@ class Recruitment_Pauli_Assessment {
             'ready' => true,
             'test' => [
                 'title' => (string) $test['TITLE'],
+                'interface' => $is_grid ? 'grid' : 'sequential',
                 'segment' => $segment,
                 'segment_count' => $column_count,
                 'duration_minutes' => $this->get_session_duration_minutes( $state ),
@@ -425,7 +519,6 @@ class Recruitment_Pauli_Assessment {
         $pauli_cfg = recruitment_get_pauli_config();
         $duration_minutes = max( 5, absint( $pauli_cfg['duration_minutes'] ?? 60 ) );
         $column_count = intdiv( $duration_minutes + 2, 3 );
-        $numbers_per_col = max( 10, min( 60, absint( $pauli_cfg['numbers_per_column'] ?? 50 ) ) );
         $total_duration = $duration_minutes * 60;
         $interval_sec = self::COLUMN_DURATION;
         $should_randomize = ! empty( $pauli_cfg['randomize'] );
@@ -437,14 +530,16 @@ class Recruitment_Pauli_Assessment {
         $columns = [];
         for ( $seg = 0; $seg < $column_count; $seg++ ) {
             $q_id = isset( $raw_questions[ $seg ]['id'] ) ? (int) $raw_questions[ $seg ]['id'] : ( $seg + 1 );
-            $numbers = $this->generate_number_sequence( $numbers_per_col, $should_randomize, $seg );
+            $numbers = 0 === $seg
+                ? $this->generate_number_sequence( self::GRID_BATCH_PAIRS, $should_randomize, $seg )
+                : [];
             $ans_count = count( $numbers ) - 1;
             $columns[] = [
                 'question_id' => $q_id,
                 'numbers' => $numbers,
                 'number_minimum' => 0,
                 'number_maximum' => 9,
-                'answers' => str_repeat( '-', $ans_count * self::ANSWER_WIDTH ),
+                'answers' => 0 < $ans_count ? str_repeat( '-', $ans_count * self::ANSWER_WIDTH ) : '',
                 'answer_width' => self::ANSWER_WIDTH,
                 'response_id' => 0,
                 'score' => 0,
@@ -456,8 +551,8 @@ class Recruitment_Pauli_Assessment {
             $user_id,
             self::USER_META_KEY,
             [
-                'version' => 6,
-                'interface' => 'sequential',
+                'version' => 7,
+                'interface' => 'grid',
                 'candidate_id' => $candidate_id,
                 'application_id' => $application_id,
                 'test_id' => (int) $test['ID'],
@@ -466,7 +561,7 @@ class Recruitment_Pauli_Assessment {
                 'started_at' => $now,
                 'deadline' => $now + $total_duration,
                 'duration_minutes' => $duration_minutes,
-                'initial_pairs' => $numbers_per_col,
+                'initial_pairs' => self::GRID_BATCH_PAIRS,
                 'randomize' => $should_randomize,
                 'current_segment' => 0,
                 'column_count' => $column_count,
@@ -528,13 +623,16 @@ class Recruitment_Pauli_Assessment {
             return [ 'success' => false, 'error' => 'Data soal Pauli pada periode ini tidak valid.' ];
         }
 
-        $pair_count = max( 10, min( 60, absint( $state['initial_pairs'] ?? 50 ) ) );
+        $pair_count = max( 10, min( self::GRID_BATCH_PAIRS, absint( $state['initial_pairs'] ?? 50 ) ) );
         $new_numbers = [];
+        $last_number = (int) end( $numbers );
         for ( $index = 0; $index < $pair_count; $index++ ) {
             $sequence_index = count( $numbers ) + $index;
             $new_numbers[] = ! empty( $state['randomize'] )
                 ? random_int( 0, 9 )
-                : ( ( $segment + $sequence_index ) % 10 );
+                : ( 'grid' === ( $state['interface'] ?? '' )
+                    ? ( ( $last_number + $index + 1 ) % 10 )
+                    : ( ( $segment + $sequence_index ) % 10 ) );
         }
 
         $state['columns'][ $segment ]['numbers'] = array_merge( $numbers, $new_numbers );
@@ -605,7 +703,7 @@ class Recruitment_Pauli_Assessment {
             $state['version'] = 2;
             $changed = true;
         }
-        if ( 'sequential' !== ( $state['interface'] ?? '' ) ) {
+        if ( ! in_array( $state['interface'] ?? '', [ 'sequential', 'grid' ], true ) ) {
             $state['interface'] = 'sequential';
             $changed = true;
         }
@@ -659,7 +757,7 @@ class Recruitment_Pauli_Assessment {
             return true;
         }
         $version = absint( $state['version'] ?? 0 );
-        foreach ( $columns as $column ) {
+        foreach ( $columns as $index => $column ) {
             if ( ! is_array( $column ) ) {
                 return true;
             }
@@ -671,6 +769,12 @@ class Recruitment_Pauli_Assessment {
                 continue;
             }
             $answer_width = absint( $column['answer_width'] ?? $state['answer_width'] ?? 0 );
+            if ( 7 <= $version && 'grid' === ( $state['interface'] ?? '' ) ) {
+                $current_segment = absint( $state['current_segment'] ?? 0 );
+                if ( $index > $current_segment && empty( $numbers ) && '' === (string) ( $column['answers'] ?? '' ) ) {
+                    continue;
+                }
+            }
             if (
                 2 > count( $numbers )
                 || ! in_array( $answer_width, [ 1, self::ANSWER_WIDTH ], true )
@@ -694,6 +798,9 @@ class Recruitment_Pauli_Assessment {
             || 'active' !== ( $state['status'] ?? '' )
             || (int) ( $state['candidate_id'] ?? 0 ) !== $candidate_id ) {
             wp_die( esc_html__( 'Sesi tes Pauli tidak aktif atau tidak valid.', 'recruitment-plugin' ), '', [ 'response' => 409 ] );
+        }
+        if ( 'grid' === ( $state['interface'] ?? '' ) ) {
+            wp_die( esc_html__( 'Periode grid Pauli berganti otomatis sesuai timer.', 'recruitment-plugin' ), '', [ 'response' => 409 ] );
         }
 
         $segment = absint( wp_unslash( $_POST['segment'] ?? 0 ) );
@@ -737,6 +844,12 @@ class Recruitment_Pauli_Assessment {
             $column = $state['columns'][ $segment ] ?? [];
             $answer_width = absint( $state['answer_width'] ?? 1 );
             $answers = (string) ( $column['answers'] ?? str_repeat( '-', max( 0, count( (array) ( $column['numbers'] ?? [] ) ) - 1 ) * $answer_width ) );
+            if ( 'grid' === ( $state['interface'] ?? '' ) ) {
+                $this->advance_grid_period( $state, $segment, $answers );
+                $state['current_segment'] = $segment + 1;
+                recruitment_update_assessment_state( $user_id, self::USER_META_KEY, $state );
+                continue;
+            }
             $saved = $this->save_column( $state, $segment, $answers );
             if ( empty( $saved['success'] ) ) {
                 wp_die( esc_html( $saved['error'] ?? 'Jawaban kolom Pauli gagal disimpan.' ), '', [ 'response' => 500 ] );
@@ -781,6 +894,70 @@ class Recruitment_Pauli_Assessment {
         $state['columns'][ $segment ]['response_id'] = (int) $saved['response_id'];
         $state['columns'][ $segment ]['score'] = $this->count_correct_answers( $state['columns'][ $segment ] );
         return [ 'success' => true ];
+    }
+
+    /**
+     * Move the unworked tail forward while keeping each saved response inside its timed period.
+     *
+     * @param array<string, mixed> $state
+     */
+    private function advance_grid_period( array &$state, int $segment, string $answers ): void {
+        $column = $state['columns'][ $segment ] ?? [];
+        $numbers = array_values( array_map( 'absint', (array) ( $column['numbers'] ?? [] ) ) );
+        $answer_width = absint( $state['answer_width'] ?? self::ANSWER_WIDTH );
+        $pair_count = max( 0, count( $numbers ) - 1 );
+        if ( 1 > $pair_count || ! $this->is_valid_answers( $answers, $answer_width, $pair_count ) ) {
+            wp_die( esc_html__( 'Data periode Pauli tidak valid.', 'recruitment-plugin' ), '', [ 'response' => 500 ] );
+        }
+
+        $answered_count = $this->count_answered_answers( $answers, $answer_width );
+        if ( ! $this->answers_are_sequential( $answers, $answer_width ) ) {
+            wp_die( esc_html__( 'Jawaban periode Pauli tidak berurutan.', 'recruitment-plugin' ), '', [ 'response' => 500 ] );
+        }
+
+        $pending_numbers = array_slice( $numbers, $answered_count );
+        if ( 2 > count( $pending_numbers ) ) {
+            $pending_numbers = $this->generate_number_sequence(
+                self::GRID_BATCH_PAIRS,
+                ! empty( $state['randomize'] ),
+                $segment + 1
+            );
+        }
+
+        $saved_pair_count = max( 1, $answered_count );
+        $state['columns'][ $segment ]['numbers'] = array_slice( $numbers, 0, $saved_pair_count + 1 );
+        $state['columns'][ $segment ]['answers'] = 0 < $answered_count
+            ? substr( $answers, 0, $answered_count * $answer_width )
+            : str_repeat( '-', $answer_width );
+
+        $saved = $this->save_column( $state, $segment, $state['columns'][ $segment ]['answers'] );
+        if ( empty( $saved['success'] ) ) {
+            wp_die( esc_html( $saved['error'] ?? 'Jawaban kolom Pauli gagal disimpan.' ), '', [ 'response' => 500 ] );
+        }
+
+        $next_segment = $segment + 1;
+        if ( isset( $state['columns'][ $next_segment ] ) ) {
+            $state['columns'][ $next_segment ]['numbers'] = $pending_numbers;
+            $state['columns'][ $next_segment ]['answers'] = str_repeat(
+                str_repeat( '-', $answer_width ),
+                max( 0, count( $pending_numbers ) - 1 )
+            );
+            $state['columns'][ $next_segment ]['answer_width'] = $answer_width;
+        }
+    }
+
+    private function answers_are_sequential( string $answers, int $answer_width ): bool {
+        $answer_count = intdiv( strlen( $answers ), $answer_width );
+        $unanswered_seen = false;
+        for ( $index = 0; $index < $answer_count; $index++ ) {
+            $answer = substr( $answers, $index * $answer_width, $answer_width );
+            if ( str_repeat( '-', $answer_width ) === $answer ) {
+                $unanswered_seen = true;
+            } elseif ( $unanswered_seen ) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

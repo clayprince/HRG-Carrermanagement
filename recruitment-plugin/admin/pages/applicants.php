@@ -257,6 +257,7 @@ foreach ( $applications as $application ) {
         'department' => '' !== $department ? $department : 'Departemen belum diatur',
         'department_id' => trim( (string) ( $application['department_id'] ?? '' ) ),
         'hr_interview_result' => strtoupper( trim( (string) ( $application['hr_interview_result'] ?? '' ) ) ),
+        'user_interview_mode' => strtoupper( trim( (string) ( $application['user_interview_mode'] ?? 'DEPARTMENT' ) ) ),
         'department_account_id' => trim( (string) ( $application['department_account_id'] ?? '' ) ),
         'department_account_name' => trim( (string) ( $application['department_account_name'] ?? '' ) ),
         'department_account_role' => strtoupper( trim( (string) ( $application['department_account_role'] ?? '' ) ) ),
@@ -309,6 +310,7 @@ foreach ( $applicants_without_applications as $applicant_id => $candidate ) {
         'department' => '',
         'department_id' => '',
         'hr_interview_result' => '',
+        'user_interview_mode' => '',
         'department_account_id' => '',
         'department_account_name' => '',
         'department_account_role' => '',
@@ -451,12 +453,16 @@ foreach ( $active_department_accounts as $account ) {
 }
 asort( $assignment_departments, SORT_NATURAL | SORT_FLAG_CASE );
 $selected_assignment_is_valid = $selected_candidate
+    && 'DEPARTMENT' === ( $selected_candidate['user_interview_mode'] ?? 'DEPARTMENT' )
     && 'LOLOS' === ( $selected_candidate['hr_interview_result'] ?? '' )
     && '' !== (string) ( $selected_candidate['department_account_id'] ?? '' )
     && 'KEPALA_DEPARTEMEN' === ( $selected_candidate['department_account_role'] ?? '' )
     && 'ACTIVE' === ( $selected_candidate['department_account_status'] ?? '' )
     && '' !== (string) ( $selected_candidate['assigned_department_id'] ?? '' )
     && '' !== (string) ( $selected_candidate['assigned_department'] ?? '' );
+$selected_hr_user_interview_route = $selected_candidate
+    && 'HR' === ( $selected_candidate['user_interview_mode'] ?? '' )
+    && (int) ( $selected_candidate['department_account_id'] ?? 0 ) > 0;
 $selected_assignment_department_id = trim( (string) ( $selected_candidate['assigned_department_id'] ?? '' ) );
 if ( '' === $selected_assignment_department_id ) {
     $selected_assignment_department_id = trim( (string) ( $selected_candidate['department_id'] ?? '' ) );
@@ -510,10 +516,12 @@ $selected_psychotest_breakdown = null;
 $has_offline_psychotest = false;
 $has_online_psychotest = false;
 $has_online_psychotest_data = false;
+$online_psychotest_completion_statuses = [];
 $psychotest_mode = 'unknown';
 if ( $selected_candidate ) {
     $cand_kandidat_id = (int) ( $selected_profile['profile_id'] ?? $selected_candidate['id'] );
     $application_id = absint( $selected_candidate['application_id'] ?? 0 );
+    $online_psychotest_completion_statuses = recruitment_get_online_psychotest_completion_statuses( $cand_kandidat_id, $application_id );
     $selected_offline_psychotest = $selected_profile['profile_details']['offline_psychotest_by_application'][ (string) $application_id ] ?? null;
     if ( empty( $selected_offline_psychotest ) && $cand_kandidat_id > 0 && $application_id > 0 ) {
         $selected_offline_psychotest = $database->get_offline_psychotest_score( $cand_kandidat_id, $application_id );
@@ -1200,7 +1208,13 @@ $current_admin_initial = function_exists( 'mb_substr' )
             }
             ?>
             <?php if ( 'INTERVIEW_USER' === $current_stage_key ) : ?>
-                <?php if ( 'LOLOS' !== strtoupper( trim( (string) ( $selected_candidate['hr_interview_result'] ?? '' ) ) ) ) : ?>
+                <?php if ( $selected_hr_user_interview_route ) : ?>
+                    <section class="daw-documents-panel daw-application-decision">
+                        <h2>Wawancara User oleh Admin HR</h2>
+                        <div class="notice notice-success inline"><p>Departemen tujuan: <strong><?= esc_html( $selected_candidate['assigned_department'] ?: 'Belum diatur' ) ?></strong>. Pewawancara yang ditetapkan: <strong><?= esc_html( $selected_candidate['department_account_name'] ) ?></strong> (Admin HR). Akun ini tidak diperlakukan sebagai akun User Department.</p></div>
+                        <p>Pengelolaan dan penyimpanan hasil wawancara dilakukan oleh Admin HR yang ditugaskan melalui menu Wawancara User.</p>
+                    </section>
+                <?php elseif ( 'LOLOS' !== strtoupper( trim( (string) ( $selected_candidate['hr_interview_result'] ?? '' ) ) ) ) : ?>
                     <div class="notice notice-error inline" role="alert"><p>Data hasil Wawancara HR tidak sesuai dengan tahap kandidat. Periksa hasil HR sebelum membuat penugasan.</p></div>
                 <?php elseif ( empty( $selected_department_accounts ) ) : ?>
                     <div class="notice notice-error inline" role="alert"><p>Belum ada akun User Department aktif di departemen mana pun. Aktifkan atau buat akun sebelum menugaskan kandidat.</p></div>
@@ -1292,6 +1306,25 @@ $current_admin_initial = function_exists( 'mb_substr' )
             <?php if ( ! in_array( $raw_status, [ 'DITERIMA', 'DITOLAK' ], true ) ) : ?>
             <section class="daw-documents-panel daw-application-decision">
                 <h2>Perbarui Status Lamaran</h2>
+                <?php if ( 'success' === sanitize_key( wp_unslash( $_GET['pauli_reset'] ?? '' ) ) ) : ?>
+                    <div class="notice notice-success inline" role="status"><p>Hasil Pauli untuk lamaran ini sudah direset. Kandidat dapat mengerjakan ulang Pauli.</p></div>
+                <?php endif; ?>
+                <?php if (
+                    'PSIKOTES' === $current_stage_key
+                    && 'online' === $psychotest_mode
+                    && $has_online_psychotest_data
+                    && 'completed' === ( $online_psychotest_completion_statuses['pauli'] ?? '' )
+                    && ( current_user_can( 'manage_recruitment' ) || current_user_can( 'manage_options' ) )
+                ) : ?>
+                    <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" style="margin:0 0 16px;padding:12px;border:1px solid #fecaca;border-radius:8px;background:#fff7f7;" onsubmit="return confirm('Reset hanya hasil dan jawaban Pauli pada lamaran ini? Tes IQ dan tes lain tidak akan diubah.')">
+                        <input type="hidden" name="action" value="daw_reset_pauli_assessment">
+                        <input type="hidden" name="candidate_id" value="<?= esc_attr( (int) $selected_candidate['id'] ) ?>">
+                        <input type="hidden" name="application_id" value="<?= esc_attr( (int) $selected_candidate['application_id'] ) ?>">
+                        <?php wp_nonce_field( 'daw_reset_pauli_assessment_' . (int) $selected_candidate['id'] . '_' . (int) $selected_candidate['application_id'] ); ?>
+                        <p style="margin:0 0 8px;">Reset akan menghapus hasil Pauli lama khusus lamaran ini agar nilainya tidak tercampur dengan tes ulang. Tes IQ dan tes lainnya tidak berubah.</p>
+                        <button type="submit" class="button button-secondary">Reset Hasil Tes Pauli</button>
+                    </form>
+                <?php endif; ?>
                 <div class="daw-application-decision__current" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
                     <div>
                         <span style="font-size:12px;color:#6b7280;display:block;">Tahap Seleksi Saat Ini</span>

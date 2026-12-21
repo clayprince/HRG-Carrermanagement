@@ -125,7 +125,7 @@ $reset_diagnostic_messages = [
     'invalid_email' => 'Permintaan reset berisi format email yang tidak valid.',
 ];
 ?>
-<div class="wrap recruitment-admin daw-email-recruitment-page" style="max-width:1200px;margin:0 auto 40px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Oxygen,Ubuntu,Cantarell,sans-serif;">
+<div class="wrap recruitment-admin daw-email-recruitment-page">
 
     <?php require recruitment_get_plugin_path( 'admin/components/header.php' ); ?>
 

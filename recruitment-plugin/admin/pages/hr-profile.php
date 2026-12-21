@@ -240,11 +240,10 @@ $show_verification_box = ( is_array( $pending_data ) || in_array( $notice, [ 'ol
                 <div class="daw-hr-profile__forgot-link" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px;">
                     <button type="submit" form="daw-hr-forgot-form" style="background:none;border:none;color:#c8102e;padding:0;font:inherit;cursor:pointer;text-decoration:underline;font-weight:600;display:inline-flex;align-items:center;gap:4px;">
                         <span class="dashicons dashicons-email-alt" style="color:#c8102e;"></span>
-                        Lupa password? Kirim tautan & token reset ke <?= esc_html( $email ) ?>
+                        Kirim link reset ke <?= esc_html( $email ) ?>
                     </button>
-                    <span style="color:#9ca3af;">|</span>
                     <a href="<?= esc_url( recruitment_get_public_url( 'reset-password', [ 'target' => 'hr' ] ) ) ?>" style="color:#4b5563;font-size:13px;text-decoration:underline;">
-                        Sudah punya token reset? Masukkan token di sini
+                        Masukkan token reset
                     </a>
                 </div>
             </div>

@@ -51,4 +51,18 @@ if (
     throw new RuntimeException( 'HR recommendation must be derived exclusively from the saved HR decision.' );
 }
 
+$hr_route = Recruitment_Database::get_user_interview_route_for_actor_role( 'admin_hr' );
+$department_route = Recruitment_Database::get_user_interview_route_for_actor_role( 'USER_DEPARTMENT' );
+if (
+    ! is_array( $hr_route )
+    || 'HR' !== $hr_route['mode']
+    || 'ADMIN_HR' !== $hr_route['oracle_role']
+    || ! is_array( $department_route )
+    || 'DEPARTMENT' !== $department_route['mode']
+    || 'KEPALA_DEPARTEMEN' !== $department_route['oracle_role']
+    || null !== Recruitment_Database::get_user_interview_route_for_actor_role( 'unknown' )
+) {
+    throw new RuntimeException( 'User interview routing must map only valid HR and User Department actors.' );
+}
+
 echo "Interview evaluation checks passed.\n";

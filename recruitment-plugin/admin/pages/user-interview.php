@@ -59,12 +59,16 @@ foreach ( $applications as $app ) {
     $candidates[] = [
         'id'             => $cand_id,
         'application_id' => (int) $app['id'],
+        'raw_status' => $raw_status,
         'name'           => (string) ( $app['applicant_name'] ?: 'Pelamar #' . $cand_id ),
         'code'           => 'DAW-' . $year . '-' . str_pad( (string) $cand_id, 4, '0', STR_PAD_LEFT ),
         'position'       => (string) ( $app['title'] ?: 'Posisi belum ditentukan' ),
         'dealer'         => (string) ( $app['dealer'] ?: '-' ),
         'department'     => trim( (string) ( $app['assigned_department'] ?? '' ) ) ?: (string) ( $app['department'] ?: '-' ),
         'assigned_department_id' => (int) ( $app['assigned_department_id'] ?? 0 ),
+        'user_interview_mode' => strtoupper( trim( (string) ( $app['user_interview_mode'] ?? 'DEPARTMENT' ) ) ),
+        'user_interview_assignee_id' => (int) ( $app['user_interview_assignee_id'] ?? 0 ),
+        'user_interview_actor_role' => strtoupper( trim( (string) ( $app['user_interview_actor_role'] ?? '' ) ) ),
         'region'         => (string) ( $app['location'] ?: $app['province'] ?: '-' ),
         'hr_result'      => trim( (string) ( $app['hr_result'] ?? '' ) ) ?: 'Belum tersedia',
         'interview_date' => trim( (string) ( $app['user_scheduled_interview_date'] ?? '' ) ) ?: ( trim( (string) ( $app['user_interview_date'] ?? '' ) ) ?: '—' ),
@@ -233,6 +237,22 @@ if ( $show_notes && $selected_cand ) {
     }
 }
 $transfer_error = (string) ( $GLOBALS['daw_user_interview_transfer_error'] ?? '' );
+$hr_interview_submission = is_array( $GLOBALS['daw_user_interview_submission'] ?? null )
+    ? $GLOBALS['daw_user_interview_submission']
+    : [];
+$hr_submission_ratings = is_array( $hr_interview_submission['aspect_ratings'] ?? null )
+    ? $hr_interview_submission['aspect_ratings']
+    : [];
+$hr_submission_error = (string) ( $hr_interview_submission['error'] ?? '' );
+$current_oracle_account_id = absint( get_user_meta( get_current_user_id(), 'daw_oracle_account_id', true ) );
+$can_submit_hr_user_interview = $selected_cand
+    && current_user_can( 'manage_recruitment' )
+    && 'HR' === ( $selected_cand['user_interview_mode'] ?? '' )
+    && $current_oracle_account_id > 0
+    && $current_oracle_account_id === (int) ( $selected_cand['user_interview_assignee_id'] ?? 0 )
+    && 'INTERVIEW_USER' === ( $selected_cand['raw_status'] ?? '' )
+    && empty( $selected_cand['has_result'] );
+$current_interviewer_name = wp_get_current_user()->display_name ?: wp_get_current_user()->user_login;
 ?>
 <div class="daw-user-interview<?= $show_notes || $show_results ? ' daw-user-interview--notes daw-user-interview--results' : '' ?>">
     <?php if ( $show_notes || $show_results ) : ?>
@@ -271,6 +291,8 @@ $transfer_error = (string) ( $GLOBALS['daw_user_interview_transfer_error'] ?? ''
             <?php if ( $database_error ) : ?><div class="notice notice-error"><p>Data hasil wawancara User belum dapat dimuat dari Oracle. Silakan coba kembali.</p></div><?php endif; ?>
             <?php if ( $detail_database_error ) : ?><div class="notice notice-error"><p>Data akun departemen atau riwayat wawancara belum dapat dimuat. Coba kembali sebelum melakukan tindakan.</p></div><?php endif; ?>
             <?php if ( '' !== $transfer_error ) : ?><div class="notice notice-error"><p><?= esc_html( $transfer_error ) ?></p></div><?php endif; ?>
+            <?php if ( '' !== $hr_submission_error ) : ?><div class="notice notice-error" role="alert"><p><?= esc_html( $hr_submission_error ) ?></p></div><?php endif; ?>
+            <?php if ( '1' === sanitize_text_field( wp_unslash( $_GET['saved'] ?? '' ) ) ) : ?><div class="notice notice-success"><p>Hasil Wawancara User berhasil disimpan.</p></div><?php endif; ?>
             <a class="daw-user-interview__back" href="<?= esc_url( $list_url ) ?>"><span aria-hidden="true">&#8249;</span> Kembali ke Daftar Wawancara</a>
             <?php if ( '1' === sanitize_text_field( wp_unslash( $_GET['transferred'] ?? '' ) ) ) : ?>
                 <div class="notice notice-success"><p>Kandidat dipindahkan ke departemen tujuan. Hasil wawancara sebelumnya tersimpan di riwayat dan kandidat menunggu jadwal wawancara baru.</p></div>
@@ -308,7 +330,7 @@ $transfer_error = (string) ( $GLOBALS['daw_user_interview_transfer_error'] ?? ''
                             <?php if ( '' !== $selected_cand['interview_method'] ) : ?><div><dt>Metode</dt><dd><?= esc_html( $selected_cand['interview_method'] ) ?></dd></div><?php endif; ?>
                             <?php if ( '' !== $selected_cand['interview_location'] ) : ?><div><dt>Lokasi/Platform</dt><dd><?= esc_html( $selected_cand['interview_location'] ) ?></dd></div><?php endif; ?>
                             <?php if ( '' !== $selected_cand['interview_link'] ) : ?><div><dt>Link Wawancara</dt><dd><a href="<?= esc_url( $selected_cand['interview_link'] ) ?>" target="_blank" rel="noopener noreferrer"><?= esc_html( $selected_cand['interview_link'] ) ?></a></dd></div><?php endif; ?>
-                            <div><dt>Interviewer</dt><dd><?= esc_html( $selected_cand['interviewer'] ?: '—' ) ?></dd></div>
+                            <div><dt>Interviewer</dt><dd><?= esc_html( $selected_cand['interviewer'] ?: '—' ) ?><?php if ( ! empty( $selected_cand['has_result'] ) && '' !== $selected_cand['user_interview_actor_role'] ) : ?><small> · <?= 'ADMIN_HR' === $selected_cand['user_interview_actor_role'] ? 'Admin HR' : 'User Department' ?></small><?php endif; ?></dd></div>
                             <div><dt>Skor</dt><dd><?= '' !== $selected_cand['score'] ? esc_html( $selected_cand['score'] . '/100' ) : '—' ?></dd></div>
                             <div><dt>Rekomendasi</dt><dd><?= esc_html( $selected_cand['recommendation'] ?: 'Belum tersedia' ) ?></dd></div>
                             <div><dt>Keputusan Final HR</dt><dd><?= esc_html( 'Pending' === $selected_cand['final_decision'] ? 'Menunggu Keputusan' : $selected_cand['final_decision'] ) ?></dd></div>
@@ -331,6 +353,24 @@ $transfer_error = (string) ( $GLOBALS['daw_user_interview_transfer_error'] ?? ''
                                 <a class="button button-primary" href="<?= esc_url( $evidence_url ) ?>"><span class="dashicons dashicons-download" aria-hidden="true"></span>Unduh PDF Bukti Wawancara</a>
                             <?php endif; ?>
                         </div>
+                        <?php if ( $can_submit_hr_user_interview ) : ?>
+                            <form class="daw-hr-interview__card daw-hr-interview__form" method="post" action="<?= esc_url( add_query_arg( [ 'page' => 'recruitment-user-interview', 'view' => 'notes', 'application_id' => $selected_cand['application_id'] ], admin_url( 'admin.php' ) ) ) ?>">
+                                <h2>Penilaian Wawancara User oleh Admin HR</h2>
+                                <?php wp_nonce_field( 'daw_save_user_interview', 'daw_user_interview_nonce' ); ?>
+                                <input type="hidden" name="daw_ud_action" value="save_user_interview" />
+                                <input type="hidden" name="candidate_code" value="<?= esc_attr( (string) $selected_cand['application_id'] ) ?>" />
+                                <fieldset class="daw-hr-interview__choice-group daw-hr-interview__aspect-ratings">
+                                    <legend>Penilaian Aspek <b>*</b></legend>
+                                    <?php foreach ( Recruitment_Database::INTERVIEW_ASPECTS as $key => $label ) : ?>
+                                        <label class="daw-ud-rating-row"><?= esc_html( $label ) ?><select name="aspect_ratings[<?= esc_attr( $key ) ?>]" required><option value="">Pilih penilaian...</option><?php foreach ( Recruitment_Database::INTERVIEW_RATING_OPTIONS as $rating_option ) : ?><option value="<?= esc_attr( $rating_option ) ?>" <?= selected( (string) ( $hr_submission_ratings[ $key ] ?? '' ), $rating_option, false ) ?>><?= esc_html( $rating_option ) ?></option><?php endforeach; ?></select></label>
+                                    <?php endforeach; ?>
+                                </fieldset>
+                                <label>Nama Pewawancara <b>*</b><input type="text" name="interviewer" value="<?= esc_attr( (string) ( $hr_interview_submission['interviewer'] ?? $current_interviewer_name ) ) ?>" maxlength="100" required /></label>
+                                <fieldset class="daw-ud-recommendation"><legend>Rekomendasi <b>*</b></legend><div><?php foreach ( [ 'Diterima', 'Dipertimbangkan', 'Tidak Diterima' ] as $recommendation ) : ?><label><input type="radio" name="recommendation" value="<?= esc_attr( $recommendation ) ?>" <?= checked( (string) ( $hr_interview_submission['recommendation'] ?? '' ), $recommendation, false ) ?> required /><span><?= esc_html( $recommendation ) ?></span></label><?php endforeach; ?></div></fieldset>
+                                <label>Catatan Wawancara<textarea name="interview_notes" rows="4" maxlength="2000"><?= esc_textarea( (string) ( $hr_interview_submission['notes'] ?? '' ) ) ?></textarea></label>
+                                <button class="button button-primary" type="submit">Simpan Hasil Wawancara User</button>
+                            </form>
+                        <?php endif; ?>
                         <?php if ( ! empty( $selected_cand['has_result'] ) && 'Pending' === $selected_cand['final_decision'] ) : ?>
                             <details class="daw-user-interview__transfer">
                                 <summary>Pindahkan ke Departemen Lain</summary>

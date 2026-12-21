@@ -164,13 +164,32 @@
   color: var(--daw-gray);
   font-size: 11px;
 }
-.daw-account-menu__chevron {
+.daw-account-menu__menu-icon {
+  background: currentColor;
+  border-radius: 1px;
   color: var(--daw-gray);
-  font-size: 18px;
+  display: inline-block;
+  flex: 0 0 16px;
+  height: 2px;
   margin-left: 4px;
+  position: relative;
+  width: 16px;
 }
-.daw-account-menu__toggle[aria-expanded="true"] .daw-account-menu__chevron {
-  transform: rotate(180deg);
+.daw-account-menu__menu-icon::before,
+.daw-account-menu__menu-icon::after {
+  background: currentColor;
+  border-radius: inherit;
+  content: "";
+  height: 2px;
+  left: 0;
+  position: absolute;
+  width: 100%;
+}
+.daw-account-menu__menu-icon::before {
+  top: -5px;
+}
+.daw-account-menu__menu-icon::after {
+  top: 5px;
 }
 .daw-account-menu__panel {
   background: #fff;
@@ -409,6 +428,18 @@
   padding: 14px 16px;
   width: 100%;
 }
+.daw-recruitment__search > .daw-recruitment__button {
+  align-items: center;
+  flex: 0 0 48px;
+  justify-content: center;
+  padding: 0;
+}
+.daw-recruitment__search svg,
+.daw-recruitment__filter-actions svg {
+  display: block;
+  height: 18px;
+  width: 18px;
+}
 .daw-recruitment__filters {
   align-items: end;
   background: #fff;
@@ -442,21 +473,32 @@
 .daw-recruitment__filter-actions {
   align-items: center;
   display: flex;
-  gap: 12px;
+  gap: 8px;
   white-space: nowrap;
 }
 .daw-recruitment__filter-actions button {
+  align-items: center;
   border: 0;
   cursor: pointer;
   min-height: 46px;
+  justify-content: center;
+  padding: 0;
+  width: 46px;
 }
 .daw-recruitment__filter-actions a {
+  align-items: center;
+  background: #fff;
+  border: 1px solid var(--daw-border);
   border-radius: 4px;
   color: var(--daw-gray);
-  font-size: 13px;
+  display: inline-flex;
+  flex: 0 0 46px;
   font-weight: 600;
-  padding: 11px 4px;
+  height: 46px;
+  justify-content: center;
+  padding: 0;
   text-decoration: none;
+  width: 46px;
 }
 .daw-recruitment__filter-actions a:hover {
   color: var(--daw-red);
@@ -550,6 +592,9 @@
   background: var(--daw-charcoal);
   color: #fff;
   padding: 48px 24px 22px;
+}
+.daw-recruitment__footer-brand-copy {
+  margin: 6px 0 0;
 }
 .daw-recruitment__footer-grid {
   display: grid;
@@ -2958,6 +3003,12 @@
   .daw-account__row-actions {
     flex-wrap: wrap;
   }
+
+  .daw-pauli-grid__title {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
   .daw-application-wizard__progress {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -3698,8 +3749,9 @@
     grid-template-columns: 1fr;
   }
   .daw-recruitment__filter-actions {
-    align-items: stretch;
-    flex-direction: column;
+    align-items: center;
+    flex-direction: row;
+    justify-content: flex-end;
   }
   .daw-recruitment__footer-grid {
     grid-template-columns: 1fr 1fr;
@@ -5102,18 +5154,11 @@ body:has(.daw-account-auth) .daw-account-auth__main {
 .daw-personality-assessment__progress strong {
   color: var(--daw-charcoal);
 }
-.daw-personality-assessment__reminder,
 .daw-personality-assessment__validation,
 .daw-personality-assessment__save-status {
   font-size: 12px;
   line-height: 1.5;
   margin: 8px 0;
-}
-.daw-personality-assessment__reminder {
-  background: #fff4ce;
-  border-radius: 6px;
-  color: #825400;
-  padding: 10px 12px;
 }
 .daw-personality-assessment__validation {
   background: #fff0ef;
@@ -5168,6 +5213,10 @@ body:has(.daw-account-auth) .daw-account-auth__main {
 }
 .daw-personality-assessment__disc-head > span:not(:first-child) {
   text-align: center;
+}
+.daw-personality-assessment__disc-head > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .daw-personality-assessment__disc-row {
   border-top: 1px solid #eeeef0;
@@ -5317,6 +5366,10 @@ body:has(.daw-account-auth) .daw-account-auth__main {
   background: #f4f4f6;
   min-height: 100vh;
 }
+.daw-recruitment--exam-active > .daw-recruitment__footer,
+.daw-recruitment--pauli:has(.daw-pauli-live) > .daw-recruitment__footer {
+  display: none !important;
+}
 .daw-exam-bar {
   align-items: center;
   background: #1c1c1e;
@@ -5395,7 +5448,8 @@ body:has(.daw-account-auth) .daw-account-auth__main {
 .daw-exam-primary {
   min-width: 0;
 }
-.daw-recruitment--iq .daw-exam-layout {
+.daw-recruitment--iq .daw-exam-layout,
+.daw-recruitment--personality .daw-exam-layout {
   display: block;
 }
 .daw-recruitment--iq .daw-exam-primary {
@@ -5512,7 +5566,7 @@ body:has(.daw-account-auth) .daw-account-auth__main {
 }
 .daw-recruitment--exam-active .daw-personality-assessment__disc-head,
 .daw-recruitment--exam-active .daw-personality-assessment__disc-row {
-  grid-template-columns: minmax(0, 1fr) 78px 78px;
+  grid-template-columns: minmax(0, 1fr) 112px 112px;
 }
 .daw-recruitment--exam-active .daw-personality-assessment__disc-head {
   padding: 12px 4px 7px;
@@ -6356,6 +6410,9 @@ body:has(.daw-account-auth) .daw-account-auth__main {
   color: #1c1c1e;
   font-size: clamp(24px, 3vw, 32px);
   margin: 0 0 8px;
+}
+.daw-recruitment__prepare-intro {
+  text-align: center;
 }
 .daw-recruitment__prepare-intro p {
   color: var(--daw-gray);
@@ -7961,6 +8018,9 @@ body:has(.daw-account-auth) .daw-account-auth__main {
   justify-content: space-between;
   padding: 6px 8px;
 }
+.daw-pauli-live .daw-pauli-assessment__timers > .daw-pauli-assessment__segment-timer {
+  display: none;
+}
 .daw-pauli-live .daw-pauli-assessment__timers span {
   font-size: 8px;
   font-weight: 700;
@@ -8177,6 +8237,200 @@ body:has(.daw-account-auth) .daw-account-auth__main {
   .daw-pauli-live__footer {
     align-items: flex-start;
     gap: 8px;
+  }
+}
+
+.daw-recruitment__psychotest-shell--pauli-grid {
+  max-width: 1540px !important;
+}
+.daw-pauli-assessment--grid {
+  padding: 0 18px 16px;
+}
+.daw-pauli-assessment--grid .daw-pauli-assessment__header {
+  margin-left: -18px;
+  margin-right: -18px;
+}
+.daw-pauli-grid__title {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 22px 0 10px;
+}
+
+.daw-pauli-grid__title strong {
+    font-size: 1.1rem;
+}
+
+.daw-pauli-grid__title span {
+    color: #64748b;
+    font-size: 0.875rem;
+}
+
+.daw-pauli-grid__legend {
+  align-items: center;
+  display: flex;
+  gap: 14px;
+  justify-content: flex-end;
+  margin: 8px 0;
+}
+.daw-pauli-grid__legend > span {
+  align-items: center;
+  display: inline-flex;
+  font-size: 10px;
+  gap: 5px;
+}
+.daw-pauli-grid__legend i {
+  border: 1px solid #cbd5e1;
+  display: inline-block;
+  height: 10px;
+  width: 10px;
+}
+.daw-pauli-grid__legend-active {
+  background: #dbeafe;
+  border-color: #3b82f6 !important;
+}
+.daw-pauli-grid__legend-doubt {
+  background: #fff7ed;
+  border-color: #f59e0b !important;
+}
+.daw-pauli-grid__viewport {
+  border: 1px solid #d5dce5;
+  border-radius: 8px;
+  height: min(74vh, 760px);
+  min-height: 420px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+}
+.daw-pauli-grid {
+  align-items: start;
+  display: flex;
+  gap: 8px;
+  min-height: 100%;
+  width: max-content;
+}
+.daw-pauli-grid__column {
+  background: #fff;
+  border: 1px solid #dbe3ec;
+  border-radius: 8px;
+  display: grid;
+  grid-template-rows: 26px repeat(100, 25px);
+  min-width: 72px;
+  padding: 4px;
+  width: 72px;
+}
+.daw-pauli-grid__column.is-active {
+  background: #f8fbff;
+  border: 2px solid #3b82f6;
+  padding: 3px;
+}
+.daw-pauli-grid__heading {
+  align-items: center;
+  border-bottom: 1px solid #dbe3ec;
+  color: #64748b;
+  display: flex;
+  font-size: 9px;
+  font-weight: 800;
+  justify-content: center;
+  letter-spacing: 0.03em;
+}
+.daw-pauli-grid__cell {
+  align-items: center;
+  border-bottom: 1px solid #f1f5f9;
+  display: grid;
+  gap: 2px;
+  grid-template-columns: minmax(0, 1fr) 24px 12px;
+  min-width: 0;
+  padding: 1px 0;
+}
+.daw-pauli-grid__question {
+  color: #334155;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+.daw-pauli-grid__answer {
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 3px;
+  color: #334155;
+  font-size: 10px;
+  height: 20px;
+  min-width: 0;
+  padding: 0 1px;
+  text-align: center;
+  width: 24px;
+}
+.daw-recruitment--pauli .daw-pauli-grid__answer {
+  font-size: 10px;
+  line-height: 1;
+}
+.daw-pauli-grid__answer:disabled {
+  background: #f8fafc;
+  color: transparent;
+  cursor: not-allowed;
+  opacity: 0.75;
+}
+.daw-pauli-grid__cell.is-locked {
+  background: #f1f5f9;
+}
+.daw-pauli-grid__cell.is-locked .daw-pauli-grid__question {
+  color: #64748b;
+}
+.daw-pauli-grid__cell.is-locked .daw-pauli-grid__answer:disabled {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+  opacity: 1;
+}
+.daw-pauli-grid__answer:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgb(59 130 246 / 22%);
+  outline: 0;
+}
+.daw-pauli-grid__doubt {
+  align-items: center;
+  background: #fff;
+  border: 1px solid #dbe3ec;
+  border-radius: 3px;
+  color: #9a6a13;
+  cursor: pointer;
+  display: flex;
+  font-size: 8px;
+  height: 13px;
+  justify-content: center;
+  line-height: 1;
+  padding: 0;
+  width: 12px;
+}
+.daw-recruitment--pauli .daw-pauli-grid__doubt {
+  font-size: 8px;
+  line-height: 1;
+}
+.daw-pauli-grid__cell.is-doubt .daw-pauli-grid__doubt {
+  background: #fff7ed;
+  border-color: #f59e0b;
+}
+.daw-pauli-grid__cell.is-doubt .daw-pauli-grid__answer {
+  border-color: #f59e0b;
+}
+@media (max-width: 600px) {
+  .daw-pauli-assessment--grid {
+    padding: 0 10px 12px;
+  }
+  .daw-pauli-assessment--grid .daw-pauli-assessment__header {
+    margin-left: -10px;
+    margin-right: -10px;
+  }
+  .daw-pauli-grid__viewport {
+    height: 68vh;
+    min-height: 360px;
+    padding: 5px;
+  }
+  .daw-pauli-grid__column {
+    min-width: 70px;
+    width: 70px;
   }
 }
 
@@ -8547,6 +8801,24 @@ body:has(.daw-recruitment) main.daw-account__main--profile {
 .daw-recruitment__button--ghost:hover {
   background: #e2e8f0 !important;
   color: #0f172a !important;
+}
+
+.daw-recruitment__psychotest-footer--split [data-device-retry] {
+  background: #d6273f !important;
+  border-color: #d6273f !important;
+  color: #fff !important;
+  font-weight: 700 !important;
+}
+
+.daw-recruitment__psychotest-footer--split [data-device-retry]:hover {
+  background: #b91c32 !important;
+  border-color: #b91c32 !important;
+  color: #fff !important;
+}
+
+.daw-recruitment__psychotest-footer--split [data-device-retry]:focus-visible {
+  outline: 3px solid #7f1d1d;
+  outline-offset: 2px;
 }
 
 .daw-identity-btn-confirm {

@@ -140,8 +140,7 @@ $device_url = recruitment_get_public_url( 'psychotest-device', $device_arguments
                 </div>
 
                 <div class="daw-recruitment__prepare-actions">
-                    <a class="daw-recruitment__button daw-recruitment__button--full" href="<?= esc_url( $device_url ) ?>">Saya Siap — Periksa Perangkat &rarr;</a>
-                    <p>Setelah persiapan dan verifikasi identitas selesai, Anda dapat memulai Tes IQ.</p>
+                    <a class="daw-recruitment__button daw-recruitment__button--full" href="<?= esc_url( $device_url ) ?>">Lanjut</a>
                 </div>
             </div>
         </div>

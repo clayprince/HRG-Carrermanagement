@@ -20,6 +20,7 @@ class Recruitment_Admin {
 		add_action( 'admin_post_daw_change_department_password', [ $this, 'handle_department_password_change' ] );
 		add_action( 'admin_post_daw_save_vacancy', [ $this, 'handle_vacancy_save' ] );
 		add_action( 'admin_post_daw_set_vacancy_status', [ $this, 'handle_vacancy_status' ] );
+		add_action( 'admin_post_daw_delete_vacancy', [ $this, 'handle_vacancy_delete' ] );
 		add_action( 'admin_post_daw_update_application_status', [ $this, 'handle_application_status' ] );
 		add_action( 'admin_post_daw_assign_user_department', [ $this, 'handle_user_department_assignment' ] );
 		add_action( 'admin_post_daw_save_hr_interview', [ $this, 'handle_hr_interview_save' ] );
@@ -221,7 +222,7 @@ class Recruitment_Admin {
 					<h1 id="daw-vacancy-overview-title">Lowongan</h1>
 					<p class="daw-vacancy-overview__description">Kelola posisi dan publikasi lowongan kerja.</p>
 				</div>
-				<a class="daw-vacancy-overview__create" href="<?= esc_url( add_query_arg( 'view', 'create', recruitment_get_admin_url( 'vacancies' ) ) ) ?>"><span aria-hidden="true">+</span> Buat Lowongan</a>
+				<a class="daw-vacancy-overview__requests" href="<?= esc_url( recruitment_get_admin_url( 'applications' ) ) ?>">Lihat Pengajuan FPTK</a>
 			</div>
 			<div class="daw-vacancy-overview__stats" aria-label="Ringkasan lowongan">
 				<div class="daw-vacancy-overview__stat daw-vacancy-overview__stat--total"><span>Total Lowongan</span><strong><?= esc_html( number_format_i18n( $total ) ) ?></strong></div>
@@ -324,24 +325,40 @@ class Recruitment_Admin {
 		check_admin_referer( 'daw_save_vacancy' );
 
 		$vacancy_id = absint( $_POST['vacancy_id'] ?? 0 );
+		if ( ! $vacancy_id || ! $this->can_manage_vacancy( $vacancy_id ) ) {
+			wp_die( esc_html__( 'Lowongan baru hanya dapat dibuat melalui pengajuan FPTK dari akun User Department.', 'recruitment-plugin' ), '', [ 'response' => 403 ] );
+		}
+
+		$approved_request = recruitment_get_approved_vacancy_request( $vacancy_id );
+		$headcount = is_array( $approved_request ) ? $approved_request['headcount'] : null;
+		$department_id = is_array( $approved_request )
+			? absint( $approved_request['fields']['department_id'] ?? get_user_meta( $approved_request['owner_id'], 'daw_department_id', true ) )
+			: 0;
+		if ( ! is_int( $headcount ) || 1 > $headcount || $department_id < 1 ) {
+			$this->redirect_to_vacancies( 'request_required', $vacancy_id );
+		}
+
 		$title = sanitize_text_field( wp_unslash( $_POST['title'] ?? '' ) );
 		$description = sanitize_textarea_field( wp_unslash( $_POST['description'] ?? '' ) );
 		$responsibilities = sanitize_textarea_field( wp_unslash( $_POST['responsibilities'] ?? '' ) );
 		$requirements = sanitize_textarea_field( wp_unslash( $_POST['requirements'] ?? '' ) );
 		$type = sanitize_text_field( wp_unslash( $_POST['type'] ?? '' ) );
 		$region = sanitize_text_field( wp_unslash( $_POST['region'] ?? '' ) );
-		$department_id = absint( $_POST['department_id'] ?? 0 );
 		$dealer = sanitize_text_field( wp_unslash( $_POST['dealer'] ?? '' ) );
 		$location = sanitize_text_field( wp_unslash( $_POST['location'] ?? '' ) );
-		$headcount_raw = isset( $_POST['headcount'] ) && is_scalar( $_POST['headcount'] )
-			? wp_unslash( (string) $_POST['headcount'] )
-			: '';
-		$headcount = filter_var( $headcount_raw, FILTER_VALIDATE_INT );
-		if ( ( ! is_int( $headcount ) || 1 > $headcount ) && $vacancy_id ) {
-			$headcount = recruitment_get_vacancy_requested_headcount( $vacancy_id );
-		}
 		$deadline = sanitize_text_field( wp_unslash( $_POST['deadline'] ?? '' ) );
 		$status = sanitize_key( wp_unslash( $_POST['status'] ?? 'draft' ) );
+		$posted_department_id = absint( $_POST['department_id'] ?? 0 );
+		$posted_headcount = isset( $_POST['headcount'] ) && is_scalar( $_POST['headcount'] )
+			? filter_var( wp_unslash( (string) $_POST['headcount'] ), FILTER_VALIDATE_INT )
+			: null;
+		if (
+			( $posted_department_id && $posted_department_id !== $department_id )
+			|| ( is_int( $posted_headcount ) && $posted_headcount !== $headcount )
+		) {
+			$this->redirect_to_vacancies( 'request_mismatch', $vacancy_id );
+		}
+
 		$database = new Recruitment_Database();
 		$departments = $database->get_departments();
 		if ( $database->has_error() ) {
@@ -354,39 +371,24 @@ class Recruitment_Admin {
 				break;
 			}
 		}
-		$valid_date = DateTimeImmutable::createFromFormat( '!Y-m-d', $deadline );
-		$date_errors = DateTimeImmutable::getLastErrors();
-		$is_valid_date = $valid_date && ( false === $date_errors || ( 0 === $date_errors['warning_count'] && 0 === $date_errors['error_count'] ) )
-			&& $valid_date->format( 'Y-m-d' ) === $deadline
-			&& $deadline >= current_time( 'Y-m-d' );
-
-		if ( '' === $title || '' === $dealer || '' === $department_name || ! is_int( $headcount ) || 1 > $headcount || ! $is_valid_date || ! in_array( $status, [ 'draft', 'published' ], true ) ) {
+		if ( '' === $title || '' === $dealer || '' === $department_name || ! recruitment_is_valid_vacancy_deadline( $deadline ) || ! in_array( $status, [ 'draft', 'published' ], true ) ) {
 			$this->redirect_to_vacancies( 'invalid_data', $vacancy_id );
 		}
-		if ( $vacancy_id && ! $this->can_manage_vacancy( $vacancy_id ) ) {
-			wp_die( esc_html__( 'Lowongan yang akan diubah tidak ditemukan atau tidak dapat diakses.', 'recruitment-plugin' ) );
-		}
-		if ( 'published' === $status && ( ! $vacancy_id || ! recruitment_has_approved_vacancy_request( $vacancy_id ) ) ) {
-			$this->redirect_to_vacancies( 'request_required', $vacancy_id );
-		}
-		$is_filled = $vacancy_id && '1' === (string) get_post_meta( $vacancy_id, '_daw_vacancy_filled', true );
+		$is_filled = '1' === (string) get_post_meta( $vacancy_id, '_daw_vacancy_filled', true );
 		if ( $is_filled && 'published' === $status ) {
 			$this->redirect_to_vacancies( 'already_filled', $vacancy_id );
 		}
 
 		$post_data = [
-			'post_type' => 'daw_vacancy',
-			'post_status' => $is_filled ? 'private' : ( 'published' === $status ? 'publish' : 'draft' ),
+			'ID' => $vacancy_id,
 			'post_title' => $title,
 			'post_content' => $description,
 			'post_excerpt' => wp_trim_words( $description, 24 ),
 		];
-		if ( $vacancy_id ) {
-			$post_data['ID'] = $vacancy_id;
-		}
-		$post_id = wp_insert_post( $post_data, true );
-		if ( is_wp_error( $post_id ) ) {
-			error_log( 'Recruitment vacancy could not be saved: ' . $post_id->get_error_message() );
+		$updated_post = wp_update_post( $post_data, true );
+		if ( is_wp_error( $updated_post ) || ! $updated_post ) {
+			$error = is_wp_error( $updated_post ) ? $updated_post->get_error_message() : 'WordPress did not update the post.';
+			error_log( 'Recruitment vacancy could not be saved: ' . $error );
 			$this->redirect_to_vacancies( 'save_failed', $vacancy_id );
 		}
 
@@ -405,14 +407,27 @@ class Recruitment_Admin {
 				'_daw_vacancy_status' => $is_filled ? 'closed' : $status,
 			] as $meta_key => $meta_value
 		) {
-			update_post_meta( $post_id, $meta_key, $meta_value );
+			update_post_meta( $vacancy_id, $meta_key, $meta_value );
 		}
-		$headcount_sync = $database->sync_wordpress_vacancy_headcount( (int) $post_id, $headcount );
+
+		$post_status = $is_filled ? 'private' : ( 'published' === $status ? 'publish' : 'draft' );
+		$status_update = wp_update_post( [ 'ID' => $vacancy_id, 'post_status' => $post_status ], true );
+		if ( is_wp_error( $status_update ) || get_post_status( $vacancy_id ) !== $post_status ) {
+			if ( 'publish' === $post_status ) {
+				$error = is_wp_error( $status_update ) ? $status_update->get_error_message() : 'WordPress did not publish the linked vacancy.';
+				error_log( 'Recruitment vacancy could not be published: ' . $error );
+				$this->redirect_to_vacancies( 'publish_failed', $vacancy_id );
+			}
+			$error = is_wp_error( $status_update ) ? $status_update->get_error_message() : 'WordPress did not update the vacancy status.';
+			error_log( 'Recruitment vacancy status could not be updated: ' . $error );
+			$this->redirect_to_vacancies( 'save_failed', $vacancy_id );
+		}
+		$headcount_sync = $database->sync_wordpress_vacancy_headcount( $vacancy_id, $headcount );
 		if ( empty( $headcount_sync['success'] ) ) {
-			$this->redirect_to_vacancies( 'headcount_sync_failed', (int) $post_id );
+			$this->redirect_to_vacancies( 'headcount_sync_failed', $vacancy_id );
 		}
 		if ( ! empty( $headcount_sync['warning'] ) ) {
-			$this->redirect_to_vacancies( 'close_warning', (int) $post_id );
+			$this->redirect_to_vacancies( 'close_warning', $vacancy_id );
 		}
 
 		$this->redirect_to_vacancies( 'saved' );
@@ -436,6 +451,10 @@ class Recruitment_Admin {
 			$this->redirect_to_vacancies( 'request_required', $vacancy_id );
 		}
 		if ( 'published' === $status ) {
+			$deadline = (string) get_post_meta( $vacancy_id, '_daw_deadline', true );
+			if ( ! recruitment_is_valid_vacancy_deadline( $deadline ) ) {
+				$this->redirect_to_vacancies( 'deadline_required', $vacancy_id );
+			}
 			$headcount = filter_var( get_post_meta( $vacancy_id, '_daw_headcount', true ), FILTER_VALIDATE_INT );
 			if ( ! is_int( $headcount ) || 1 > $headcount ) {
 				$notice = recruitment_get_vacancy_requested_headcount( $vacancy_id ) ? 'headcount_save_first' : 'headcount_required';
@@ -454,10 +473,56 @@ class Recruitment_Admin {
 		$this->redirect_to_vacancies( 'status_updated' );
 	}
 
+	public function handle_vacancy_delete(): void {
+		if ( ! current_user_can( 'manage_recruitment' ) ) {
+			wp_die( esc_html__( 'Anda tidak memiliki izin untuk menghapus draft lowongan.', 'recruitment-plugin' ) );
+		}
+
+		$vacancy_id = absint( $_POST['vacancy_id'] ?? 0 );
+		check_admin_referer( 'daw_delete_vacancy_' . $vacancy_id );
+		if (
+			! $this->can_manage_vacancy( $vacancy_id )
+			|| 'draft' !== get_post_status( $vacancy_id )
+			|| 'draft' !== recruitment_get_vacancy_effective_status( $vacancy_id )
+		) {
+			wp_die( esc_html__( 'Hanya draft lowongan yang dapat dipindahkan ke Trash.', 'recruitment-plugin' ), '', [ 'response' => 403 ] );
+		}
+
+		$approved_request = recruitment_get_approved_vacancy_request( $vacancy_id );
+		wp_trash_post( $vacancy_id );
+		if ( 'trash' !== get_post_status( $vacancy_id ) ) {
+			error_log( 'Recruitment draft vacancy could not be moved to Trash: ' . $vacancy_id );
+			$this->redirect_to_vacancies( 'draft_delete_failed' );
+		}
+
+		if ( is_array( $approved_request ) ) {
+			$owner_id = absint( $approved_request['owner_id'] );
+			$request_code = (string) $approved_request['request_code'];
+			$owner_requests = get_user_meta( $owner_id, 'daw_department_job_requests', true );
+			if ( is_array( $owner_requests ) && isset( $owner_requests[ $request_code ] ) && is_array( $owner_requests[ $request_code ] ) ) {
+				unset( $owner_requests[ $request_code ]['vacancy_id'] );
+				$owner_requests[ $request_code ]['updated_at'] = current_time( 'mysql' );
+				update_user_meta( $owner_id, 'daw_department_job_requests', $owner_requests );
+				$verified_requests = get_user_meta( $owner_id, 'daw_department_job_requests', true );
+				if ( is_array( $verified_requests ) && empty( $verified_requests[ $request_code ]['vacancy_id'] ) ) {
+					delete_post_meta( $vacancy_id, '_daw_fptk_code' );
+				} else {
+					error_log( 'Recruitment FPTK link could not be removed from trashed vacancy: ' . $vacancy_id );
+					$this->redirect_to_vacancies( 'draft_deleted_fptk_unlink_failed' );
+				}
+			} else {
+				error_log( 'Recruitment FPTK owner record was not found for trashed vacancy: ' . $vacancy_id );
+				$this->redirect_to_vacancies( 'draft_deleted_fptk_unlink_failed' );
+			}
+		}
+
+		$this->redirect_to_vacancies( 'draft_deleted' );
+	}
+
 	private function redirect_to_vacancies( string $notice, int $edit_id = 0 ): void {
 		$args = [ 'page' => 'recruitment-vacancies', 'vacancy_notice' => $notice ];
 		if ( $edit_id ) {
-			$args['view'] = 'create';
+			$args['view'] = 'edit';
 			$args['edit_vacancy'] = $edit_id;
 		}
 		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) );
@@ -554,13 +619,12 @@ class Recruitment_Admin {
 		$application_id = absint( $_POST['application_id'] ?? 0 );
 		check_admin_referer( 'daw_send_final_decision_email_' . $application_id );
 
-		$redirect = static function ( string $result ) use ( $application_id ): void {
+		$redirect = static function ( string $result ): void {
 			wp_safe_redirect(
 				add_query_arg(
 					[
 						'page' => 'recruitment-final-decision',
 						'section' => 'email',
-						'application_id' => $application_id,
 						'email_result' => $result,
 					],
 					admin_url( 'admin.php' )
@@ -632,6 +696,23 @@ class Recruitment_Admin {
 			$redirect( 'stale_preview' );
 		}
 
+		$recipient = isset( $_POST['recipient_email'] ) && is_scalar( $_POST['recipient_email'] )
+			? sanitize_email( wp_unslash( (string) $_POST['recipient_email'] ) )
+			: '';
+		if ( ! is_email( $recipient ) ) {
+			$redirect( 'invalid_recipient' );
+		}
+
+		$subject = isset( $_POST['email_subject'] ) && is_scalar( $_POST['email_subject'] )
+			? sanitize_text_field( wp_unslash( (string) $_POST['email_subject'] ) )
+			: '';
+		$body = isset( $_POST['email_body'] ) && is_scalar( $_POST['email_body'] )
+			? sanitize_textarea_field( wp_unslash( (string) $_POST['email_body'] ) )
+			: '';
+		if ( '' === trim( $subject ) || '' === trim( $body ) ) {
+			$redirect( 'empty_fields' );
+		}
+
 		$existing_record = recruitment_get_final_decision_email_record( (string) $application_id, $decision, $event_key );
 		if ( is_array( $existing_record ) && 'sending' === $existing_record['status'] ) {
 			$last_attempt = absint( $existing_record['attempted_at'] );
@@ -639,6 +720,15 @@ class Recruitment_Admin {
 				$redirect( 'sending' );
 			}
 		}
+		$candidate_id = absint( $application['applicant_id'] ?? 0 );
+		$current_recipient = sanitize_email( (string) ( $application['applicant_email'] ?? '' ) );
+		if ( $recipient !== $current_recipient ) {
+			$email_update = $database->update_candidate_email( $candidate_id, $recipient );
+			if ( empty( $email_update['success'] ) ) {
+				$redirect( 'recipient_update_failed' );
+			}
+		}
+
 		$was_sent = recruitment_final_decision_email_is_sent( (string) $application_id, $event_key, $decision );
 		$previous_sent_at = $was_sent && is_array( $existing_record ) ? $existing_record['sent_at'] : '';
 		$attempted_at = (string) time();
@@ -659,13 +749,25 @@ class Recruitment_Admin {
 
 		$name = trim( (string) ( $application['applicant_name'] ?? '' ) ) ?: 'Pelamar';
 		$position = trim( (string) ( $application['title'] ?? '' ) ) ?: 'lowongan yang Anda lamar';
-		$decision_label = 'DITERIMA' === $decision ? 'Diterima' : 'Tidak Diterima';
-		$subject = 'Hasil Akhir Rekrutmen - ' . $position;
-		$message = '<p>Halo ' . esc_html( $name ) . ',</p>'
-			. '<p>Kami informasikan hasil akhir proses rekrutmen untuk posisi <strong>' . esc_html( $position ) . '</strong>.</p>'
-			. '<p>Keputusan akhir: <strong>' . esc_html( $decision_label ) . '</strong>.</p>'
-			. '<p>Terima kasih telah mengikuti proses rekrutmen DAW.</p>'
-			. '<p>Salam,<br>Tim Rekrutmen DAW</p>';
+		$email_vars = [
+			'nama' => $name,
+			'posisi' => $position,
+			'dealer' => (string) ( $application['dealer'] ?? $application['location'] ?? 'PT Daya Adicipta Wisesa' ),
+			'tahap' => 'Final Decision',
+			'tanggal' => wp_date( 'j F Y' ),
+		];
+		$subject = recruitment_replace_template_placeholders( $subject, $email_vars );
+		$body = recruitment_replace_template_placeholders( $body, $email_vars );
+		$email_content = recruitment_build_final_decision_email( $name, $position, $decision, $subject, $body );
+		$subject = $email_content['subject'];
+		$message = $email_content['html'];
+		$email_settings = ( new Recruitment_Plugin() )->get_email_settings();
+		$headers = [ 'Content-Type: text/html; charset=UTF-8' ];
+		if ( ! empty( $email_settings['from_email'] ) && is_email( $email_settings['from_email'] ) ) {
+			$from_name = ! empty( $email_settings['from_name'] ) ? $email_settings['from_name'] : 'Rekrutmen PT Daya Adicipta Wisesa';
+			$headers[] = 'From: ' . $from_name . ' <' . $email_settings['from_email'] . '>';
+			$headers[] = 'Reply-To: ' . $email_settings['from_email'];
+		}
 		$mail_error = '';
 		$error_catcher = static function ( $error ) use ( &$mail_error ): void {
 			if ( is_wp_error( $error ) ) {
@@ -673,7 +775,7 @@ class Recruitment_Admin {
 			}
 		};
 		add_action( 'wp_mail_failed', $error_catcher );
-		$sent = wp_mail( $recipient, $subject, $message, [ 'Content-Type: text/html; charset=UTF-8' ] );
+		$sent = wp_mail( $recipient, $subject, $message, $headers );
 		remove_action( 'wp_mail_failed', $error_catcher );
 
 		$record_saved = recruitment_save_final_decision_email_record(
@@ -771,19 +873,24 @@ class Recruitment_Admin {
 	}
 
 	public function handle_user_interview_post(): void {
+		$page = sanitize_key( $_GET['page'] ?? '' );
 		$action = isset( $_POST['daw_ud_action'] ) && is_scalar( $_POST['daw_ud_action'] )
 			? sanitize_key( wp_unslash( (string) $_POST['daw_ud_action'] ) )
 			: '';
 		if (
 			'POST' !== strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) )
-			|| 'daw-user-department' !== sanitize_key( $_GET['page'] ?? '' )
+			|| ! in_array( $page, [ 'daw-user-department', 'recruitment-user-interview' ], true )
 			|| 'save_user_interview' !== $action
 		) {
 			return;
 		}
 
+		$is_hr_interview = 'recruitment-user-interview' === $page;
 		$account_id = absint( get_user_meta( get_current_user_id(), 'daw_oracle_account_id', true ) );
-		if ( ! current_user_can( 'manage_user_department' ) || $account_id < 1 ) {
+		$has_permission = $is_hr_interview
+			? current_user_can( 'manage_recruitment' )
+			: current_user_can( 'manage_user_department' );
+		if ( ! $has_permission || $account_id < 1 ) {
 			wp_die( esc_html__( 'Anda tidak memiliki izin untuk menyimpan hasil wawancara.', 'recruitment-plugin' ) );
 		}
 
@@ -834,21 +941,27 @@ class Recruitment_Admin {
 					'notes' => $notes,
 					'interviewer' => $interviewer,
 					'department' => (string) get_user_meta( get_current_user_id(), 'daw_department', true ),
+					'actor_role' => $is_hr_interview ? 'ADMIN_HR' : 'USER_DEPARTMENT',
 				]
 			);
 			if ( empty( $save_result['success'] ) ) {
 				$error = (string) ( $save_result['error'] ?? 'Hasil wawancara gagal disimpan. Silakan coba lagi.' );
 			} else {
+				$redirect_args = $is_hr_interview
+					? [
+						'page' => 'recruitment-user-interview',
+						'view' => 'notes',
+						'application_id' => $application_id,
+						'saved' => '1',
+					]
+					: [
+						'page' => 'daw-user-department',
+						'view' => 'interview-detail',
+						'candidate_code' => $application_id,
+						'saved' => '1',
+					];
 				wp_safe_redirect(
-					add_query_arg(
-						[
-							'page' => 'daw-user-department',
-							'view' => 'interview-detail',
-							'candidate_code' => $application_id,
-							'saved' => '1',
-						],
-						admin_url( 'admin.php' )
-					)
+					add_query_arg( $redirect_args, admin_url( 'admin.php' ) )
 				);
 				exit;
 			}
@@ -922,16 +1035,15 @@ class Recruitment_Admin {
 				if ( ! is_int( $headcount ) || 1 > $headcount ) {
 					wp_die( esc_html__( 'Jumlah kebutuhan harus berupa bilangan bulat positif sebelum pengajuan dapat disetujui.', 'recruitment-plugin' ) );
 				}
-				$department_name = trim( sanitize_text_field( (string) ( $fields['department'] ?? '' ) ) );
-				$department_id = 0;
+				$department_name = '';
+				$department_id = absint( $fields['department_id'] ?? get_user_meta( $owner_id, 'daw_department_id', true ) );
 				$database = new Recruitment_Database();
 				$departments = $database->get_departments();
 				if ( $database->has_error() ) {
 					wp_die( esc_html__( 'Daftar departemen Oracle tidak tersedia. Lowongan belum dapat dibuat.', 'recruitment-plugin' ) );
 				}
 				foreach ( $departments as $department ) {
-					if ( 0 === strcasecmp( trim( (string) $department['name'] ), $department_name ) ) {
-						$department_id = (int) $department['id'];
+					if ( (int) $department['id'] === $department_id ) {
 						$department_name = (string) $department['name'];
 						break;
 					}
@@ -1216,6 +1328,9 @@ class Recruitment_Admin {
 		$department_id = isset( $_POST['target_department_id'] ) && is_scalar( $_POST['target_department_id'] )
 			? absint( wp_unslash( (string) $_POST['target_department_id'] ) )
 			: 0;
+		$user_interview_mode = isset( $_POST['user_interview_mode'] ) && is_scalar( $_POST['user_interview_mode'] )
+			? strtoupper( sanitize_key( wp_unslash( (string) $_POST['user_interview_mode'] ) ) )
+			: 'DEPARTMENT';
 		$notes = isset( $_POST['notes'] ) && is_scalar( $_POST['notes'] )
 			? sanitize_textarea_field( wp_unslash( (string) $_POST['notes'] ) )
 			: '';
@@ -1237,6 +1352,7 @@ class Recruitment_Admin {
 				$result,
 				$department_id,
 				$department_account_id,
+				$user_interview_mode,
 				$interviewer,
 				$notes,
 				$interview_date,
@@ -1266,6 +1382,9 @@ class Recruitment_Admin {
 
 		$redirect_args = [ 'page' => 'recruitment-hr-interview' ];
 		$redirect_args['hr_interview'] = 'LOLOS' === $result ? 'saved' : 'failed';
+		if ( 'LOLOS' === $result ) {
+			$redirect_args['user_interview_mode'] = $user_interview_mode;
+		}
 		wp_safe_redirect(
 			add_query_arg( $redirect_args, admin_url( 'admin.php' ) )
 		);
