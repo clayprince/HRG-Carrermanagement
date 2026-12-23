@@ -22,45 +22,7 @@ $stages = [
     'user_interview' => 'Wawancara User',
     'final' => 'Final',
 ];
-$status_stages = [
-    'submitted' => 'administration',
-    'screening' => 'administration',
-    'administrasi' => 'administration',
-    'seleksi_administrasi' => 'administration',
-    'administration' => 'administration',
-    'administrative' => 'administration',
-    'dalam_proses' => 'administration',
-    'psychological_test' => 'psychological_test',
-    'psych_test' => 'psychological_test',
-    'psikotes' => 'psychological_test',
-    'tes_psikologi' => 'psychological_test',
-    'tes_psikotes' => 'psychological_test',
-    'interview' => 'hr_interview',
-    'interview_hr' => 'hr_interview',
-    'wawancara_hr' => 'hr_interview',
-    'hr_interview' => 'hr_interview',
-    'interview_user' => 'user_interview',
-    'wawancara_user' => 'user_interview',
-    'user_interview' => 'user_interview',
-    'accepted' => 'final',
-    'diterima' => 'final',
-    'lolos' => 'final',
-    'rejected' => 'final',
-    'ditolak' => 'final',
-    'tidak_lolos' => 'final',
-    'tidak_diterima' => 'final',
-    'final' => 'final',
-    'final_decision' => 'final',
-    'keputusan_akhir' => 'final',
-];
-$normalize_stage = static function ( $value ) use ( $status_stages ): string {
-    $key = strtolower( trim( (string) $value ) );
-    $key = str_replace( [ ' ', '-', '/', '\\' ], '_', $key );
-    $key = preg_replace( '/_+/', '_', $key );
-    return $status_stages[ $key ] ?? 'other';
-};
-$final_statuses = [ 'accepted', 'diterima', 'lolos', 'rejected', 'ditolak', 'tidak_lolos', 'tidak_diterima', 'tolak' ];
-$stage_counts = array_fill_keys( array_keys( $stages ), 0 );
+$stage_counts = recruitment_get_active_application_stage_counts( $applications );
 $candidates   = [];
 $dealer_names = [];
 $vacancy_names = [];
@@ -77,9 +39,9 @@ foreach ( $applications as $application ) {
     if ( '' === $decision_status ) {
         $decision_status = $status;
     }
-    $is_final_decision = in_array( $decision_status, $final_statuses, true );
+    $is_final_decision = recruitment_is_final_application_decision( $decision_status );
     $stage_source = trim( (string) ( $application['stage'] ?? '' ) );
-    $history_stage = $normalize_stage( '' !== $stage_source ? $stage_source : $status );
+    $history_stage = recruitment_normalize_application_stage( '' !== $stage_source ? $stage_source : $status );
     $stage        = $is_final_decision
         ? 'final'
         : $history_stage;
@@ -97,9 +59,6 @@ foreach ( $applications as $application ) {
 
     if ( ! $is_final_decision ) {
         $active_count++;
-        if ( isset( $stage_counts[ $stage ] ) ) {
-            $stage_counts[ $stage ]++;
-        }
     }
     if ( '' !== $dealer ) {
         $dealer_names[ $dealer ] = $dealer;
@@ -128,7 +87,7 @@ foreach ( $applications as $application ) {
             'hr_interview' => 'INTERVIEW_HR',
             'user_interview' => 'INTERVIEW_USER',
             'final' => 'FINAL',
-        ][ $normalize_stage( $status ) ] ?? 'ADMINISTRASI',
+        ][ recruitment_normalize_application_stage( $status ) ] ?? 'ADMINISTRASI',
         'stage_label' => $stage_label,
         'state_label' => $state_label,
         'active' => ! $is_final_decision,
@@ -246,8 +205,8 @@ if ( $is_psychological_test ) {
         </div>
         <nav class="recruitment-dashboard__navigation">
             <a class="<?= ! $is_recruitment_list ? 'is-active' : '' ?>" href="<?= esc_url( recruitment_get_admin_url( 'dashboard' ) ) ?>" <?= ! $is_recruitment_list ? 'aria-current="page"' : '' ?> title="Dashboard"><span class="dashicons dashicons-dashboard" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Dashboard</span></a>
-            <a class="<?= $is_recruitment_list && 'all' === $initial_stage ? 'is-active' : '' ?>" href="<?= esc_url( add_query_arg( 'stage', 'all', recruitment_get_admin_url( 'dashboard' ) ) ) ?>" data-dashboard-stage="all" title="Semua Kandidat Aktif"><span class="dashicons dashicons-groups" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Semua Kandidat Aktif</span></a>
-            <a class="<?= $is_recruitment_list && 'administration' === $initial_stage ? 'is-active' : '' ?>" href="<?= esc_url( add_query_arg( 'stage', 'administration', recruitment_get_admin_url( 'dashboard' ) ) ) ?>" data-dashboard-stage="administration" title="Seleksi Administrasi"><span class="dashicons dashicons-clipboard" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Seleksi Administrasi</span></a>
+            <a class="<?= $is_recruitment_list && 'all' === $initial_stage ? 'is-active' : '' ?>" href="<?= esc_url( add_query_arg( 'stage', 'all', recruitment_get_admin_url( 'dashboard' ) ) ) ?>" data-dashboard-stage="all" title="Semua Kandidat Aktif"><span class="dashicons dashicons-groups" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Semua Kandidat Aktif</span><?php if ( $active_count > 0 ) : ?><span class="recruitment-dashboard__nav-count"><?= esc_html( number_format_i18n( $active_count ) ) ?></span><?php endif; ?></a>
+            <a class="<?= $is_recruitment_list && 'administration' === $initial_stage ? 'is-active' : '' ?>" href="<?= esc_url( add_query_arg( 'stage', 'administration', recruitment_get_admin_url( 'dashboard' ) ) ) ?>" data-dashboard-stage="administration" title="Seleksi Administrasi"><span class="dashicons dashicons-clipboard" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Seleksi Administrasi</span><?php if ( $stage_counts['administration'] > 0 ) : ?><span class="recruitment-dashboard__nav-count"><?= esc_html( number_format_i18n( $stage_counts['administration'] ) ) ?></span><?php endif; ?></a>
             <a href="<?= esc_url( recruitment_get_admin_url( 'applicants' ) ) ?>" title="Database Pelamar"><span class="dashicons dashicons-database" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Database Pelamar</span></a>
             <div class="recruitment-dashboard__nav-group">
                 <a href="<?= esc_url( recruitment_get_admin_url( 'vacancies' ) ) ?>" title="Lowongan"><span class="dashicons dashicons-portfolio" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Lowongan</span></a>
@@ -256,7 +215,7 @@ if ( $is_psychological_test ) {
                     <a href="<?= esc_url( recruitment_get_admin_url( 'applications' ) ) ?>"><span class="recruitment-dashboard__nav-label">Pengajuan Lowongan</span></a>
                 </div>
             </div>
-            <a href="#candidate-list-title" data-dashboard-stage="psychological_test" title="Psikotes"><span class="dashicons dashicons-lightbulb" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Psikotes</span></a>
+            <a href="#candidate-list-title" data-dashboard-stage="psychological_test" title="Psikotes"><span class="dashicons dashicons-lightbulb" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Psikotes</span><?php if ( $stage_counts['psychological_test'] > 0 ) : ?><span class="recruitment-dashboard__nav-count"><?= esc_html( number_format_i18n( $stage_counts['psychological_test'] ) ) ?></span><?php endif; ?></a>
             <a href="<?= esc_url( recruitment_get_admin_url( 'interview-schedule' ) ) ?>" title="Jadwal Wawancara HR"><span class="dashicons dashicons-calendar-alt" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Jadwal Wawancara HR</span></a>
             <a href="<?= esc_url( recruitment_get_admin_url( 'interview-schedule-user' ) ) ?>" title="Jadwal Wawancara User"><span class="dashicons dashicons-calendar-alt" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Jadwal Wawancara User</span></a>
             <a href="<?= esc_url( recruitment_get_admin_url( 'settings' ) ) ?>" title="Email Recruitment"><span class="dashicons dashicons-email" aria-hidden="true"></span><span class="recruitment-dashboard__nav-label">Email Recruitment</span></a>

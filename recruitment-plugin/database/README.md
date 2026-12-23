@@ -105,14 +105,42 @@ These behaviors use existing columns and do not require a migration.
 
 ### Running Oracle migration files
 
-These `.sql` files contain Oracle SQL and PL/SQL. Run one file at a time against
-the intended Oracle schema, using SQL Developer's **Run Script (F5)** or
-SQL*Plus with `@path\to\migration.sql`. Do not run them through phpMyAdmin,
-SQLite, or a runner that wraps statements in SQLite transactions. In SQL
-Developer, **Run Statement (Ctrl+Enter)** is not appropriate for a file with
-multiple PL/SQL blocks; each block is terminated by its own `/` on a separate
-line. `BEGIN IMMEDIATE` is SQLite syntax and does not belong in these Oracle
-migrations.
+These `.sql` files contain Oracle SQL and PL/SQL. Prefer the ordered Oracle
+runners so migration order and applied status stay in sync:
+
+- `php database/oracle/run_migrations.php` uses the configured Oracle
+  connection, warns about unregistered or unrecorded migrations, and records
+  each successful file in `HRS_RECRUITMENT_MIGRATIONS`.
+- `database/oracle/run_all_migrations.sql` is the SQL Developer/SQL*Plus
+  full-sequence runner. It records each completed step and stops if any
+  official migration is already recorded; use the PHP runner to resume a
+  partially applied, tracked sequence.
+
+The order in `run_migrations.php` is intentional; duplicate numeric prefixes
+are not a reason to sort or rename files. The active sequence contains 27
+migrations. Four legacy files and two alternative account-management files are
+intentionally excluded and listed by the runner: use 005 instead of 006, and
+007 instead of 008_full. A newly added `.sql` file not in the registered order
+produces a warning and is not run automatically.
+
+The first run against an Oracle schema without `HRS_RECRUITMENT_MIGRATIONS`
+cannot determine which files were applied manually in the past. It warns that
+the previous status is unknown; inspect the target schema before running
+pending migrations. Running a single `.sql` file manually does not update the
+history table. If the history table already exists, record a manually applied
+file only after confirming it completed successfully:
+
+```sql
+INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME)
+VALUES ('021_psychotest_proctoring_application_reports.sql');
+COMMIT;
+```
+
+Do not run these files through phpMyAdmin, SQLite, or a runner that wraps
+statements in SQLite transactions. In SQL Developer, use **Run
+Script (F5)**, not **Run Statement (Ctrl+Enter)**, for files with multiple
+PL/SQL blocks; each block ends with `/` on a separate line. `BEGIN IMMEDIATE`
+is SQLite syntax and does not belong in these Oracle migrations.
 
 Review the target schema and obtain the Oracle owner's approval before
 execution. For the tracking-token feature, apply

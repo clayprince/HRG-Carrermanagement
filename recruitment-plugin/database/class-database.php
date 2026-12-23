@@ -59,6 +59,7 @@ class Recruitment_Database {
     private ?bool $interview_booking_table_exists = null;
     private ?bool $interview_schedule_interviewer_column_exists = null;
     private ?bool $psychotest_candidate_score_columns_exist = null;
+    private ?string $psychotest_question_id_column = null;
     private ?array $proctoring_report_columns = null;
     private ?string $detail_vacancy_department_id_column = null;
     private ?string $detail_vacancy_department_name_column = null;
@@ -4618,6 +4619,33 @@ class Recruitment_Database {
         return (int) $rows[0]['count'];
     }
 
+    /**
+     * @return array{administration: int, psychological_test: int, hr_interview: int, user_interview: int, final: int}|null
+     */
+    public function get_active_application_stage_counts(): ?array {
+        $this->last_error = null;
+        $rows = $this->fetch_all(
+            'SELECT grouped.status AS "status",
+                    grouped.final_status AS "final_status",
+                    grouped.stage AS "stage",
+                    COUNT(*) AS "count"
+             FROM (
+                 SELECT l.status_terkini AS status,
+                        l.status_akhir AS final_status,
+                        (SELECT MAX(r.tahap_seleksi) KEEP (DENSE_RANK LAST ORDER BY r.tanggal_status, r.riwayat_status_id)
+                         FROM HRS_RIWAYAT_STATUS_PELAMAR r
+                         WHERE r.lamaran_id = l.lamaran_id) AS stage
+                 FROM HRS_LAMARAN l
+             ) grouped
+             GROUP BY grouped.status, grouped.final_status, grouped.stage'
+        );
+        if ( $this->has_error() ) {
+            return null;
+        }
+
+        return recruitment_get_active_application_stage_counts( $rows );
+    }
+
     public function get_user_interview_candidates( string $department, int $account_id ): array {
         if ( $account_id < 1 ) {
             return [];
@@ -4988,7 +5016,6 @@ class Recruitment_Database {
                              AND booking.interview_type = \'USER\'
                              AND booking.booking_status = \'BOOKED\'
                              AND booking_schedule.interview_type = \'USER\'
-                             AND booking_schedule.department_id = hr.target_department_id
                        )
                    )'
                 : 'AND EXISTS (
@@ -5615,7 +5642,9 @@ class Recruitment_Database {
                 // Ignore if foreign key restriction or not needed
             }
 
-            $del_question = $connection->prepare( 'DELETE FROM HRS_PERTANYAAN_PSIKOTES WHERE PEERTANYAAN_PSIKOTES_ID = :question_id' );
+            $del_question = $connection->prepare(
+                $this->normalize_psychotest_question_id_sql( 'DELETE FROM HRS_PERTANYAAN_PSIKOTES WHERE PEERTANYAAN_PSIKOTES_ID = :question_id' )
+            );
             $del_question->execute( [ 'question_id' => $question_id ] );
 
             $test_id = (int) $existing['test_id'];
@@ -5662,7 +5691,7 @@ class Recruitment_Database {
             $connection = $this->get_connection();
             $connection->beginTransaction();
             $stmt = $connection->prepare(
-                'UPDATE HRS_PERTANYAAN_PSIKOTES SET IS_ACTIVE = :status WHERE PEERTANYAAN_PSIKOTES_ID = :question_id'
+                $this->normalize_psychotest_question_id_sql( 'UPDATE HRS_PERTANYAAN_PSIKOTES SET IS_ACTIVE = :status WHERE PEERTANYAAN_PSIKOTES_ID = :question_id' )
             );
             $stmt->execute( [ 'status' => $new_status, 'question_id' => $question_id ] );
 
@@ -5756,7 +5785,7 @@ class Recruitment_Database {
                 : $prompt;
 
             $update_question = $connection->prepare(
-                'UPDATE HRS_PERTANYAAN_PSIKOTES SET TEKS_PERTANYAAN = TO_CLOB(:prompt), PEMBAHASAN = TO_CLOB(:explanation), IS_ACTIVE = :is_active WHERE PEERTANYAAN_PSIKOTES_ID = :question_id'
+                $this->normalize_psychotest_question_id_sql( 'UPDATE HRS_PERTANYAAN_PSIKOTES SET TEKS_PERTANYAAN = TO_CLOB(:prompt), PEMBAHASAN = TO_CLOB(:explanation), IS_ACTIVE = :is_active WHERE PEERTANYAAN_PSIKOTES_ID = :question_id' )
             );
             $update_question->execute(
                 [
@@ -5980,7 +6009,7 @@ class Recruitment_Database {
             $order_query->execute( [ 'test_id' => $test_id ] );
             $display_order = (int) $order_query->fetchColumn();
             $insert_question = $connection->prepare(
-                'INSERT INTO HRS_PERTANYAAN_PSIKOTES (TES_PSIKOLOGI_ID, TEKS_PERTANYAAN, JENIS_PERTANYAAN, NILAI_PERTANYAAN, DISPLAY_ORDER, PEMBAHASAN, IS_ACTIVE) VALUES (:test_id, TO_CLOB(:prompt), :question_type, 1, :display_order, TO_CLOB(:explanation), :is_active) RETURNING PEERTANYAAN_PSIKOTES_ID INTO :question_id'
+                $this->normalize_psychotest_question_id_sql( 'INSERT INTO HRS_PERTANYAAN_PSIKOTES (TES_PSIKOLOGI_ID, TEKS_PERTANYAAN, JENIS_PERTANYAAN, NILAI_PERTANYAAN, DISPLAY_ORDER, PEMBAHASAN, IS_ACTIVE) VALUES (:test_id, TO_CLOB(:prompt), :question_type, 1, :display_order, TO_CLOB(:explanation), :is_active) RETURNING PEERTANYAAN_PSIKOTES_ID INTO :question_id' )
             );
             $question_id = 0;
             $insert_question->bindValue( ':test_id', $test_id, PDO::PARAM_INT );
@@ -6191,7 +6220,7 @@ class Recruitment_Database {
             $order_query->execute( [ 'test_id' => $test_id ] );
             $display_order = (int) $order_query->fetchColumn();
             $insert_question = $connection->prepare(
-                'INSERT INTO HRS_PERTANYAAN_PSIKOTES (TES_PSIKOLOGI_ID, TEKS_PERTANYAAN, JENIS_PERTANYAAN, NILAI_PERTANYAAN, DISPLAY_ORDER, PEMBAHASAN, IS_ACTIVE) VALUES (:test_id, TO_CLOB(:prompt), :question_type, 1, :display_order, NULL, 1) RETURNING PEERTANYAAN_PSIKOTES_ID INTO :question_id'
+                $this->normalize_psychotest_question_id_sql( 'INSERT INTO HRS_PERTANYAAN_PSIKOTES (TES_PSIKOLOGI_ID, TEKS_PERTANYAAN, JENIS_PERTANYAAN, NILAI_PERTANYAAN, DISPLAY_ORDER, PEMBAHASAN, IS_ACTIVE) VALUES (:test_id, TO_CLOB(:prompt), :question_type, 1, :display_order, NULL, 1) RETURNING PEERTANYAAN_PSIKOTES_ID INTO :question_id' )
             );
             foreach ( $encoded_questions as $encoded_prompt ) {
                 $question_id = 0;
@@ -6314,7 +6343,7 @@ class Recruitment_Database {
                     $display_orders[ $test_id ] = (int) $order_query->fetchColumn();
                 }
                 $insert_question = $connection->prepare(
-                    'INSERT INTO HRS_PERTANYAAN_PSIKOTES (TES_PSIKOLOGI_ID, TEKS_PERTANYAAN, JENIS_PERTANYAAN, NILAI_PERTANYAAN, DISPLAY_ORDER, PEMBAHASAN, IS_ACTIVE) VALUES (:test_id, TO_CLOB(:prompt), :question_type, 1, :display_order, NULL, 1) RETURNING PEERTANYAAN_PSIKOTES_ID INTO :question_id'
+                    $this->normalize_psychotest_question_id_sql( 'INSERT INTO HRS_PERTANYAAN_PSIKOTES (TES_PSIKOLOGI_ID, TEKS_PERTANYAAN, JENIS_PERTANYAAN, NILAI_PERTANYAAN, DISPLAY_ORDER, PEMBAHASAN, IS_ACTIVE) VALUES (:test_id, TO_CLOB(:prompt), :question_type, 1, :display_order, NULL, 1) RETURNING PEERTANYAAN_PSIKOTES_ID INTO :question_id' )
                 );
                 $question_id = 0;
                 $insert_question->bindValue( ':test_id', $test_id, PDO::PARAM_INT );
@@ -6375,7 +6404,7 @@ class Recruitment_Database {
      * @return array<int, array<string, mixed>>
      */
     public function get_iq_assessment( bool $include_inactive_questions = false ): array {
-        $tests = array_values( array_filter( $this->load_psychotest_catalog( false, $include_inactive_questions ), static fn ( array $test ): bool => 'iq' === $test['test_key'] ) );
+        $tests = array_values( array_filter( $this->load_psychotest_catalog( false, $include_inactive_questions, 'iq' ), static fn ( array $test ): bool => 'iq' === $test['test_key'] ) );
         usort( $tests, static fn ( array $first, array $second ): int => $first['order'] <=> $second['order'] );
         return $this->strip_psychotest_question_metadata( $tests );
     }
@@ -7795,12 +7824,12 @@ class Recruitment_Database {
 
             $response_ids_to_delete = [];
             $linked_response_statement = $connection->prepare(
-                'SELECT r.RESPON_PSIKOTES_ID
+                $this->normalize_psychotest_question_id_sql( 'SELECT r.RESPON_PSIKOTES_ID
                  FROM HRS_RESPON_PSIKOTES r
                  JOIN HRS_PERTANYAAN_PSIKOTES q ON q.PEERTANYAAN_PSIKOTES_ID = r.PERTANYAAN_PSIKOTES_ID
                  WHERE r.KANDIDAT_ID = :candidate_id
                    AND r.HASIL_TES_PSIKOLOGI_ID = :result_id
-                   AND q.TES_PSIKOLOGI_ID = :test_id'
+                   AND q.TES_PSIKOLOGI_ID = :test_id' )
             );
             foreach ( $result_ids as $result_id ) {
                 $linked_response_statement->execute(
@@ -7815,12 +7844,12 @@ class Recruitment_Database {
 
             if ( $response_ids ) {
                 $state_response_statement = $connection->prepare(
-                    'SELECT r.RESPON_PSIKOTES_ID
+                    $this->normalize_psychotest_question_id_sql( 'SELECT r.RESPON_PSIKOTES_ID
                      FROM HRS_RESPON_PSIKOTES r
                      JOIN HRS_PERTANYAAN_PSIKOTES q ON q.PEERTANYAAN_PSIKOTES_ID = r.PERTANYAAN_PSIKOTES_ID
                      WHERE r.KANDIDAT_ID = :candidate_id
                        AND r.RESPON_PSIKOTES_ID = :response_id
-                       AND q.TES_PSIKOLOGI_ID = :test_id'
+                       AND q.TES_PSIKOLOGI_ID = :test_id' )
                 );
                 foreach ( $response_ids as $response_id ) {
                     $state_response_statement->execute(
@@ -10109,6 +10138,7 @@ class Recruitment_Database {
      */
     private function fetch_all( string $sql, array $parameters = [] ): array {
         try {
+            $sql = $this->normalize_psychotest_question_id_sql( $sql );
             $statement = $this->get_connection()->prepare( $sql );
             $statement->execute( $parameters );
             $rows = [];
@@ -10130,14 +10160,72 @@ class Recruitment_Database {
         }
     }
 
+    private function normalize_psychotest_question_id_sql( string $sql ): string {
+        if ( false === strpos( $sql, 'PEERTANYAAN_PSIKOTES_ID' ) ) {
+            return $sql;
+        }
+
+        return self::replace_psychotest_question_id_column( $sql, $this->get_psychotest_question_id_column() );
+    }
+
+    private function get_psychotest_question_id_column(): string {
+        if ( null !== $this->psychotest_question_id_column ) {
+            return $this->psychotest_question_id_column;
+        }
+
+        $statement = $this->get_connection()->query(
+            'SELECT cc.COLUMN_NAME
+             FROM USER_CONSTRAINTS c
+             JOIN USER_CONS_COLUMNS cc
+               ON cc.CONSTRAINT_NAME = c.CONSTRAINT_NAME
+              AND cc.TABLE_NAME = c.TABLE_NAME
+             WHERE c.TABLE_NAME = \'HRS_PERTANYAAN_PSIKOTES\'
+               AND c.CONSTRAINT_TYPE = \'P\'
+               AND cc.COLUMN_NAME IN (\'PEERTANYAAN_PSIKOTES_ID\', \'PERTANYAAN_PSIKOTES_ID\')'
+        );
+        $this->psychotest_question_id_column = self::resolve_psychotest_question_id_column(
+            $statement->fetchAll( PDO::FETCH_COLUMN )
+        );
+        return $this->psychotest_question_id_column;
+    }
+
+    /**
+     * @param array<int, string> $columns
+     */
+    private static function resolve_psychotest_question_id_column( array $columns ): string {
+        $supported_columns = array_values(
+            array_unique(
+                array_intersect( [ 'PEERTANYAAN_PSIKOTES_ID', 'PERTANYAAN_PSIKOTES_ID' ], $columns )
+            )
+        );
+        if ( 1 !== count( $supported_columns ) ) {
+            throw new RuntimeException( 'Oracle psychotest question table has no unambiguous supported primary-key column.' );
+        }
+        return $supported_columns[0];
+    }
+
+    private static function replace_psychotest_question_id_column( string $sql, string $column ): string {
+        if ( ! in_array( $column, [ 'PEERTANYAAN_PSIKOTES_ID', 'PERTANYAAN_PSIKOTES_ID' ], true ) ) {
+            throw new RuntimeException( 'Oracle psychotest question primary-key column is not supported.' );
+        }
+        return str_replace( 'PEERTANYAAN_PSIKOTES_ID', $column, $sql );
+    }
+
                 /**
                  * @return array<int, array<string, mixed>>
                  */
-                private function load_psychotest_catalog( bool $include_inactive = false, bool $include_inactive_questions = false ): array {
-                    $active_filter = $include_inactive ? '' : 'WHERE NVL(t.IS_ACTIVE, 0) = 1';
+                private function load_psychotest_catalog( bool $include_inactive = false, bool $include_inactive_questions = false, string $test_key_filter = '' ): array {
+                    $test_filters = [];
+                    if ( ! $include_inactive ) {
+                        $test_filters[] = 'NVL(t.IS_ACTIVE, 0) = 1';
+                    }
+                    if ( 'iq' === $test_key_filter ) {
+                        $test_filters[] = "(UPPER(t.JUDUL) LIKE '%IQ%' OR UPPER(t.JUDUL) LIKE '%KOGNITIF%' OR UPPER(t.JUDUL) LIKE '%TIKI%')";
+                    }
+                    $test_filter = $test_filters ? 'WHERE ' . implode( ' AND ', $test_filters ) : '';
                     $question_filter = $include_inactive_questions ? '' : ' AND NVL(q.IS_ACTIVE, 1) = 1';
                     $rows = $this->fetch_all(
-                        'SELECT t.TES_PSIKOLOGI_ID AS "test_id", t.JUDUL AS "test_title", t.PETUNJUK_PENGERJAAN AS "instructions", t.DURASI_PENGERJAAN AS "duration", t.JUMLAH_SOAL AS "question_count", t.IS_ACTIVE AS "test_active", t.URUTAN_TAMPILAN AS "test_order", TO_CHAR(t.UPDATED_AT, \'YYYY-MM-DD HH24:MI:SS\') AS "updated_at", q.PEERTANYAAN_PSIKOTES_ID AS "question_id", q.TEKS_PERTANYAAN AS "question_text", q.PEMBAHASAN AS "question_explanation", q.IS_ACTIVE AS "question_active", q.JENIS_PERTANYAAN AS "question_type", q.DISPLAY_ORDER AS "question_order", a.JAWABAN_PSIKOTES_ID AS "choice_id", a.JAWABAN_TEKS AS "choice_text", a.APAKAH_BENAR AS "choice_is_correct", a.URUTAN_TAMPILAN AS "choice_order", a.NILAI AS "choice_score" FROM HRS_TES_PSIKOLOGI t LEFT JOIN HRS_PERTANYAAN_PSIKOTES q ON q.TES_PSIKOLOGI_ID = t.TES_PSIKOLOGI_ID' . $question_filter . ' LEFT JOIN HRS_JAWABAN_PSIKOTES a ON a.PERTANYAAN_PSIKOTES_ID = q.PEERTANYAAN_PSIKOTES_ID ' . $active_filter . ' ORDER BY NVL(t.URUTAN_TAMPILAN, t.TES_PSIKOLOGI_ID), t.TES_PSIKOLOGI_ID, NVL(q.DISPLAY_ORDER, q.PEERTANYAAN_PSIKOTES_ID), q.PEERTANYAAN_PSIKOTES_ID, NVL(a.URUTAN_TAMPILAN, a.JAWABAN_PSIKOTES_ID), a.JAWABAN_PSIKOTES_ID'
+                        'SELECT t.TES_PSIKOLOGI_ID AS "test_id", t.JUDUL AS "test_title", t.PETUNJUK_PENGERJAAN AS "instructions", t.DURASI_PENGERJAAN AS "duration", t.JUMLAH_SOAL AS "question_count", t.IS_ACTIVE AS "test_active", t.URUTAN_TAMPILAN AS "test_order", TO_CHAR(t.UPDATED_AT, \'YYYY-MM-DD HH24:MI:SS\') AS "updated_at", q.PEERTANYAAN_PSIKOTES_ID AS "question_id", q.TEKS_PERTANYAAN AS "question_text", q.PEMBAHASAN AS "question_explanation", q.IS_ACTIVE AS "question_active", q.JENIS_PERTANYAAN AS "question_type", q.DISPLAY_ORDER AS "question_order", a.JAWABAN_PSIKOTES_ID AS "choice_id", a.JAWABAN_TEKS AS "choice_text", a.APAKAH_BENAR AS "choice_is_correct", a.URUTAN_TAMPILAN AS "choice_order", a.NILAI AS "choice_score" FROM HRS_TES_PSIKOLOGI t LEFT JOIN HRS_PERTANYAAN_PSIKOTES q ON q.TES_PSIKOLOGI_ID = t.TES_PSIKOLOGI_ID' . $question_filter . ' LEFT JOIN HRS_JAWABAN_PSIKOTES a ON a.PERTANYAAN_PSIKOTES_ID = q.PEERTANYAAN_PSIKOTES_ID ' . $test_filter . ' ORDER BY NVL(t.URUTAN_TAMPILAN, t.TES_PSIKOLOGI_ID), t.TES_PSIKOLOGI_ID, NVL(q.DISPLAY_ORDER, q.PEERTANYAAN_PSIKOTES_ID), q.PEERTANYAAN_PSIKOTES_ID, NVL(a.URUTAN_TAMPILAN, a.JAWABAN_PSIKOTES_ID), a.JAWABAN_PSIKOTES_ID'
                     );
                     $tests = [];
                     foreach ( $rows as $row ) {
@@ -10396,7 +10484,7 @@ class Recruitment_Database {
                         $connection = $this->get_connection();
                         $connection->beginTransaction();
                         $update = $connection->prepare(
-                            'UPDATE HRS_PERTANYAAN_PSIKOTES SET TEKS_PERTANYAAN = TO_CLOB(:prompt), PEMBAHASAN = TO_CLOB(:explanation), IS_ACTIVE = :is_active WHERE PEERTANYAAN_PSIKOTES_ID = :question_id'
+                            $this->normalize_psychotest_question_id_sql( 'UPDATE HRS_PERTANYAAN_PSIKOTES SET TEKS_PERTANYAAN = TO_CLOB(:prompt), PEMBAHASAN = TO_CLOB(:explanation), IS_ACTIVE = :is_active WHERE PEERTANYAAN_PSIKOTES_ID = :question_id' )
                         );
                         $update->execute(
                             [
@@ -10571,7 +10659,9 @@ class Recruitment_Database {
                                 $parameters[ $placeholder ] = $response_id;
                             }
                             $check = $connection->prepare(
-                                'SELECT COUNT(*) AS "response_count", NVL(SUM(r.NILAI_DIPEROLEH), 0) AS "score" FROM HRS_RESPON_PSIKOTES r JOIN HRS_PERTANYAAN_PSIKOTES q ON q.PEERTANYAAN_PSIKOTES_ID = r.PERTANYAAN_PSIKOTES_ID WHERE r.KANDIDAT_ID = :candidate_id AND q.TES_PSIKOLOGI_ID = :test_id AND r.RESPON_PSIKOTES_ID IN (' . implode( ', ', $placeholders ) . ') AND r.HASIL_TES_PSIKOLOGI_ID IS NULL'
+                                $this->normalize_psychotest_question_id_sql(
+                                    'SELECT COUNT(*) AS "response_count", NVL(SUM(r.NILAI_DIPEROLEH), 0) AS "score" FROM HRS_RESPON_PSIKOTES r JOIN HRS_PERTANYAAN_PSIKOTES q ON q.PEERTANYAAN_PSIKOTES_ID = r.PERTANYAAN_PSIKOTES_ID WHERE r.KANDIDAT_ID = :candidate_id AND q.TES_PSIKOLOGI_ID = :test_id AND r.RESPON_PSIKOTES_ID IN (' . implode( ', ', $placeholders ) . ') AND r.HASIL_TES_PSIKOLOGI_ID IS NULL'
+                                )
                             );
                             $check->execute( $parameters );
                             $record = $check->fetch( PDO::FETCH_ASSOC );

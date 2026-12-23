@@ -27,6 +27,21 @@ foreach ( [ 'disc' => [ 24, 4 ], 'papi' => [ 90, 2 ] ] as $test_key => [ $questi
     }
 }
 
+$disc_questions = $catalog['disc']['questions'];
+$disc_groups = array_map(
+    static fn ( array $question ): string => json_encode(
+        array_map( 'trim', $question['items'] ),
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+    ),
+    $disc_questions
+);
+if ( count( $disc_groups ) !== count( array_unique( $disc_groups ) ) ) {
+    throw new RuntimeException( 'Each DISC question group must be unique.' );
+}
+if ( 'Siap beroposisi' !== $disc_questions[3]['items'][3] ) {
+    throw new RuntimeException( 'DISC question 4 must match the supplied source PDF.' );
+}
+
 require_once dirname( __DIR__ ) . '/services/class-psychotest-scoring-service.php';
 require_once dirname( __DIR__ ) . '/services/class-assessment-report-generator.php';
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';

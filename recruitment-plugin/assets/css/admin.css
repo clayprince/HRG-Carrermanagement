@@ -9901,6 +9901,17 @@ body:has(.daw-user-interview) {
   background: #f4f5f7;
   color: #7d858f;
 }
+.daw-ud-password-setting {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.daw-ud-password-field {
+  position: relative;
+}
+.daw-ud-password-field input {
+  padding-right: 44px !important;
+}
 .daw-account-settings__form-grid small {
   color: #858d97;
   font-size: 9px;

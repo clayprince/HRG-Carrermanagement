@@ -153,13 +153,7 @@ $booking_messages = [
                         <?php if ( $can_reschedule ) : ?>
                             <div class="daw-interview-reschedule-confirmation">
                                 <p>Bisa diubah sampai akhir hari ini.</p>
-                                <div data-reschedule-selection <?= $show_reschedule_slots ? '' : 'hidden' ?>>
-                                    <p class="daw-interview-reschedule-confirmation__selection" aria-live="polite">Jadwal baru yang dipilih: <strong data-reschedule-summary>Pilih slot baru di bawah.</strong></p>
-                                    <?php if ( $available_slots ) : ?>
-                                        <button class="daw-recruitment__button daw-interview-submit" type="submit" form="daw-reschedule-interview-form" data-reschedule-submit disabled>Konfirmasi Perubahan Jadwal</button>
-                                    <?php endif; ?>
-                                </div>
-                                <button class="daw-recruitment__button daw-interview-reschedule-toggle" type="button" data-reschedule-toggle aria-controls="daw-reschedule-interview-slots" aria-expanded="<?= $show_reschedule_slots ? 'true' : 'false' ?>"><?= $show_reschedule_slots ? 'Tutup Pilihan Jadwal' : 'Ubah Jadwal' ?></button>
+                                <button class="daw-recruitment__button daw-interview-reschedule-toggle" type="button" data-reschedule-toggle aria-controls="daw-reschedule-interview-slots" aria-expanded="<?= $show_reschedule_slots ? 'true' : 'false' ?>">Ubah Jadwal</button>
                             </div>
                         <?php else : ?>
                             <p class="daw-interview-reschedule-closed">Batas ubah jadwal sudah lewat.</p>
@@ -178,43 +172,61 @@ $booking_messages = [
                             );
                         };
                         ?>
-                            <section id="daw-reschedule-interview-slots" class="daw-interview-card daw-interview-reschedule-slots" data-reschedule-slots <?= $show_reschedule_slots ? '' : 'hidden' ?>>
-                            <div class="daw-interview-month-nav">
-                                <a href="<?= esc_url( $month_url( $month_start->modify( 'first day of previous month' ) ) ) ?>" aria-label="Bulan sebelumnya">&lsaquo;</a>
-                                <h2><?= esc_html( wp_date( 'F Y', $month_start->getTimestamp() ) ) ?></h2>
-                                <a href="<?= esc_url( $month_url( $month_start->modify( 'first day of next month' ) ) ) ?>" aria-label="Bulan berikutnya">&rsaquo;</a>
-                            </div>
-                            <?php if ( ! $available_slots ) : ?>
-                                <p class="daw-interview-empty">Belum ada slot lain yang tersedia pada bulan ini.</p>
-                            <?php else : ?>
-                                <form id="daw-reschedule-interview-form" method="post" action="<?= esc_url( recruitment_get_public_url( 'interview-booking', [ 'application_id' => $application_id ] ) ) ?>" data-interview-reschedule>
-                                    <?php wp_nonce_field( 'daw_book_interview_' . $application_id, 'interview_booking_nonce' ); ?>
-                                    <input type="hidden" name="application_id" value="<?= esc_attr( $application_id ) ?>">
-                                    <input type="hidden" name="reschedule" value="1">
-                                    <?php foreach ( $slots_by_date as $date => $day_slots ) : ?>
-                                        <fieldset class="daw-interview-day">
-                                            <legend><?= esc_html( wp_date( 'l, j F Y', strtotime( $date ) ?: time() ) ) ?></legend>
-                                            <div class="daw-interview-slot-list">
-                                                <?php foreach ( $day_slots as $slot ) :
-                                                    $remaining = max( 0, (int) $slot['remaining_capacity'] );
-                                                    $is_full = 0 === $remaining;
-                                                    ?>
-                                                    <label class="daw-interview-slot <?= $is_full ? 'is-full' : '' ?>">
-                                                        <input type="radio" name="schedule_id" value="<?= esc_attr( (string) $slot['id'] ) ?>" <?= disabled( $is_full, true, false ) ?> required>
-                                                        <span class="daw-interview-slot__details">
-                                                            <strong><?= esc_html( (string) $slot['start_time'] . '–' . (string) $slot['end_time'] ) ?></strong>
-                                                            <small><?= 'ONLINE' === strtoupper( (string) $slot['method'] ) ? 'Online · ' . (string) $slot['platform'] : 'Tatap muka · ' . (string) $slot['location'] ?></small>
-                                                        </span>
-                                                        <span class="daw-interview-slot__capacity"><?= $is_full ? 'Penuh' : esc_html( $remaining . ' dari ' . (int) $slot['capacity'] . ' slot tersisa' ) ?></span>
-                                                    </label>
-                                                <?php endforeach; ?>
-                                            </div>
-                                        </fieldset>
-                                    <?php endforeach; ?>
-                                    <button class="daw-recruitment__button daw-interview-submit" type="submit" data-reschedule-fallback>Konfirmasi Perubahan Jadwal</button>
-                                </form>
-                            <?php endif; ?>
-                        </section>
+                            <dialog id="daw-reschedule-interview-slots" class="daw-interview-reschedule-dialog" data-reschedule-slots aria-labelledby="daw-reschedule-interview-title" <?= $show_reschedule_slots ? 'open' : '' ?>>
+                                <header class="daw-interview-reschedule-dialog__header">
+                                    <div>
+                                        <span class="daw-recruitment__eyebrow">UBAH JADWAL</span>
+                                        <h2 id="daw-reschedule-interview-title">Pilih jadwal baru</h2>
+                                        <p>Pilih slot lain yang tersedia. Daftar jadwal dapat digulir di panel ini.</p>
+                                    </div>
+                                    <form method="dialog" class="daw-interview-reschedule-dialog__close-form">
+                                        <button class="daw-interview-reschedule-dialog__close" type="submit" aria-label="Tutup pilihan jadwal">&times;</button>
+                                    </form>
+                                </header>
+                                <div class="daw-interview-reschedule-dialog__body">
+                                    <div class="daw-interview-month-nav">
+                                        <a href="<?= esc_url( $month_url( $month_start->modify( 'first day of previous month' ) ) ) ?>" aria-label="Bulan sebelumnya">&lsaquo;</a>
+                                        <h2><?= esc_html( wp_date( 'F Y', $month_start->getTimestamp() ) ) ?></h2>
+                                        <a href="<?= esc_url( $month_url( $month_start->modify( 'first day of next month' ) ) ) ?>" aria-label="Bulan berikutnya">&rsaquo;</a>
+                                    </div>
+                                    <?php if ( ! $available_slots ) : ?>
+                                        <p class="daw-interview-empty">Belum ada slot lain yang tersedia pada bulan ini.</p>
+                                    <?php else : ?>
+                                        <form id="daw-reschedule-interview-form" method="post" action="<?= esc_url( recruitment_get_public_url( 'interview-booking', [ 'application_id' => $application_id ] ) ) ?>" data-interview-reschedule>
+                                            <?php wp_nonce_field( 'daw_book_interview_' . $application_id, 'interview_booking_nonce' ); ?>
+                                            <input type="hidden" name="application_id" value="<?= esc_attr( $application_id ) ?>">
+                                            <input type="hidden" name="reschedule" value="1">
+                                            <?php foreach ( $slots_by_date as $date => $day_slots ) : ?>
+                                                <fieldset class="daw-interview-day">
+                                                    <legend><?= esc_html( wp_date( 'l, j F Y', strtotime( $date ) ?: time() ) ) ?></legend>
+                                                    <div class="daw-interview-slot-list">
+                                                        <?php foreach ( $day_slots as $slot ) :
+                                                            $remaining = max( 0, (int) $slot['remaining_capacity'] );
+                                                            $is_full = 0 === $remaining;
+                                                            ?>
+                                                            <label class="daw-interview-slot <?= $is_full ? 'is-full' : '' ?>">
+                                                                <input type="radio" name="schedule_id" value="<?= esc_attr( (string) $slot['id'] ) ?>" <?= disabled( $is_full, true, false ) ?> required>
+                                                                <span class="daw-interview-slot__details">
+                                                                    <strong><?= esc_html( (string) $slot['start_time'] . '–' . (string) $slot['end_time'] ) ?></strong>
+                                                                    <small><?= 'ONLINE' === strtoupper( (string) $slot['method'] ) ? 'Online · ' . (string) $slot['platform'] : 'Tatap muka · ' . (string) $slot['location'] ?></small>
+                                                                </span>
+                                                                <span class="daw-interview-slot__capacity"><?= $is_full ? 'Penuh' : esc_html( $remaining . ' dari ' . (int) $slot['capacity'] . ' slot tersisa' ) ?></span>
+                                                            </label>
+                                                        <?php endforeach; ?>
+                                                    </div>
+                                                </fieldset>
+                                            <?php endforeach; ?>
+                                            <button class="daw-recruitment__button daw-interview-submit" type="submit" data-reschedule-fallback>Konfirmasi Perubahan Jadwal</button>
+                                        </form>
+                                    <?php endif; ?>
+                                </div>
+                                <?php if ( $available_slots ) : ?>
+                                    <footer class="daw-interview-reschedule-dialog__footer" data-reschedule-selection>
+                                        <p class="daw-interview-reschedule-confirmation__selection" aria-live="polite">Jadwal baru yang dipilih:<strong data-reschedule-summary>Pilih slot baru di atas.</strong></p>
+                                        <button class="daw-recruitment__button daw-interview-submit" type="submit" form="daw-reschedule-interview-form" data-reschedule-submit disabled>Konfirmasi Perubahan Jadwal</button>
+                                    </footer>
+                                <?php endif; ?>
+                            </dialog>
                     <?php endif; ?>
                 <?php else : ?>
                     <?php

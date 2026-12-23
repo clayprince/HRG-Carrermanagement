@@ -65,4 +65,29 @@ if (
     throw new RuntimeException( 'User interview routing must map only valid HR and User Department actors.' );
 }
 
+$database_source = file_get_contents( dirname( __DIR__ ) . '/database/class-database.php' );
+$schedule_migration = file_get_contents( dirname( __DIR__ ) . '/database/migrations/018_interview_schedule_slots.sql' );
+if (
+    ! is_string( $database_source )
+    || ! is_string( $schedule_migration )
+    || ! preg_match( '/CREATE TABLE HRS_INTERVIEW_SCHEDULE\s*\((.*?)\)\s*\'/is', $schedule_migration, $schedule_table )
+) {
+    throw new RuntimeException( 'The interview schedule schema contract could not be read.' );
+}
+
+preg_match_all(
+    '/^\s*([A-Z][A-Z0-9_]*)\s+(?=(?:NUMBER|VARCHAR2|DATE|TIMESTAMP)\b)/mi',
+    $schedule_table[1],
+    $schedule_columns
+);
+preg_match_all( '/\bbooking_schedule\.([A-Z][A-Z0-9_]*)/i', $database_source, $schedule_references );
+$declared_schedule_columns = array_map( 'strtoupper', $schedule_columns[1] );
+$referenced_schedule_columns = array_unique( array_map( 'strtoupper', $schedule_references[1] ) );
+if (
+    ! $referenced_schedule_columns
+    || array_diff( $referenced_schedule_columns, $declared_schedule_columns )
+) {
+    throw new RuntimeException( 'User interview booking queries must only use columns defined by migration 018.' );
+}
+
 echo "Interview evaluation checks passed.\n";

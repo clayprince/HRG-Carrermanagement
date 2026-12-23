@@ -294,6 +294,88 @@ function recruitment_get_public_url( string $screen = 'careers', array $args = [
     return add_query_arg( array_merge( [ 'recruitment_page' => sanitize_key( $screen ) ], $args ), $base_url );
 }
 
+function recruitment_normalize_application_stage( $value ): string {
+    $status_stages = [
+        'submitted' => 'administration',
+        'screening' => 'administration',
+        'administrasi' => 'administration',
+        'seleksi_administrasi' => 'administration',
+        'administration' => 'administration',
+        'administrative' => 'administration',
+        'dalam_proses' => 'administration',
+        'psychological_test' => 'psychological_test',
+        'psych_test' => 'psychological_test',
+        'psikotes' => 'psychological_test',
+        'tes_psikologi' => 'psychological_test',
+        'tes_psikotes' => 'psychological_test',
+        'interview' => 'hr_interview',
+        'interview_hr' => 'hr_interview',
+        'wawancara_hr' => 'hr_interview',
+        'hr_interview' => 'hr_interview',
+        'interview_user' => 'user_interview',
+        'wawancara_user' => 'user_interview',
+        'user_interview' => 'user_interview',
+        'accepted' => 'final',
+        'diterima' => 'final',
+        'lolos' => 'final',
+        'rejected' => 'final',
+        'ditolak' => 'final',
+        'tidak_lolos' => 'final',
+        'tidak_diterima' => 'final',
+        'final' => 'final',
+        'final_decision' => 'final',
+        'keputusan_akhir' => 'final',
+    ];
+    $key = strtolower( trim( (string) $value ) );
+    $key = str_replace( [ ' ', '-', '/', '\\' ], '_', $key );
+    $key = preg_replace( '/_+/', '_', $key );
+
+    return $status_stages[ $key ] ?? 'other';
+}
+
+function recruitment_is_final_application_decision( $value ): bool {
+    $key = strtolower( trim( (string) $value ) );
+    $key = str_replace( [ ' ', '-' ], '_', $key );
+
+    return in_array( $key, [ 'accepted', 'diterima', 'lolos', 'rejected', 'ditolak', 'tidak_lolos', 'tidak_diterima', 'tolak' ], true );
+}
+
+/**
+ * Count active applications by their current recruitment stage.
+ *
+ * @param array<int, array<string, mixed>> $applications
+ * @return array{administration: int, psychological_test: int, hr_interview: int, user_interview: int, final: int}
+ */
+function recruitment_get_active_application_stage_counts( array $applications ): array {
+    $counts = [
+        'administration' => 0,
+        'psychological_test' => 0,
+        'hr_interview' => 0,
+        'user_interview' => 0,
+        'final' => 0,
+    ];
+
+    foreach ( $applications as $application ) {
+        $application = array_change_key_case( $application, CASE_LOWER );
+        $status = strtolower( str_replace( [ ' ', '-' ], '_', (string) ( $application['status'] ?? 'submitted' ) ) );
+        $decision_status = strtolower( str_replace( [ ' ', '-' ], '_', (string) ( $application['final_status'] ?? '' ) ) );
+        if ( '' === $decision_status ) {
+            $decision_status = $status;
+        }
+        if ( recruitment_is_final_application_decision( $decision_status ) ) {
+            continue;
+        }
+
+        $stage_source = trim( (string) ( $application['stage'] ?? '' ) );
+        $stage = recruitment_normalize_application_stage( '' !== $stage_source ? $stage_source : $status );
+        if ( isset( $counts[ $stage ] ) ) {
+            $counts[ $stage ] += max( 0, (int) ( $application['count'] ?? 1 ) );
+        }
+    }
+
+    return $counts;
+}
+
 /**
  * Get the public announcement for a selection decision recorded in the timeline.
  *
@@ -2164,7 +2246,13 @@ function recruitment_replace_template_placeholders( string $text, array $vars ):
  * @param string $stage_badge
  * @return string
  */
-function recruitment_build_status_email_html( string $subject, string $body, string $stage_badge = '', string $badge_label = 'Status Lamaran' ): string {
+function recruitment_build_status_email_html(
+    string $subject,
+    string $body,
+    string $stage_badge = '',
+    string $badge_label = 'Status Lamaran',
+    string $footer_note = 'Email ini dikirim otomatis terkait proses seleksi Anda. Mohon tidak membalas email ini secara langsung.'
+): string {
     $body_html = nl2br( esc_html( $body ) );
     $badge_html = '';
     if ( '' !== trim( $stage_badge ) ) {
@@ -2200,7 +2288,7 @@ function recruitment_build_status_email_html( string $subject, string $body, str
             <td style="padding:18px 28px;background:#f9fafb;border-top:1px solid #e5e7eb;color:#6b7280;font-size:12px;line-height:1.5;">
                 <strong>PT Daya Adicipta Wisesa</strong><br>
                 Jl. Raya Manado-Bitung KM 9.5, Watutumou II, Kalawat, Minahasa Utara, Sulawesi Utara.<br>
-                <span style="color:#9ca3af;font-size:11px;">Email ini dikirim otomatis terkait proses seleksi Anda. Mohon tidak membalas email ini secara langsung.</span>
+                <span style="color:#9ca3af;font-size:11px;">' . esc_html( $footer_note ) . '</span>
             </td>
         </tr>
     </table>

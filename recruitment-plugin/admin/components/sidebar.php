@@ -10,19 +10,21 @@ $dashboard_url = recruitment_get_admin_url( 'dashboard' );
 $settings_url = recruitment_get_admin_url( 'settings' );
 $hr_identity = recruitment_get_current_hr_identity();
 $vacancy_view = 'recruitment-applications' === $current_page ? 'requests' : 'list';
-$active_candidate_count = ( new Recruitment_Database() )->get_active_application_count();
+$sidebar_database = new Recruitment_Database();
+$active_candidate_count = $sidebar_database->get_active_application_count();
+$application_stage_counts = $sidebar_database->get_active_application_stage_counts();
 $active_vacancy_count = recruitment_get_non_archived_vacancy_count();
 $pending_department_request_count = recruitment_get_pending_department_request_count();
 $stage_url = static function ( string $stage ) use ( $dashboard_url ): string {
     return add_query_arg( 'stage', $stage, $dashboard_url );
 };
 $stage_links = [
-    [ 'label' => 'Semua Kandidat Aktif', 'stage' => 'all' ],
-    [ 'label' => 'Seleksi Administrasi', 'stage' => 'administration' ],
-    [ 'label' => 'Tahap Psikotes', 'stage' => 'psychological_test' ],
-    [ 'label' => 'Wawancara HR', 'page' => 'recruitment-hr-interview', 'url' => admin_url( 'admin.php?page=recruitment-hr-interview' ) ],
-    [ 'label' => 'Wawancara User', 'page' => 'recruitment-user-interview', 'url' => admin_url( 'admin.php?page=recruitment-user-interview' ) ],
-    [ 'label' => 'Final Decision', 'page' => 'recruitment-final-decision', 'url' => admin_url( 'admin.php?page=recruitment-final-decision' ) ],
+    [ 'label' => 'Semua Kandidat Aktif', 'stage' => 'all', 'count_key' => 'all' ],
+    [ 'label' => 'Seleksi Administrasi', 'stage' => 'administration', 'count_key' => 'administration' ],
+    [ 'label' => 'Tahap Psikotes', 'stage' => 'psychological_test', 'count_key' => 'psychological_test' ],
+    [ 'label' => 'Wawancara HR', 'page' => 'recruitment-hr-interview', 'url' => admin_url( 'admin.php?page=recruitment-hr-interview' ), 'count_key' => 'hr_interview' ],
+    [ 'label' => 'Wawancara User', 'page' => 'recruitment-user-interview', 'url' => admin_url( 'admin.php?page=recruitment-user-interview' ), 'count_key' => 'user_interview' ],
+    [ 'label' => 'Final Decision', 'page' => 'recruitment-final-decision', 'url' => admin_url( 'admin.php?page=recruitment-final-decision' ), 'count_key' => 'final' ],
 ];
 $is_recruitment_group_active = in_array( $current_page, [
     'recruitment-dashboard',
@@ -83,8 +85,11 @@ $root_links = [
                             || ( $active_candidate_detail && 'all' === $item['stage'] )
                         : $current_page === $item['page'];
                     $url = $item['url'] ?? $stage_url( $item['stage'] );
+                    $count = 'all' === $item['count_key']
+                        ? $active_candidate_count
+                        : ( is_array( $application_stage_counts ) ? ( $application_stage_counts[ $item['count_key'] ] ?? null ) : null );
                     ?>
-                    <a href="<?= esc_url( $url ) ?>" class="<?= $is_active ? 'is-active' : '' ?>" <?= $is_active ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label"><?= esc_html( $item['label'] ) ?></span><?php if ( 'Semua Kandidat Aktif' === $item['label'] ) : ?><span class="recruitment-dashboard__nav-count"><?= esc_html( number_format_i18n( $active_candidate_count ) ) ?></span><?php endif; ?></a>
+                    <a href="<?= esc_url( $url ) ?>" class="<?= $is_active ? 'is-active' : '' ?>" <?= $is_active ? 'aria-current="page"' : '' ?>><span class="recruitment-dashboard__nav-label"><?= esc_html( $item['label'] ) ?></span><?php if ( null !== $count && ( 'all' === $item['count_key'] || $count > 0 ) ) : ?><span class="recruitment-dashboard__nav-count" aria-label="<?= esc_attr( sprintf( '%s: %s kandidat', $item['label'], number_format_i18n( $count ) ) ) ?>"><?= esc_html( number_format_i18n( $count ) ) ?></span><?php endif; ?></a>
                 <?php endforeach; ?>
             </div>
         </div>

@@ -2,6 +2,31 @@
 // TODO: Tambahkan interaksi admin seperti konfirmasi delete, filter tabel, dll.
 document.documentElement.classList.add("js");
 
+(function recruitmentDepartmentPasswordConfirmation() {
+  const form = document.querySelector("[data-department-password-form]");
+  if (!form) {
+    return;
+  }
+
+  const password = form.querySelector("[data-department-new-password]");
+  const confirmation = form.querySelector("[data-department-password-confirm]");
+  if (!password || !confirmation) {
+    return;
+  }
+
+  const validateConfirmation = function validateConfirmation() {
+    confirmation.setCustomValidity(
+      password.value === confirmation.value
+        ? ""
+        : "Konfirmasi password baru tidak cocok.",
+    );
+  };
+
+  password.addEventListener("input", validateConfirmation);
+  confirmation.addEventListener("input", validateConfirmation);
+  form.addEventListener("submit", validateConfirmation);
+})();
+
 (function recruitmentActionConfirmation() {
   const dialog = document.querySelector("[data-action-confirmation-dialog]");
   if (!dialog || typeof dialog.showModal !== "function") {

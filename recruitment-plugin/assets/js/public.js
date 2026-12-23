@@ -419,26 +419,43 @@
     const form = document.querySelector("[data-interview-reschedule]");
     const toggleButton = document.querySelector("[data-reschedule-toggle]");
     const slotsPanel = document.querySelector("[data-reschedule-slots]");
-    const confirmation = document.querySelector(".daw-interview-reschedule-confirmation");
-    if (!toggleButton || !slotsPanel || !confirmation) {
+    if (!toggleButton || !slotsPanel) {
       return;
     }
 
-    const selection = confirmation.querySelector("[data-reschedule-selection]");
-    const summary = confirmation.querySelector("[data-reschedule-summary]");
-    const submitButton = confirmation.querySelector("[data-reschedule-submit]");
+    const summary = slotsPanel.querySelector("[data-reschedule-summary]");
+    const submitButton = slotsPanel.querySelector("[data-reschedule-submit]");
     const fallbackButton = form ? form.querySelector("[data-reschedule-fallback]") : null;
-    const setEditorVisibility = function setEditorVisibility(isOpen) {
-      slotsPanel.hidden = !isOpen;
-      if (selection) {
-        selection.hidden = !isOpen;
-      }
-      toggleButton.setAttribute("aria-expanded", String(isOpen));
-      toggleButton.textContent = isOpen ? "Tutup Pilihan Jadwal" : "Ubah Jadwal";
-    };
+    if (slotsPanel.open) {
+      slotsPanel.removeAttribute("open");
+      slotsPanel.showModal();
+    }
+    toggleButton.setAttribute("aria-expanded", String(slotsPanel.open));
 
     toggleButton.addEventListener("click", function toggleInterviewReschedule() {
-      setEditorVisibility("true" !== toggleButton.getAttribute("aria-expanded"));
+      if (slotsPanel.open) {
+        slotsPanel.close();
+      } else {
+        slotsPanel.showModal();
+        toggleButton.setAttribute("aria-expanded", "true");
+      }
+    });
+
+    slotsPanel.addEventListener("cancel", function closeRescheduleDialogOnEscape(event) {
+      event.preventDefault();
+      slotsPanel.close();
+    });
+    slotsPanel.addEventListener("close", function updateRescheduleDialogState() {
+      const isOpen = slotsPanel.open;
+      toggleButton.setAttribute("aria-expanded", String(isOpen));
+      if (!isOpen) {
+        toggleButton.focus();
+      }
+    });
+    slotsPanel.addEventListener("click", function closeRescheduleDialogOnBackdrop(event) {
+      if (event.target === slotsPanel) {
+        slotsPanel.close();
+      }
     });
 
     if (!form || !summary || !submitButton) {

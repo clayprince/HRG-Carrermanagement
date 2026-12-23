@@ -994,6 +994,15 @@ class Recruitment_Admin {
 		$owner_id = absint( $_POST['owner_id'] ?? 0 );
 		$decision = sanitize_key( wp_unslash( $_POST['decision'] ?? '' ) );
 		$note = sanitize_textarea_field( wp_unslash( $_POST['hr_note'] ?? '' ) );
+		$publication_location = isset( $_POST['location'] ) && is_scalar( $_POST['location'] )
+			? sanitize_text_field( wp_unslash( (string) $_POST['location'] ) )
+			: '';
+		$publication_dealer = isset( $_POST['dealer'] ) && is_scalar( $_POST['dealer'] )
+			? sanitize_text_field( wp_unslash( (string) $_POST['dealer'] ) )
+			: '';
+		$publication_deadline = isset( $_POST['deadline'] ) && is_scalar( $_POST['deadline'] )
+			? sanitize_text_field( wp_unslash( (string) $_POST['deadline'] ) )
+			: '';
 		$decisions = [
 			'approve' => 'Disetujui',
 			'revise' => 'Perlu Revisi',
@@ -1011,6 +1020,28 @@ class Recruitment_Admin {
 						'page' => 'recruitment-applications',
 						'request_code' => $request_code,
 						'review_error' => 'note_required',
+					],
+					admin_url( 'admin.php' )
+				)
+			);
+			exit;
+		}
+
+		if (
+			'approve' === $decision
+			&& (
+				'' === $publication_location
+				|| '' === $publication_dealer
+				|| ! recruitment_is_valid_vacancy_deadline( $publication_deadline )
+			)
+		) {
+			wp_safe_redirect(
+				add_query_arg(
+					[
+						'page' => 'recruitment-applications',
+						'request_code' => $request_code,
+						'owner_id' => $owner_id,
+						'review_error' => 'publication_details',
 					],
 					admin_url( 'admin.php' )
 				)
@@ -1058,12 +1089,13 @@ class Recruitment_Admin {
 						'post_title' => sanitize_text_field( $fields['position'] ?? $request_code ),
 						'post_content' => sanitize_textarea_field( $fields['role_summary'] ?? '' ),
 						'meta_input' => [
-							'_daw_dealer' => sanitize_text_field( $fields['dealer'] ?? '' ),
+							'_daw_dealer' => $publication_dealer,
 							'_daw_region' => sanitize_text_field( $fields['region'] ?? '' ),
 							'_daw_department_id' => $department_id,
 							'_daw_department' => $department_name,
 							'_daw_type' => sanitize_text_field( $fields['employment_type'] ?? '' ),
-							'_daw_location' => sanitize_text_field( $fields['location'] ?? '' ),
+							'_daw_location' => $publication_location,
+							'_daw_deadline' => $publication_deadline,
 							'_daw_headcount' => $headcount,
 							'_daw_fptk_code' => $request_code,
 						],
@@ -1076,6 +1108,11 @@ class Recruitment_Admin {
 				$request['vacancy_id'] = $vacancy_id;
 			}
 
+			if ( 'approve' === $decision ) {
+				$request['publication_location'] = $publication_location;
+				$request['dealer'] = $publication_dealer;
+				$request['deadline'] = $publication_deadline;
+			}
 			$request['status'] = $status;
 			$request['hr_note'] = $note;
 			$request['updated_at'] = current_time( 'mysql' );
@@ -1101,7 +1138,9 @@ class Recruitment_Admin {
 						'post_title' => sanitize_text_field( wp_unslash( $_POST['vacancy_title'] ?? '' ) ),
 						'post_content' => sanitize_textarea_field( wp_unslash( $_POST['vacancy_content'] ?? '' ) ),
 						'meta_input' => [
-							'_daw_location' => sanitize_text_field( wp_unslash( $_POST['vacancy_location'] ?? '' ) ),
+							'_daw_dealer' => $publication_dealer,
+							'_daw_location' => $publication_location,
+							'_daw_deadline' => $publication_deadline,
 							'_daw_type' => sanitize_text_field( wp_unslash( $_POST['vacancy_type'] ?? '' ) ),
 							'_daw_fptk_code' => $request_code,
 						],
@@ -1116,6 +1155,9 @@ class Recruitment_Admin {
 			$demo_statuses[ $request_code ] = [
 				'status' => $status,
 				'hr_note' => $note,
+				'publication_location' => 'approve' === $decision ? $publication_location : (string) ( $demo_status['publication_location'] ?? '' ),
+				'dealer' => 'approve' === $decision ? $publication_dealer : (string) ( $demo_status['dealer'] ?? '' ),
+				'deadline' => 'approve' === $decision ? $publication_deadline : (string) ( $demo_status['deadline'] ?? '' ),
 				'updated_at' => current_time( 'mysql' ),
 				'vacancy_id' => absint( $demo_status['vacancy_id'] ?? 0 ),
 			];
@@ -1923,9 +1965,13 @@ class Recruitment_Admin {
 			$headers[] = 'Bcc: ' . $bcc_email;
 		}
 
-		$html_body = '<div style="font-family:Arial,sans-serif;line-height:1.6;color:#1f2937;max-width:600px;margin:0 auto;padding:20px;border:1px solid #e5e7eb;border-radius:8px;">'
-			. nl2br( esc_html( $message ) )
-			. '</div>';
+		$html_body = recruitment_build_status_email_html(
+			$subject,
+			$message,
+			'',
+			'Status Lamaran',
+			'Email ini dikirim oleh Tim Rekrutmen DAW terkait proses seleksi Anda.'
+		);
 
 		$sent_count = 0;
 		foreach ( $recipients as $recipient ) {
@@ -3163,24 +3209,27 @@ class Recruitment_Admin {
 		$password_confirmation = (string) wp_unslash( $_POST['password_confirmation'] ?? '' );
 		$notice = 'invalid';
 
-		if ( '' !== $current_password && strlen( $new_password ) >= 8 && $new_password === $password_confirmation ) {
+		if ( $new_password !== $password_confirmation ) {
+			$notice = 'password_mismatch';
+		} elseif ( '' !== $current_password && strlen( $new_password ) >= 8 ) {
 			$result = ( new Recruitment_Database() )->change_department_password(
 				(string) get_user_meta( get_current_user_id(), 'daw_oracle_account_id', true ),
 				$current_password,
 				$new_password
 			);
 			if ( ! empty( $result['success'] ) ) {
-				$this->revoke_department_account_sessions( absint( get_user_meta( get_current_user_id(), 'daw_oracle_account_id', true ) ) );
-				wp_logout();
-				wp_safe_redirect( recruitment_get_department_login_url( [ 'password_notice' => 'password_updated' ] ) );
-				exit;
+				$this->revoke_department_account_sessions(
+					absint( get_user_meta( get_current_user_id(), 'daw_oracle_account_id', true ) ),
+					get_current_user_id()
+				);
+				$notice = 'password_updated';
+			} else {
+				$error = (string) ( $result['error'] ?? '' );
+				$notice = [
+					'invalid_current_password' => 'current_password',
+					'service_unavailable' => 'unavailable',
+				][ $error ] ?? 'invalid';
 			}
-
-			$error = (string) ( $result['error'] ?? '' );
-			$notice = [
-				'invalid_current_password' => 'current_password',
-				'service_unavailable' => 'unavailable',
-			][ $error ] ?? 'invalid';
 		}
 
 		wp_safe_redirect( add_query_arg( [ 'view' => 'account-settings', 'password_notice' => $notice ], admin_url( 'admin.php?page=daw-user-department' ) ) );
@@ -3271,7 +3320,7 @@ class Recruitment_Admin {
 			&& '0' !== $account_id;
 	}
 
-	private function revoke_department_account_sessions( int $account_id ): void {
+	private function revoke_department_account_sessions( int $account_id, int $except_user_id = 0 ): void {
 		$bridge_user_ids = get_users(
 			[
 				'fields' => 'ID',
@@ -3289,7 +3338,12 @@ class Recruitment_Admin {
 		);
 
 		foreach ( $bridge_user_ids as $bridge_user_id ) {
-			WP_Session_Tokens::get_instance( absint( $bridge_user_id ) )->destroy_all();
+			$bridge_user_id = absint( $bridge_user_id );
+			if ( $except_user_id === $bridge_user_id ) {
+				WP_Session_Tokens::get_instance( $bridge_user_id )->destroy_others( wp_get_session_token() );
+				continue;
+			}
+			WP_Session_Tokens::get_instance( $bridge_user_id )->destroy_all();
 		}
 	}
 }

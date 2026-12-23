@@ -1823,19 +1823,6 @@
 .daw-account-auth__card--registration form {
   gap: 20px;
 }
-.daw-registration__field-legend {
-  align-items: center;
-  background: #fff7f7;
-  border: 1px solid #f3d9dc;
-  border-radius: 8px;
-  color: var(--daw-gray);
-  display: flex;
-  font-size: 12px;
-  gap: 7px;
-  margin: 0;
-  padding: 11px 14px;
-}
-.daw-registration__field-legend strong,
 .daw-registration__required-mark {
   color: var(--daw-red);
   font-size: 15px;
@@ -3127,6 +3114,9 @@
   min-height: 44px;
   padding: 10px 12px;
 }
+.daw-account-auth__card--registration .daw-registration__password .daw-applicant-login__password-wrap input {
+  padding-right: 50px;
+}
 .daw-account-auth__card--registration .daw-profile__value textarea {
   min-height: 96px;
 }
@@ -3221,12 +3211,6 @@
   .daw-profile-fields--registration .daw-profile__accordion-summary h2,
   .daw-registration__password h2 {
     font-size: 16px;
-  }
-  .daw-registration__field-legend {
-    align-items: flex-start;
-    flex-wrap: wrap;
-    font-size: 12px;
-    padding: 10px 12px;
   }
   .daw-profile-fields--registration .daw-profile__section-note {
     padding: 9px 10px;
@@ -4666,11 +4650,68 @@ body:has(.daw-account-auth) .daw-account-auth__main {
 .daw-interview-confirmed > p { color: var(--daw-gray); font-size: 12px; line-height: 1.5; margin: 0; }
 .daw-interview-reschedule-confirmation { border-top: 1px solid #e5e5e7; margin-top: 16px; padding-top: 14px; text-align: left; }
 .daw-interview-reschedule-confirmation > p { color: var(--daw-gray); font-size: 11px; line-height: 1.55; margin: 0 0 10px; }
-.daw-interview-reschedule-confirmation .daw-interview-reschedule-confirmation__selection { color: var(--daw-charcoal); }
+.daw-interview-reschedule-dialog__footer .daw-interview-reschedule-confirmation__selection { color: var(--daw-charcoal); flex: 1; font-size: 12px; line-height: 1.45; margin: 0; min-width: 0; }
 .daw-interview-reschedule-confirmation__selection strong { display: block; margin-top: 4px; overflow-wrap: anywhere; }
-.daw-interview-reschedule-confirmation .daw-interview-submit { margin: 4px 0 0; }
 .daw-recruitment--interview-booking .daw-interview-reschedule-confirmation .daw-recruitment__button { font-size: 12px; margin: 4px 0 0; min-height: 34px; min-width: 0; padding: 7px 12px; }
 .daw-interview-reschedule-closed { background: #f7f7f8; border-radius: 6px; color: var(--daw-gray); font-size: 11px; line-height: 1.55; margin: 0; padding: 11px 12px; text-align: left; }
+.daw-interview-reschedule-dialog {
+  background: #fff;
+  border: 0;
+  border-radius: 16px;
+  box-shadow: 0 24px 70px rgba(17, 24, 39, .28);
+  box-sizing: border-box;
+  color: var(--daw-charcoal);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  max-width: 740px;
+  overflow: hidden;
+  padding: 0;
+  width: calc(100% - 32px);
+}
+.daw-interview-reschedule-dialog[open] { display: flex; flex-direction: column; }
+.daw-interview-reschedule-dialog::backdrop { background: rgba(17, 24, 39, .58); }
+.daw-interview-reschedule-dialog__header {
+  align-items: flex-start;
+  border-bottom: 1px solid #e5e7eb;
+  display: flex;
+  flex: 0 0 auto;
+  gap: 16px;
+  justify-content: space-between;
+  padding: 20px 24px 16px;
+}
+.daw-interview-reschedule-dialog__header h2 { font-size: 20px; line-height: 1.3; margin: 4px 0 5px; }
+.daw-interview-reschedule-dialog__header p { color: var(--daw-gray); font-size: 12px; line-height: 1.5; margin: 0; }
+.daw-interview-reschedule-dialog__close-form { flex: 0 0 auto; margin: 0; }
+.daw-interview-reschedule-dialog__close {
+  align-items: center;
+  background: #f3f4f6;
+  border: 0;
+  border-radius: 50%;
+  color: #4b5563;
+  cursor: pointer;
+  display: flex;
+  font-size: 24px;
+  height: 36px;
+  justify-content: center;
+  line-height: 1;
+  padding: 0;
+  width: 36px;
+}
+.daw-interview-reschedule-dialog__close:hover { background: #e5e7eb; }
+.daw-interview-reschedule-dialog__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 24px; }
+.daw-interview-reschedule-dialog__footer {
+  align-items: center;
+  background: #fff;
+  border-top: 1px solid #e5e7eb;
+  display: flex;
+  flex: 0 0 auto;
+  gap: 16px;
+  justify-content: space-between;
+  padding: 14px 24px;
+}
+.daw-interview-reschedule-dialog__footer .daw-interview-submit { flex: 0 0 auto; font-size: 13px; margin: 0; min-height: 42px; padding: 10px 18px; width: auto; }
+.daw-interview-reschedule-dialog__footer .daw-interview-submit:disabled,
+.daw-interview-reschedule-dialog__footer .daw-interview-submit:disabled:hover { background: #d1d5db; color: #6b7280; cursor: not-allowed; }
 .daw-recruitment--interview-booking button[hidden] { display: none !important; }
 .daw-recruitment--interview-booking .daw-interview-detail {
   border-bottom: 1px solid #e5e5e7;
@@ -4732,6 +4773,7 @@ body:has(.daw-account-auth) .daw-account-auth__main {
 }
 .daw-interview-month-nav { align-items: center; display: flex; justify-content: space-between; margin-bottom: 18px; }
 .daw-interview-month-nav h2 { margin: 0; }
+.daw-interview-reschedule-dialog .daw-interview-month-nav h2 { font-size: 16px; line-height: 1.35; }
 .daw-interview-month-nav a { align-items: center; border: 1px solid var(--daw-border); border-radius: 6px; display: flex; font-size: 22px; height: 34px; justify-content: center; width: 38px; }
 .daw-interview-day { border: 0; border-top: 1px solid #e5e5e7; margin: 0; padding: 14px 0; }
 .daw-interview-day legend { color: var(--daw-charcoal); font-size: 13px; font-weight: 700; padding: 0 8px 0 0; }
@@ -4747,6 +4789,17 @@ body:has(.daw-account-auth) .daw-account-auth__main {
 @media (max-width: 600px) {
   .daw-interview-slot { align-items: flex-start; flex-wrap: wrap; }
   .daw-interview-slot__capacity { margin-left: 26px; text-align: left; }
+  .daw-interview-reschedule-dialog {
+    border-radius: 12px;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    width: calc(100% - 24px);
+  }
+  .daw-interview-reschedule-dialog__header { padding: 16px; }
+  .daw-interview-reschedule-dialog__header h2 { font-size: 18px; }
+  .daw-interview-reschedule-dialog__body { padding: 12px 16px; }
+  .daw-interview-reschedule-dialog__footer { align-items: stretch; flex-direction: column; gap: 10px; padding: 12px 16px; }
+  .daw-interview-reschedule-dialog__footer .daw-interview-submit { width: 100%; }
 }
 
 /* Psychological test result states. */

@@ -43,10 +43,10 @@ $escape = static function ( $value ): string {
     <title><?= 'KONFIRMASI' === $reminder_stage ? 'Konfirmasi Kehadiran' : 'Pengingat Jadwal' ?> <?= $escape( $stage_label ) ?> - <?= $escape( $reminder_stage ) ?></title>
 </head>
 <body style="margin:0;padding:32px 16px;background:#f3f4f6;color:#111827;font-family:Arial,Helvetica,sans-serif;-webkit-text-size-adjust:100%;">
-    <table role="presentation" style="width:100%;max-width:620px;margin:0 auto;border-collapse:separate;border-spacing:0;background:#fff;border:1px solid #e5e7eb;border-radius:14px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.04);">
+    <table role="presentation" style="width:100%;max-width:620px;margin:0 auto;border-collapse:separate;border-spacing:0;background:#fff;border:1px solid #e5e7eb;border-radius:14px;overflow:hidden;box-shadow:0 4px 6px -1px rgba(0,0,0,0.05);">
         <tr>
-            <td style="padding:22px 28px;background:#111827;color:#fff;font-size:15px;font-weight:700;letter-spacing:.04em;">
-                DAW <span style="color:#d1d5db;font-weight:400;">| REKRUTMEN</span>
+            <td style="padding:22px 28px;background:#c8102e;color:#fff;">
+                <div style="font-size:18px;font-weight:800;letter-spacing:.04em;display:inline-block;">DAW <span style="color:#fee2e2;font-weight:400;font-size:14px;">| REKRUTMEN</span></div>
             </td>
         </tr>
         <tr>
@@ -122,7 +122,9 @@ $escape = static function ( $value ): string {
         </tr>
         <tr>
             <td style="padding:16px 28px;border-top:1px solid #e5e7eb;background:#f9fafb;color:#6b7280;font-size:12px;line-height:1.5;">
-                Email ini merupakan pengingat otomatis resmi terkait proses rekrutmen DAW. Mohon tidak membalas langsung ke alamat ini.
+                <strong>PT Daya Adicipta Wisesa</strong><br>
+                Jl. Raya Manado-Bitung KM 9.5, Watutumou II, Kalawat, Minahasa Utara, Sulawesi Utara.<br>
+                <span style="color:#9ca3af;font-size:11px;">Email ini merupakan pengingat otomatis resmi terkait proses rekrutmen DAW. Mohon tidak membalas langsung ke alamat ini.</span>
             </td>
         </tr>
     </table>

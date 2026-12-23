@@ -65,14 +65,32 @@ $applicant_profile_registration = true;
                 <?php wp_nonce_field( 'applicant_account_applicant-register', 'applicant_account_nonce' ); ?>
                 <?php if ( $redirect_args ) : ?><input type="hidden" name="redirect_to" value="<?= esc_attr( $redirect_to ) ?>"><?php if ( $redirect_job_id ) : ?><input type="hidden" name="job_id" value="<?= esc_attr( $redirect_job_id ) ?>"><?php endif; ?><?php endif; ?>
                 <?php if ( $preview ) : ?><input type="hidden" name="daw_ui_preview" value="1"><?php endif; ?>
-                <p class="daw-registration__field-legend"><strong aria-hidden="true">*</strong> Wajib diisi <span aria-hidden="true">·</span> Tanpa tanda bintang berarti opsional.</p>
                 <?php require recruitment_get_plugin_path( 'public/components/applicant-profile-fields.php' ); ?>
                 <section class="daw-account__card daw-profile__section daw-registration__password">
                     <h2>Keamanan Akun</h2>
                     <div class="daw-profile__grid">
                         <label class="daw-profile__value"><span>EMAIL AKTIF</span><input type="email" name="email" value="<?= esc_attr( $applicant_profile['email'] ?? '' ) ?>" maxlength="50" autocomplete="email" required <?= $preview ? 'disabled' : '' ?>><small>Email ini juga digunakan untuk masuk ke akun.</small></label>
-                        <label class="daw-profile__value"><span>KATA SANDI</span><input type="password" name="password" autocomplete="new-password" minlength="10" required <?= $preview ? 'disabled' : '' ?>><small>Gunakan minimal 10 karakter.</small></label>
-                        <label class="daw-profile__value"><span>KONFIRMASI KATA SANDI</span><input type="password" name="password_confirmation" autocomplete="new-password" minlength="10" required <?= $preview ? 'disabled' : '' ?>></label>
+                        <label class="daw-profile__value">
+                            <span>KATA SANDI</span>
+                            <div class="daw-applicant-login__password-wrap">
+                                <input id="daw-applicant-register-password" type="password" name="password" autocomplete="new-password" minlength="10" required <?= $preview ? 'disabled' : '' ?>>
+                                <button class="daw-applicant-login__toggle" type="button" data-password-toggle="daw-applicant-register-password" aria-label="Tampilkan kata sandi" aria-pressed="false" aria-controls="daw-applicant-register-password" hidden>
+                                    <svg class="daw-applicant-login__eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                    <svg class="daw-applicant-login__eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" hidden><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8"></path><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a15.7 15.7 0 0 1-3.1 3.9M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7c1 0 1.9-.2 2.8-.5"></path></svg>
+                                </button>
+                            </div>
+                            <small>Gunakan minimal 10 karakter.</small>
+                        </label>
+                        <label class="daw-profile__value">
+                            <span>KONFIRMASI KATA SANDI</span>
+                            <div class="daw-applicant-login__password-wrap">
+                                <input id="daw-applicant-register-password-confirmation" type="password" name="password_confirmation" autocomplete="new-password" minlength="10" required <?= $preview ? 'disabled' : '' ?>>
+                                <button class="daw-applicant-login__toggle" type="button" data-password-toggle="daw-applicant-register-password-confirmation" aria-label="Tampilkan kata sandi" aria-pressed="false" aria-controls="daw-applicant-register-password-confirmation" hidden>
+                                    <svg class="daw-applicant-login__eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                    <svg class="daw-applicant-login__eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" hidden><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8"></path><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a15.7 15.7 0 0 1-3.1 3.9M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7c1 0 1.9-.2 2.8-.5"></path></svg>
+                                </button>
+                            </div>
+                        </label>
                     </div>
                 </section>
                 <button class="daw-recruitment__button" type="submit" <?= $preview ? 'disabled' : '' ?>>Buat Akun</button>

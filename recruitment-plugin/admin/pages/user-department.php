@@ -581,24 +581,52 @@ $greeting_name = trim( (string) preg_replace( '/\s+.*/', '', $display_name ) );
 				<?php
 				$password_notice = sanitize_key( wp_unslash( $_GET['password_notice'] ?? '' ) );
 				$password_messages = [
-					'password_updated' => [ 'Password berhasil diperbarui. Silakan login kembali.', 'success' ],
+					'password_updated' => [ 'Password Anda berhasil diganti.', 'success' ],
 					'current_password' => [ 'Password saat ini tidak sesuai.', 'error' ],
-					'invalid' => [ 'Pastikan password baru minimal 8 karakter dan konfirmasinya sesuai.', 'error' ],
+					'password_mismatch' => [ 'Konfirmasi password baru tidak cocok.', 'error' ],
+					'invalid' => [ 'Pastikan password baru minimal 8 karakter.', 'error' ],
 					'unavailable' => [ 'Password tidak dapat diperbarui karena layanan Oracle belum tersedia.', 'error' ],
 				];
 				?>
 				<section class="daw-account-settings">
 					<?php if ( isset( $password_messages[ $password_notice ] ) ) : ?>
-						<div class="daw-account-settings__notice <?= esc_attr( 'error' === $password_messages[ $password_notice ][1] ? 'is-error' : '' ) ?>" role="status"><?= esc_html( $password_messages[ $password_notice ][0] ) ?></div>
+						<?= recruitment_render_notice_popup( [ [ 'type' => $password_messages[ $password_notice ][1], 'title' => 'Perubahan Password', 'message' => $password_messages[ $password_notice ][0] ] ] ) ?>
 					<?php endif; ?>
 					<section class="daw-account-settings__panel" aria-label="Ubah password User Department">
-						<form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>">
+						<form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" data-department-password-form>
 							<input type="hidden" name="action" value="daw_change_department_password">
 							<?php wp_nonce_field( 'daw_change_department_password' ); ?>
 							<div class="daw-account-settings__form-grid">
-								<label>Password saat ini<input type="password" name="current_password" autocomplete="current-password" required></label>
-								<label>Password baru<input type="password" name="new_password" minlength="8" autocomplete="new-password" required></label>
-								<label>Konfirmasi password baru<input type="password" name="password_confirmation" minlength="8" autocomplete="new-password" required></label>
+								<div class="daw-ud-password-setting">
+									<label for="daw-ud-current-password">Password saat ini</label>
+									<span class="daw-ud-password-field">
+										<input id="daw-ud-current-password" type="password" name="current_password" autocomplete="current-password" required>
+										<button class="daw-applicant-login__toggle" type="button" data-password-toggle="daw-ud-current-password" aria-label="Tampilkan password saat ini" aria-pressed="false" aria-controls="daw-ud-current-password" hidden>
+											<svg class="daw-applicant-login__eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+											<svg class="daw-applicant-login__eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" hidden><path d="m3 3 18 18"></path><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"></path><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a15 15 0 0 1-3.1 3.8"></path><path d="M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7a10 10 0 0 0 4.1-.9"></path></svg>
+										</button>
+									</span>
+								</div>
+								<div class="daw-ud-password-setting">
+									<label for="daw-ud-new-password">Password baru</label>
+									<span class="daw-ud-password-field">
+										<input id="daw-ud-new-password" type="password" name="new_password" minlength="8" autocomplete="new-password" data-department-new-password required>
+										<button class="daw-applicant-login__toggle" type="button" data-password-toggle="daw-ud-new-password" aria-label="Tampilkan password baru" aria-pressed="false" aria-controls="daw-ud-new-password" hidden>
+											<svg class="daw-applicant-login__eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+											<svg class="daw-applicant-login__eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" hidden><path d="m3 3 18 18"></path><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"></path><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a15 15 0 0 1-3.1 3.8"></path><path d="M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7a10 10 0 0 0 4.1-.9"></path></svg>
+										</button>
+									</span>
+								</div>
+								<div class="daw-ud-password-setting">
+									<label for="daw-ud-password-confirmation">Konfirmasi password baru</label>
+									<span class="daw-ud-password-field">
+										<input id="daw-ud-password-confirmation" type="password" name="password_confirmation" minlength="8" autocomplete="new-password" data-department-password-confirm required>
+										<button class="daw-applicant-login__toggle" type="button" data-password-toggle="daw-ud-password-confirmation" aria-label="Tampilkan konfirmasi password baru" aria-pressed="false" aria-controls="daw-ud-password-confirmation" hidden>
+											<svg class="daw-applicant-login__eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+											<svg class="daw-applicant-login__eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" hidden><path d="m3 3 18 18"></path><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"></path><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a15 15 0 0 1-3.1 3.8"></path><path d="M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7a10 10 0 0 0 4.1-.9"></path></svg>
+										</button>
+									</span>
+								</div>
 							</div>
 							<footer><button type="submit" class="daw-account-settings__save">Simpan Password</button></footer>
 						</form>

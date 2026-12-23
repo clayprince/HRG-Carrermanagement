@@ -24,13 +24,13 @@ if (PHP_SAPI !== 'cli') {
 
 class OracleMigrationRunner {
 
+    private const HISTORY_TABLE = 'HRS_RECRUITMENT_MIGRATIONS';
+
     private const MIGRATIONS = [
         '002_applicant_accounts.sql',
         '005_unified_portal_accounts.sql',
-        '006_safe_account_status_migration.sql',
         '007_department_account_management.sql',
         '008_dynamic_application_forms_hrs.sql',
-        '008_full_account_management.sql',
         '009_candidate_account_auth.sql',
         '009_hr_vacancy_form_details.sql',
         '010_applicant_profile_details.sql',
@@ -56,9 +56,19 @@ class OracleMigrationRunner {
         '028_hr_user_interview_routing.sql',
     ];
 
+    private const SKIPPED_MIGRATIONS = [
+        '001_application_token.sql' => 'Legacy daw_applications schema; replaced by migration 013.',
+        '003_dynamic_application_forms.sql' => 'Legacy non-HRS form tables; replaced by migration 008.',
+        '004_portal_account_status.sql' => 'Base schema is created by updated.sql.',
+        '006_safe_account_status_migration.sql' => 'Alternative to migration 005; do not run both.',
+        '008_full_account_management.sql' => 'Overlaps migration 007; select one account-management variant.',
+        '011_application_form_schema_compatibility.sql' => 'Legacy non-HRS form schema; replaced by migration 008.',
+    ];
+
     private string $migrationsDir;
     private array $config = [];
     private bool $dryRun = false;
+    private bool $migrationHistoryWasMissing = false;
 
     /** @var resource|PDO|null */
     private $connection = null;
@@ -144,9 +154,10 @@ Options:
   --help             Tampilkan petunjuk ini
 
 Catatan:
-- File 001_application_token.sql dilewati (legacy, digantikan 013).
-- File 004_portal_account_status.sql dilewati (DDL awal, sudah di updated.sql).
-- Menjalankan 28 migrasi resmi berurutan secara otomatis.
+- File 001, 003, 004, dan 011 adalah migrasi legacy.
+- File 006 alternatif migration 005; file 008_full alternatif migration 007.
+- Menjalankan 27 migrasi resmi sesuai urutan yang didefinisikan.
+- Status berhasil dicatat pada tabel HRS_RECRUITMENT_MIGRATIONS.
 ======================================================================
 
 HELP;
@@ -188,12 +199,31 @@ HELP;
             $this->log("[DRY-RUN MODE AKTIF] Tidak melakukan koneksi atau perubahan ke DB.\n", 'yellow');
         }
 
-        // 3. Process each migration
+        $appliedMigrations = [];
+        if (!$this->dryRun) {
+            $appliedMigrations = $this->loadAppliedMigrations();
+            $this->verifyAppliedMigrationOrder($appliedMigrations);
+            $pendingMigrations = array_values(array_diff(self::MIGRATIONS, $appliedMigrations));
+            if ($this->migrationHistoryWasMissing) {
+                $this->log(
+                    "WARNING: Tabel riwayat migrasi belum ada. Status migrasi Oracle sebelumnya tidak dapat dipastikan; semua migrasi resmi akan diproses sesuai urutan.",
+                    'yellow'
+                );
+            }
+            $this->warnPendingMigrations($pendingMigrations);
+        }
+
+        // 3. Process each migration in the declared order.
         $totalFiles = count(self::MIGRATIONS);
         $totalStatements = 0;
         $startTime = microtime(true);
 
         foreach (self::MIGRATIONS as $idx => $filename) {
+            if (!$this->dryRun && in_array($filename, $appliedMigrations, true)) {
+                $this->log(sprintf("[%02d/%02d] %-48s SKIPPED (sudah tercatat di Oracle)", $idx + 1, $totalFiles, $filename), 'cyan');
+                continue;
+            }
+
             $fileNum = $idx + 1;
             $filepath = $this->migrationsDir . '/' . $filename;
             $content = file_get_contents($filepath);
@@ -212,12 +242,20 @@ HELP;
                 foreach ($statements as $stmt) {
                     $this->executeStatement($stmt);
                 }
+                $this->recordAppliedMigration($filename);
+                $appliedMigrations[] = $filename;
                 $this->log("OK", 'green');
             } catch (Throwable $e) {
                 $this->log("FAILED", 'red');
                 $this->log("\n------------------------------------------------------------", 'red');
                 $this->log("ERROR saat mengeksekusi file: " . $filename, 'red');
                 $this->log("Pesan Error: " . $e->getMessage(), 'yellow');
+                $notApplied = array_values(array_diff(array_slice(self::MIGRATIONS, $idx), $appliedMigrations));
+                $this->log("WARNING: Migrasi berikut belum tercatat selesai di Oracle:", 'yellow');
+                foreach ($notApplied as $pendingFilename) {
+                    $this->log(" - " . $pendingFilename, 'yellow');
+                }
+                $this->log("Periksa skema sebelum menjalankan ulang karena DDL Oracle dapat sudah tersimpan sebagian.", 'yellow');
                 $this->log("------------------------------------------------------------\n", 'red');
                 exit(1);
             }
@@ -233,7 +271,8 @@ HELP;
 
     private function verifyFiles(): void {
         $missing = [];
-        foreach (self::MIGRATIONS as $file) {
+        $knownFiles = array_merge(self::MIGRATIONS, array_keys(self::SKIPPED_MIGRATIONS));
+        foreach ($knownFiles as $file) {
             if (!file_exists($this->migrationsDir . '/' . $file)) {
                 $missing[] = $file;
             }
@@ -245,7 +284,168 @@ HELP;
             }
             exit(1);
         }
+
+        $discoveredFiles = array_map('basename', glob($this->migrationsDir . '/*.sql') ?: []);
+        $unregisteredFiles = array_values(array_diff($discoveredFiles, $knownFiles));
+        if ($unregisteredFiles) {
+            $this->log("WARNING: File migrasi belum masuk urutan resmi Oracle dan tidak akan dijalankan:", 'yellow');
+            foreach ($unregisteredFiles as $file) {
+                $this->log(" - " . $file, 'yellow');
+            }
+            $this->log("Tambahkan file tersebut ke MIGRATIONS setelah meninjau dependensi dan urutannya.", 'yellow');
+        }
+
+        if (self::SKIPPED_MIGRATIONS) {
+            $this->log("WARNING: File migrasi berikut sengaja tidak dijalankan oleh runner:", 'yellow');
+            foreach (self::SKIPPED_MIGRATIONS as $file => $reason) {
+                $this->log(" - {$file}: {$reason}", 'yellow');
+            }
+        }
+
         $this->log("Semua " . count(self::MIGRATIONS) . " file migrasi terverifikasi di disk.\n", 'green');
+    }
+
+    private function loadAppliedMigrations(): array {
+        $tableCheck = $this->queryOracleRows(
+            "SELECT COUNT(*) AS TABLE_COUNT FROM USER_TABLES WHERE TABLE_NAME = '" . self::HISTORY_TABLE . "'"
+        );
+        $historyTableExists = (int) ($tableCheck[0]['TABLE_COUNT'] ?? 0) > 0;
+
+        if (!$historyTableExists) {
+            $this->migrationHistoryWasMissing = true;
+            $this->executeStatement([
+                'type' => 'PLSQL',
+                'sql' => "BEGIN
+                    EXECUTE IMMEDIATE 'CREATE TABLE " . self::HISTORY_TABLE . " (
+                        MIGRATION_NAME VARCHAR2(255 CHAR) NOT NULL,
+                        APPLIED_AT TIMESTAMP(6) DEFAULT SYSTIMESTAMP NOT NULL,
+                        CONSTRAINT PK_HRS_RECRUITMENT_MIGRATIONS PRIMARY KEY (MIGRATION_NAME)
+                    )';
+                EXCEPTION
+                    WHEN OTHERS THEN
+                        IF SQLCODE != -955 THEN
+                            RAISE;
+                        END IF;
+                END;",
+            ]);
+        }
+
+        $rows = $this->queryOracleRows(
+            'SELECT MIGRATION_NAME FROM ' . self::HISTORY_TABLE . ' ORDER BY MIGRATION_NAME'
+        );
+        $recordedMigrations = array_map(
+            static fn(array $row): string => (string) $row['MIGRATION_NAME'],
+            $rows
+        );
+        $knownMigrations = array_merge(self::MIGRATIONS, array_keys(self::SKIPPED_MIGRATIONS));
+        $unknownMigrations = array_values(array_diff($recordedMigrations, $knownMigrations));
+        if ($unknownMigrations) {
+            $this->log("WARNING: Riwayat Oracle berisi migrasi yang tidak ada di urutan resmi saat ini:", 'yellow');
+            foreach ($unknownMigrations as $filename) {
+                $this->log(" - " . $filename, 'yellow');
+            }
+        }
+        $retiredAppliedMigrations = array_values(array_intersect(
+            array_keys(self::SKIPPED_MIGRATIONS),
+            $recordedMigrations
+        ));
+        if ($retiredAppliedMigrations) {
+            $this->log("WARNING: Oracle mencatat migrasi yang sekarang sengaja dikecualikan; perubahan yang sudah diterapkan tidak dibatalkan:", 'yellow');
+            foreach ($retiredAppliedMigrations as $filename) {
+                $this->log(" - " . $filename, 'yellow');
+            }
+        }
+
+        return array_values(array_intersect(self::MIGRATIONS, $recordedMigrations));
+    }
+
+    private function verifyAppliedMigrationOrder(array $appliedMigrations): void {
+        $lastAppliedIndex = -1;
+        foreach (self::MIGRATIONS as $index => $filename) {
+            if (in_array($filename, $appliedMigrations, true)) {
+                $lastAppliedIndex = $index;
+            }
+        }
+
+        if ($lastAppliedIndex < 0) {
+            return;
+        }
+
+        $missingEarlierMigrations = array_values(array_diff(
+            array_slice(self::MIGRATIONS, 0, $lastAppliedIndex + 1),
+            $appliedMigrations
+        ));
+        if (!$missingEarlierMigrations) {
+            return;
+        }
+
+        $this->log("ERROR: Riwayat Oracle tidak berurutan; migrasi berikut belum tercatat sebelum migrasi yang lebih baru:", 'red');
+        foreach ($missingEarlierMigrations as $filename) {
+            $this->log(" - " . $filename, 'yellow');
+        }
+        $this->log("Periksa skema dan riwayat migrasi sebelum melanjutkan agar urutan tidak terbalik.", 'yellow');
+        exit(1);
+    }
+
+    private function warnPendingMigrations(array $pendingMigrations): void {
+        if (!$pendingMigrations) {
+            $this->log("Semua migrasi resmi sudah tercatat di Oracle.", 'green');
+            return;
+        }
+
+        $this->log("WARNING: Migrasi berikut belum tercatat selesai di Oracle dan akan diproses:", 'yellow');
+        foreach ($pendingMigrations as $filename) {
+            $this->log(" - " . $filename, 'yellow');
+        }
+    }
+
+    private function recordAppliedMigration(string $filename): void {
+        $sql = 'INSERT INTO ' . self::HISTORY_TABLE . ' (MIGRATION_NAME, APPLIED_AT) VALUES (:migration_name, SYSTIMESTAMP)';
+
+        if ($this->driver === 'pdo') {
+            $statement = $this->connection->prepare($sql);
+            $statement->execute(['migration_name' => $filename]);
+        } else {
+            $statement = oci_parse($this->connection, $sql);
+            if (!$statement) {
+                $error = oci_error($this->connection);
+                throw new RuntimeException($error['message'] ?? 'Failed to prepare migration history insert');
+            }
+            oci_bind_by_name($statement, ':migration_name', $filename);
+            if (!oci_execute($statement, OCI_NO_AUTO_COMMIT)) {
+                $error = oci_error($statement);
+                oci_free_statement($statement);
+                throw new RuntimeException($error['message'] ?? 'Failed to record migration history');
+            }
+            oci_free_statement($statement);
+        }
+
+        $this->executeStatement(['type' => 'SQL', 'sql' => 'COMMIT']);
+    }
+
+    private function queryOracleRows(string $sql): array {
+        if ($this->driver === 'pdo') {
+            return $this->connection->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+        }
+
+        $statement = oci_parse($this->connection, $sql);
+        if (!$statement) {
+            $error = oci_error($this->connection);
+            throw new RuntimeException($error['message'] ?? 'Failed to prepare Oracle query');
+        }
+        if (!oci_execute($statement, OCI_NO_AUTO_COMMIT)) {
+            $error = oci_error($statement);
+            oci_free_statement($statement);
+            throw new RuntimeException($error['message'] ?? 'Failed to execute Oracle query');
+        }
+
+        $rows = [];
+        while (($row = oci_fetch_assoc($statement)) !== false) {
+            $rows[] = $row;
+        }
+        oci_free_statement($statement);
+
+        return $rows;
     }
 
     private function connect(): void {
@@ -412,8 +612,9 @@ HELP;
         $this->log("======================================================================", 'cyan');
         $this->log("           DAW RECRUITMENT - ORACLE MIGRATION RUNNER", 'cyan');
         $this->log("======================================================================", 'cyan');
-        $this->log("Urutan Migrasi: 28 file resmi (Oracle 11g / 12c / 19c Compatible)", 'white');
-        $this->log("File Dilewati : 001 (legacy daw_applications), 004 (updated.sql), 003 & 011 (legacy form)", 'yellow');
+        $this->log("Urutan Migrasi: 27 file resmi (Oracle 11g / 12c / 19c Compatible)", 'white');
+        $this->log("File Dilewati : 001, 003, 004, 006, 008_full, dan 011 (legacy/alternatif)", 'yellow');
+        $this->log("Riwayat Oracle : " . self::HISTORY_TABLE, 'white');
         $this->log("----------------------------------------------------------------------\n", 'cyan');
     }
 
@@ -425,7 +626,9 @@ HELP;
         $this->log("Total Statement DDL : {$stmts} statements", 'white');
         $this->log("Waktu Eksekusi      : {$duration} detik", 'white');
         $this->log(
-            $this->dryRun ? "Status Skema Oracle : TIDAK DIPERIKSA (dry-run)" : "Status Skema Oracle : SINKRON & SIAP DIGUNAKAN!",
+            $this->dryRun
+                ? "Status Skema Oracle : TIDAK DIPERIKSA (dry-run)"
+                : "Status Migrasi Oracle: SELURUH MIGRASI RESMI TERCATAT",
             $this->dryRun ? 'yellow' : 'green'
         );
         $this->log("======================================================================\n", 'green');

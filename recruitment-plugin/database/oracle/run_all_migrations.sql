@@ -14,7 +14,11 @@
 --    Keduanya adalah migrasi prototipe lama yang menargetkan tabel 'BAGIAN_PENDAFTARAN'
 --    tanpa prefiks HRS. Fitur form dinamis resmi telah digantikan secara penuh oleh
 --    008_dynamic_application_forms_hrs.sql yang menargetkan 'HRS_BAGIAN_PENDAFTARAN'.
--- 4. Kompatibilitas Auto-Increment Oracle 11g:
+-- 4. File 006_safe_account_status_migration.sql DILEWATI:
+--    Alternatif migrasi 005; keduanya tidak boleh dijalankan dalam satu rangkaian.
+-- 5. File 008_full_account_management.sql DILEWATI:
+--    Bertumpang tindih dengan migrasi 007; runner resmi memilih migrasi 007.
+-- 6. Kompatibilitas Auto-Increment Oracle 11g:
 --    Seluruh auto-increment ID menggunakan standar universal Oracle Sequence + Trigger
 --    (persis sama seperti 43 tabel di updated.sql), sehingga 100% bebas dari error
 --    ORA-02000 (missing ALWAYS keyword) dan kompatibel di Oracle 11g s/d 23ai.
@@ -22,14 +26,94 @@
 
 SET DEFINE OFF;
 SET SERVEROUTPUT ON SIZE UNLIMITED;
-WHENEVER SQLERROR CONTINUE;
+WHENEVER SQLERROR EXIT SQL.SQLCODE ROLLBACK;
 
 PROMPT ============================================================================
-PROMPT MEMULAI EKSEKUSI 29 LANGKAH MIGRASI ORACLE DAW RECRUITMENT...
+PROMPT MEMULAI EKSEKUSI 27 LANGKAH MIGRASI ORACLE DAW RECRUITMENT...
 PROMPT ============================================================================
+
+DECLARE
+    table_count NUMBER;
+BEGIN
+    SELECT COUNT(*) INTO table_count
+    FROM USER_TABLES
+    WHERE TABLE_NAME = 'HRS_RECRUITMENT_MIGRATIONS';
+
+    IF table_count = 0 THEN
+        EXECUTE IMMEDIATE '
+            CREATE TABLE HRS_RECRUITMENT_MIGRATIONS (
+                MIGRATION_NAME VARCHAR2(255 CHAR) NOT NULL,
+                APPLIED_AT TIMESTAMP(6) DEFAULT SYSTIMESTAMP NOT NULL,
+                CONSTRAINT PK_HRS_RECRUITMENT_MIGRATIONS PRIMARY KEY (MIGRATION_NAME)
+            )';
+    END IF;
+END;
+/
+
+DECLARE
+    pending_count NUMBER := 0;
+    applied_count NUMBER := 0;
+BEGIN
+    FOR migration IN (
+        SELECT planned.migration_name,
+               CASE WHEN applied.MIGRATION_NAME IS NULL THEN 0 ELSE 1 END AS IS_APPLIED
+        FROM (
+            SELECT '002_applicant_accounts.sql' migration_name FROM dual UNION ALL
+            SELECT '005_unified_portal_accounts.sql' FROM dual UNION ALL
+            SELECT '007_department_account_management.sql' FROM dual UNION ALL
+            SELECT '008_dynamic_application_forms_hrs.sql' FROM dual UNION ALL
+            SELECT '009_candidate_account_auth.sql' FROM dual UNION ALL
+            SELECT '009_hr_vacancy_form_details.sql' FROM dual UNION ALL
+            SELECT '010_applicant_profile_details.sql' FROM dual UNION ALL
+            SELECT '012_psychotest_candidate_results.sql' FROM dual UNION ALL
+            SELECT '013_application_tracking_tokens.sql' FROM dual UNION ALL
+            SELECT '014_psychotest_attendance_confirmation.sql' FROM dual UNION ALL
+            SELECT '015_psychotest_proctoring.sql' FROM dual UNION ALL
+            SELECT '016_interview_scheduler.sql' FROM dual UNION ALL
+            SELECT '017_hr_interview_department_assignment.sql' FROM dual UNION ALL
+            SELECT '018_interview_schedule_slots.sql' FROM dual UNION ALL
+            SELECT '018_hr_interview_rating_date.sql' FROM dual UNION ALL
+            SELECT '018_psychotest_question_metadata.sql' FROM dual UNION ALL
+            SELECT '019_interview_slot_bookings.sql' FROM dual UNION ALL
+            SELECT '019_application_scoped_records.sql' FROM dual UNION ALL
+            SELECT '020_interview_schedule_interviewer.sql' FROM dual UNION ALL
+            SELECT '021_psychotest_proctoring_application_reports.sql' FROM dual UNION ALL
+            SELECT '022_psychotest_event_client_metadata.sql' FROM dual UNION ALL
+            SELECT '023_psychotest_violation_lifecycle.sql' FROM dual UNION ALL
+            SELECT '024_user_department_assignment_history.sql' FROM dual UNION ALL
+            SELECT '025_interview_evaluation_form.sql' FROM dual UNION ALL
+            SELECT '026_hr_interview_drafts.sql' FROM dual UNION ALL
+            SELECT '027_user_interview_round_history.sql' FROM dual UNION ALL
+            SELECT '028_hr_user_interview_routing.sql' FROM dual
+        ) planned
+        LEFT JOIN HRS_RECRUITMENT_MIGRATIONS applied
+            ON applied.MIGRATION_NAME = planned.migration_name
+        ORDER BY planned.migration_name
+    ) LOOP
+        IF migration.IS_APPLIED = 1 THEN
+            applied_count := applied_count + 1;
+        ELSE
+            pending_count := pending_count + 1;
+            DBMS_OUTPUT.PUT_LINE('WARNING: Not recorded as applied in Oracle: ' || migration.migration_name);
+        END IF;
+    END LOOP;
+
+    IF applied_count > 0 THEN
+        RAISE_APPLICATION_ERROR(
+            -20099,
+            'This SQL master runs the full sequence and will not rerun tracked migrations. Use run_migrations.php to apply only pending steps.'
+        );
+    END IF;
+
+    IF pending_count > 0 THEN
+        DBMS_OUTPUT.PUT_LINE('WARNING: ' || pending_count || ' official migration(s) are not recorded as applied in Oracle.');
+        DBMS_OUTPUT.PUT_LINE('An empty history does not prove that no migrations were applied manually. Verify the schema before continuing.');
+    END IF;
+END;
+/
 
 -- ============================================================================
-PROMPT [01/28] Menjalankan Migrasi: 002_applicant_accounts.sql
+PROMPT [01/27] Menjalankan Migrasi: 002_applicant_accounts.sql
 -- ============================================================================
 -- Run only after the Oracle owner approves this schema change.
 BEGIN
@@ -52,8 +136,17 @@ EXCEPTION
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('002_applicant_accounts.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [02/28] Menjalankan Migrasi: 005_unified_portal_accounts.sql
+PROMPT [02/27] Menjalankan Migrasi: 005_unified_portal_accounts.sql
 -- ============================================================================
 -- Run only after review and approval by the Oracle owner.
 -- Unifies Admin HR and department accounts in HRS_ROLE_AKSES.
@@ -113,169 +206,17 @@ WHERE PERAN IS NULL;
 
 COMMIT;
 
--- ============================================================================
-PROMPT [03/28] Menjalankan Migrasi: 006_safe_account_status_migration.sql
--- ============================================================================
--- REVIEW ONLY: do not run until the Oracle owner approves the initial status
--- policy for existing HRS_ROLE_AKSES rows.
---
--- This migration intentionally does not:
---   * change PERAN, including NULL roles;
---   * delete or merge duplicate accounts;
---   * add unique constraints;
---   * insert or update account rows.
---
--- The ACTIVE default applies to existing rows when the column is added and to
--- future rows that omit STATUS_AKUN. This is a business policy that requires
--- approval from the database owner. Rows with NULL PERAN remain unable to
--- authenticate until their role is reviewed separately.
-
-DECLARE
-    table_count NUMBER;
-    column_count NUMBER;
-    constraint_count NUMBER;
-    status_type USER_TAB_COLUMNS.DATA_TYPE%TYPE;
-    status_length USER_TAB_COLUMNS.CHAR_LENGTH%TYPE;
-    status_nullable USER_TAB_COLUMNS.NULLABLE%TYPE;
-    status_default VARCHAR2(4000);
-    constraint_table USER_CONSTRAINTS.TABLE_NAME%TYPE;
-    constraint_type USER_CONSTRAINTS.CONSTRAINT_TYPE%TYPE;
-    constraint_status USER_CONSTRAINTS.STATUS%TYPE;
-    constraint_condition VARCHAR2(4000);
 BEGIN
-    SELECT COUNT(*)
-    INTO table_count
-    FROM USER_TABLES
-    WHERE TABLE_NAME = 'HRS_ROLE_AKSES';
-
-    IF table_count = 0 THEN
-        RAISE_APPLICATION_ERROR(-20001, 'Required table HRS_ROLE_AKSES does not exist.');
-    END IF;
-
-    SELECT COUNT(*)
-    INTO column_count
-    FROM USER_TAB_COLUMNS
-    WHERE TABLE_NAME = 'HRS_ROLE_AKSES'
-      AND COLUMN_NAME = 'STATUS_AKUN';
-
-    IF column_count = 0 THEN
-        EXECUTE IMMEDIATE
-            'ALTER TABLE HRS_ROLE_AKSES ADD (STATUS_AKUN VARCHAR2(8 CHAR) DEFAULT ''ACTIVE'' NOT NULL)';
-    ELSE
-        SELECT DATA_TYPE, CHAR_LENGTH, NULLABLE, DATA_DEFAULT
-        INTO status_type, status_length, status_nullable, status_default
-        FROM USER_TAB_COLUMNS
-        WHERE TABLE_NAME = 'HRS_ROLE_AKSES'
-          AND COLUMN_NAME = 'STATUS_AKUN';
-
-        IF status_type <> 'VARCHAR2'
-           OR status_length <> 8
-           OR status_nullable <> 'N'
-           OR UPPER(TRIM(status_default)) <> '''ACTIVE''' THEN
-            RAISE_APPLICATION_ERROR(
-                -20002,
-                'Existing HRS_ROLE_AKSES.STATUS_AKUN definition is incompatible.'
-            );
-        END IF;
-    END IF;
-
-    SELECT COUNT(*)
-    INTO constraint_count
-    FROM USER_CONSTRAINTS
-    WHERE CONSTRAINT_NAME = 'HRS_ROLE_AKSES_STATUS_CK';
-
-    IF constraint_count = 0 THEN
-        EXECUTE IMMEDIATE
-            'ALTER TABLE HRS_ROLE_AKSES ADD CONSTRAINT HRS_ROLE_AKSES_STATUS_CK CHECK (STATUS_AKUN IN (''ACTIVE'', ''INACTIVE''))';
-    ELSE
-        SELECT TABLE_NAME, CONSTRAINT_TYPE, STATUS, SEARCH_CONDITION
-        INTO constraint_table, constraint_type, constraint_status, constraint_condition
-        FROM USER_CONSTRAINTS
-        WHERE CONSTRAINT_NAME = 'HRS_ROLE_AKSES_STATUS_CK';
-
-        IF constraint_table <> 'HRS_ROLE_AKSES'
-           OR constraint_type <> 'C'
-           OR constraint_status <> 'ENABLED'
-           OR UPPER(REGEXP_REPLACE(TRIM(constraint_condition), '[[:space:]]+', ' '))
-              <> 'STATUS_AKUN IN (''ACTIVE'', ''INACTIVE'')' THEN
-            RAISE_APPLICATION_ERROR(
-                -20003,
-                'Existing HRS_ROLE_AKSES_STATUS_CK definition is incompatible.'
-            );
-        END IF;
-    END IF;
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('005_unified_portal_accounts.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
 END;
 /
-
--- Oracle DDL performs an implicit commit. No explicit data commit is needed:
--- this migration contains no INSERT, UPDATE, DELETE, or MERGE.
-
--- Validation before approval/execution:
-SELECT
-    TABLE_NAME,
-    COLUMN_NAME,
-    DATA_TYPE,
-    CHAR_LENGTH,
-    NULLABLE,
-    DATA_DEFAULT
-FROM USER_TAB_COLUMNS
-WHERE TABLE_NAME = 'HRS_ROLE_AKSES'
-  AND COLUMN_NAME = 'STATUS_AKUN';
-
-SELECT
-    TABLE_NAME,
-    CONSTRAINT_NAME,
-    CONSTRAINT_TYPE,
-    STATUS,
-    SEARCH_CONDITION
-FROM USER_CONSTRAINTS
-WHERE CONSTRAINT_NAME = 'HRS_ROLE_AKSES_STATUS_CK';
-
--- Validation after approval/execution:
-SELECT
-    TABLE_NAME,
-    COLUMN_NAME,
-    DATA_TYPE,
-    CHAR_LENGTH,
-    NULLABLE,
-    DATA_DEFAULT
-FROM USER_TAB_COLUMNS
-WHERE TABLE_NAME = 'HRS_ROLE_AKSES'
-  AND COLUMN_NAME = 'STATUS_AKUN';
-
-SELECT
-    CONSTRAINT_NAME,
-    CONSTRAINT_TYPE,
-    SEARCH_CONDITION
-FROM USER_CONSTRAINTS
-WHERE TABLE_NAME = 'HRS_ROLE_AKSES'
-  AND CONSTRAINT_NAME = 'HRS_ROLE_AKSES_STATUS_CK';
-
-SELECT
-    ROLE_AKSES_ID,
-    EMAIL,
-    USERNAME,
-    PERAN,
-    DEPARTEMEN_ID,
-    STATUS_AKUN
-FROM HRS_ROLE_AKSES
-ORDER BY ROLE_AKSES_ID;
-
--- Manual rollback, only with Oracle owner approval:
--- ALTER TABLE HRS_ROLE_AKSES
--- DROP CONSTRAINT HRS_ROLE_AKSES_STATUS_CK;
---
--- ALTER TABLE HRS_ROLE_AKSES
--- DROP COLUMN STATUS_AKUN;
---
--- Oracle DDL performs implicit commits. This rollback removes the schema
--- objects created by this migration but cannot restore unrelated transactions
--- or any later data written using STATUS_AKUN.
-
-/
+COMMIT;
 
 -- ============================================================================
-PROMPT [04/28] Menjalankan Migrasi: 007_department_account_management.sql
+PROMPT [03/27] Menjalankan Migrasi: 007_department_account_management.sql
 -- ============================================================================
 -- Department account profile and feature permissions.
 -- Execute only against the approved DAW_RECRUITMENT schema.
@@ -334,8 +275,17 @@ WHEN NOT MATCHED THEN
 
 COMMIT;
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('007_department_account_management.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [05/28] Menjalankan Migrasi: 008_dynamic_application_forms_hrs.sql
+PROMPT [04/27] Menjalankan Migrasi: 008_dynamic_application_forms_hrs.sql
 -- ============================================================================
 -- Run only after review and approval by the Oracle owner.
 -- Adds dynamic application-form storage for the current HRS_* schema.
@@ -527,199 +477,17 @@ EXCEPTION
 END;
 /
 
--- ============================================================================
-PROMPT [06/28] Menjalankan Migrasi: 008_full_account_management.sql
--- ============================================================================
--- DAW Recruitment - Full Oracle account-management schema
--- Target schema: DAW_RECRUITMENT
--- This script is idempotent and may be run again safely.
---
--- Changes:
---   1. HRS_ROLE_AKSES.STATUS_AKUN with ACTIVE default and status constraint.
---   2. HRS_ROLE_AKSES.NAMA_LENGKAP and JABATAN.
---   3. HRS_ROLE_AKSES_FITUR for per-account feature permissions.
---   4. The 12 approved department names in HRS_DEPARTEMEN.
---
--- This script does not change passwords, email, usernames, roles, or existing
--- account rows. Oracle DDL performs implicit commits.
-
-DECLARE
-    table_count NUMBER;
-    column_count NUMBER;
-    constraint_count NUMBER;
-    status_type USER_TAB_COLUMNS.DATA_TYPE%TYPE;
-    status_length USER_TAB_COLUMNS.CHAR_LENGTH%TYPE;
-    status_nullable USER_TAB_COLUMNS.NULLABLE%TYPE;
-    status_default VARCHAR2(4000);
-    constraint_table USER_CONSTRAINTS.TABLE_NAME%TYPE;
-    constraint_type USER_CONSTRAINTS.CONSTRAINT_TYPE%TYPE;
-    constraint_status USER_CONSTRAINTS.STATUS%TYPE;
-    constraint_condition VARCHAR2(4000);
 BEGIN
-    SELECT COUNT(*)
-    INTO table_count
-    FROM USER_TABLES
-    WHERE TABLE_NAME = 'HRS_ROLE_AKSES';
-
-    IF table_count = 0 THEN
-        RAISE_APPLICATION_ERROR(-20001, 'Required table HRS_ROLE_AKSES does not exist.');
-    END IF;
-
-    SELECT COUNT(*)
-    INTO table_count
-    FROM USER_TABLES
-    WHERE TABLE_NAME = 'HRS_DEPARTEMEN';
-
-    IF table_count = 0 THEN
-        RAISE_APPLICATION_ERROR(-20002, 'Required table HRS_DEPARTEMEN does not exist.');
-    END IF;
-
-    SELECT COUNT(*)
-    INTO column_count
-    FROM USER_TAB_COLUMNS
-    WHERE TABLE_NAME = 'HRS_ROLE_AKSES'
-      AND COLUMN_NAME = 'STATUS_AKUN';
-
-    IF column_count = 0 THEN
-        EXECUTE IMMEDIATE
-            'ALTER TABLE HRS_ROLE_AKSES ADD (STATUS_AKUN VARCHAR2(8 CHAR) DEFAULT ''ACTIVE'' NOT NULL)';
-    ELSE
-        SELECT DATA_TYPE, CHAR_LENGTH, NULLABLE, DATA_DEFAULT
-        INTO status_type, status_length, status_nullable, status_default
-        FROM USER_TAB_COLUMNS
-        WHERE TABLE_NAME = 'HRS_ROLE_AKSES'
-          AND COLUMN_NAME = 'STATUS_AKUN';
-
-        IF status_type <> 'VARCHAR2'
-           OR status_length <> 8
-           OR status_nullable <> 'N'
-           OR UPPER(TRIM(status_default)) <> '''ACTIVE''' THEN
-            RAISE_APPLICATION_ERROR(
-                -20003,
-                'Existing HRS_ROLE_AKSES.STATUS_AKUN definition is incompatible.'
-            );
-        END IF;
-    END IF;
-
-    SELECT COUNT(*)
-    INTO constraint_count
-    FROM USER_CONSTRAINTS
-    WHERE CONSTRAINT_NAME = 'HRS_ROLE_AKSES_STATUS_CK';
-
-    IF constraint_count = 0 THEN
-        EXECUTE IMMEDIATE
-            'ALTER TABLE HRS_ROLE_AKSES ADD CONSTRAINT HRS_ROLE_AKSES_STATUS_CK CHECK (STATUS_AKUN IN (''ACTIVE'', ''INACTIVE''))';
-    ELSE
-        SELECT TABLE_NAME, CONSTRAINT_TYPE, STATUS, SEARCH_CONDITION
-        INTO constraint_table, constraint_type, constraint_status, constraint_condition
-        FROM USER_CONSTRAINTS
-        WHERE CONSTRAINT_NAME = 'HRS_ROLE_AKSES_STATUS_CK';
-
-        IF constraint_table <> 'HRS_ROLE_AKSES'
-           OR constraint_type <> 'C'
-           OR constraint_status <> 'ENABLED'
-           OR UPPER(REGEXP_REPLACE(TRIM(constraint_condition), '[[:space:]]+', ' '))
-              <> 'STATUS_AKUN IN (''ACTIVE'', ''INACTIVE'')' THEN
-            RAISE_APPLICATION_ERROR(
-                -20004,
-                'Existing HRS_ROLE_AKSES_STATUS_CK definition is incompatible.'
-            );
-        END IF;
-    END IF;
-
-    SELECT COUNT(*)
-    INTO column_count
-    FROM USER_TAB_COLUMNS
-    WHERE TABLE_NAME = 'HRS_ROLE_AKSES'
-      AND COLUMN_NAME = 'NAMA_LENGKAP';
-
-    IF column_count = 0 THEN
-        EXECUTE IMMEDIATE
-            'ALTER TABLE HRS_ROLE_AKSES ADD (NAMA_LENGKAP VARCHAR2(100 CHAR))';
-    END IF;
-
-    SELECT COUNT(*)
-    INTO column_count
-    FROM USER_TAB_COLUMNS
-    WHERE TABLE_NAME = 'HRS_ROLE_AKSES'
-      AND COLUMN_NAME = 'JABATAN';
-
-    IF column_count = 0 THEN
-        EXECUTE IMMEDIATE
-            'ALTER TABLE HRS_ROLE_AKSES ADD (JABATAN VARCHAR2(100 CHAR))';
-    END IF;
-
-    SELECT COUNT(*)
-    INTO table_count
-    FROM USER_TABLES
-    WHERE TABLE_NAME = 'HRS_ROLE_AKSES_FITUR';
-
-    IF table_count = 0 THEN
-        EXECUTE IMMEDIATE q'[
-            CREATE TABLE HRS_ROLE_AKSES_FITUR (
-                ROLE_AKSES_ID NUMBER(19,0) NOT NULL,
-                FITUR_KEY VARCHAR2(50 CHAR) NOT NULL,
-                DIIZINKAN NUMBER(1,0) DEFAULT 0 NOT NULL,
-                CONSTRAINT PK_HRS_ROLE_AKSES_FITUR
-                    PRIMARY KEY (ROLE_AKSES_ID, FITUR_KEY),
-                CONSTRAINT FK_HRS_ROLE_AKSES_FITUR
-                    FOREIGN KEY (ROLE_AKSES_ID)
-                    REFERENCES HRS_ROLE_AKSES (ROLE_AKSES_ID)
-                    ON DELETE CASCADE
-            )
-        ]';
-    END IF;
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('008_dynamic_application_forms_hrs.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
 END;
 /
-
-MERGE INTO HRS_DEPARTEMEN target
-USING (
-    SELECT 'Management Development' nama FROM dual UNION ALL
-    SELECT 'Retail' FROM dual UNION ALL
-    SELECT 'HC3' FROM dual UNION ALL
-    SELECT 'Network Development' FROM dual UNION ALL
-    SELECT 'Sales & Marketing' FROM dual UNION ALL
-    SELECT 'Technical Service' FROM dual UNION ALL
-    SELECT 'Part Sales' FROM dual UNION ALL
-    SELECT 'Promotion' FROM dual UNION ALL
-    SELECT 'Supply Chain' FROM dual UNION ALL
-    SELECT 'HR & GA' FROM dual UNION ALL
-    SELECT 'IT' FROM dual UNION ALL
-    SELECT 'FAT' FROM dual
-) source
-ON (UPPER(target.NAMA_DEPARTEMEN) = UPPER(source.nama))
-WHEN NOT MATCHED THEN
-    INSERT (NAMA_DEPARTEMEN, STATUS_DEPARTEMEN)
-    VALUES (source.nama, 1);
-
 COMMIT;
 
--- Safe validation: these queries expose structure and counts only.
-SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, CHAR_LENGTH, NULLABLE, DATA_DEFAULT
-FROM USER_TAB_COLUMNS
-WHERE TABLE_NAME = 'HRS_ROLE_AKSES'
-  AND COLUMN_NAME IN ('STATUS_AKUN', 'NAMA_LENGKAP', 'JABATAN')
-ORDER BY COLUMN_NAME;
-
-SELECT CONSTRAINT_NAME, CONSTRAINT_TYPE, STATUS, SEARCH_CONDITION
-FROM USER_CONSTRAINTS
-WHERE TABLE_NAME = 'HRS_ROLE_AKSES'
-  AND CONSTRAINT_NAME = 'HRS_ROLE_AKSES_STATUS_CK';
-
-SELECT TABLE_NAME
-FROM USER_TABLES
-WHERE TABLE_NAME = 'HRS_ROLE_AKSES_FITUR';
-
-SELECT COUNT(*) AS APPROVED_DEPARTMENT_COUNT
-FROM HRS_DEPARTEMEN
-WHERE UPPER(NAMA_DEPARTEMEN) IN (
-    'MANAGEMENT DEVELOPMENT', 'RETAIL', 'HC3', 'NETWORK DEVELOPMENT',
-    'SALES & MARKETING', 'TECHNICAL SERVICE', 'PART SALES', 'PROMOTION',
-    'SUPPLY CHAIN', 'HR & GA', 'IT', 'FAT'
-);
-
 -- ============================================================================
-PROMPT [07/28] Menjalankan Migrasi: 009_candidate_account_auth.sql
+PROMPT [05/27] Menjalankan Migrasi: 009_candidate_account_auth.sql
 -- ============================================================================
 -- DAW Recruitment - Candidate Authentication & Account Management Schema
 -- Target Schema: DAW_RECRUITMENT
@@ -1013,8 +781,17 @@ FROM USER_CONSTRAINTS
 WHERE TABLE_NAME = 'HRS_PROFILE_KANDIDAT_LOGIN'
   AND CONSTRAINT_NAME IN ('CK_HRS_PKL_STATUS_AKUN', 'UK_HRS_PKL_EMAIL');
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('009_candidate_account_auth.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [08/28] Menjalankan Migrasi: 009_hr_vacancy_form_details.sql
+PROMPT [06/27] Menjalankan Migrasi: 009_hr_vacancy_form_details.sql
 -- ============================================================================
 -- Run only after review and approval by the Oracle owner.
 -- Stores HR vacancy-form fields that do not have dedicated ERD columns.
@@ -1032,8 +809,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('009_hr_vacancy_form_details.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [09/28] Menjalankan Migrasi: 010_applicant_profile_details.sql
+PROMPT [07/27] Menjalankan Migrasi: 010_applicant_profile_details.sql
 -- ============================================================================
 -- Applicant registration and edit-profile data not represented by the
 -- existing HRS_PROFIL_KANDIDAT columns is stored in this linked JSON document.
@@ -1057,8 +843,17 @@ EXCEPTION
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('010_applicant_profile_details.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [10/28] Menjalankan Migrasi: 012_psychotest_candidate_results.sql
+PROMPT [08/27] Menjalankan Migrasi: 012_psychotest_candidate_results.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Links assessment results and responses to the applicant who completed them.
@@ -1157,8 +952,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('012_psychotest_candidate_results.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [11/28] Menjalankan Migrasi: 013_application_tracking_tokens.sql
+PROMPT [09/27] Menjalankan Migrasi: 013_application_tracking_tokens.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Adds a unique public reference to each HRS application and links dynamic
@@ -1232,8 +1036,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('013_application_tracking_tokens.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [12/28] Menjalankan Migrasi: 014_psychotest_attendance_confirmation.sql
+PROMPT [10/27] Menjalankan Migrasi: 014_psychotest_attendance_confirmation.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 DECLARE
@@ -1261,8 +1074,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('014_psychotest_attendance_confirmation.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [13/28] Menjalankan Migrasi: 015_psychotest_proctoring.sql
+PROMPT [11/27] Menjalankan Migrasi: 015_psychotest_proctoring.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Evidence files stay in the private WordPress storage directory; Oracle
@@ -1345,8 +1167,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('015_psychotest_proctoring.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [14/28] Menjalankan Migrasi: 016_interview_scheduler.sql
+PROMPT [12/27] Menjalankan Migrasi: 016_interview_scheduler.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 DECLARE
@@ -1453,8 +1284,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('016_interview_scheduler.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [15/28] Menjalankan Migrasi: 017_hr_interview_department_assignment.sql
+PROMPT [13/27] Menjalankan Migrasi: 017_hr_interview_department_assignment.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Stores HR interview results per application and grants access to one
@@ -1533,8 +1373,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('017_hr_interview_department_assignment.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [16/28] Menjalankan Migrasi: 018_interview_schedule_slots.sql
+PROMPT [14/27] Menjalankan Migrasi: 018_interview_schedule_slots.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Stores independently configured HR and User interview slots.
@@ -1594,8 +1443,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('018_interview_schedule_slots.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [17/28] Menjalankan Migrasi: 018_hr_interview_rating_date.sql
+PROMPT [15/27] Menjalankan Migrasi: 018_hr_interview_rating_date.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Requires migration 017_hr_interview_department_assignment.sql.
@@ -1719,8 +1577,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('018_hr_interview_rating_date.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [18/28] Menjalankan Migrasi: 018_psychotest_question_metadata.sql
+PROMPT [16/27] Menjalankan Migrasi: 018_psychotest_question_metadata.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Adds per-question explanations and active status for the psychotest bank.
@@ -1796,8 +1663,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('018_psychotest_question_metadata.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [19/28] Menjalankan Migrasi: 019_interview_slot_bookings.sql
+PROMPT [17/27] Menjalankan Migrasi: 019_interview_slot_bookings.sql
 -- ============================================================================
 -- Run only after the Oracle owner verifies migrations 018 and the target schema.
 -- Reservations are bound to an application and one HR/User schedule slot.
@@ -1874,8 +1750,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('019_interview_slot_bookings.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [20/28] Menjalankan Migrasi: 019_application_scoped_records.sql
+PROMPT [18/27] Menjalankan Migrasi: 019_application_scoped_records.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Adds application links to candidate-level schedules, psychometric results,
@@ -2091,8 +1976,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('019_application_scoped_records.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [21/28] Menjalankan Migrasi: 020_interview_schedule_interviewer.sql
+PROMPT [19/27] Menjalankan Migrasi: 020_interview_schedule_interviewer.sql
 -- ============================================================================
 -- Run only after the Oracle owner verifies migrations 018 and 019.
 -- Adds the required interviewer name to each HR/User schedule slot.
@@ -2116,8 +2010,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('020_interview_schedule_interviewer.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [22/28] Menjalankan Migrasi: 021_psychotest_proctoring_application_reports.sql
+PROMPT [20/27] Menjalankan Migrasi: 021_psychotest_proctoring_application_reports.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Existing proctoring sessions cannot be mapped back to an application from
@@ -2184,8 +2087,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('021_psychotest_proctoring_application_reports.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [23/28] Menjalankan Migrasi: 022_psychotest_event_client_metadata.sql
+PROMPT [21/27] Menjalankan Migrasi: 022_psychotest_event_client_metadata.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Existing events remain NULL because their original client metadata is unknown.
@@ -2212,8 +2124,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('022_psychotest_event_client_metadata.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [24/28] Menjalankan Migrasi: 023_psychotest_violation_lifecycle.sql
+PROMPT [22/27] Menjalankan Migrasi: 023_psychotest_violation_lifecycle.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Migrations 021 and 022 must be applied before this file.
@@ -2331,8 +2252,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('023_psychotest_violation_lifecycle.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [25/28] Menjalankan Migrasi: 024_user_department_assignment_history.sql
+PROMPT [23/27] Menjalankan Migrasi: 024_user_department_assignment_history.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Requires HRS_LAMARAN, HRS_ROLE_AKSES, HRS_DEPARTEMEN, and migration 017.
@@ -2396,8 +2326,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('024_user_department_assignment_history.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [26/28] Menjalankan Migrasi: 025_interview_evaluation_form.sql
+PROMPT [24/27] Menjalankan Migrasi: 025_interview_evaluation_form.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Requires interview tables from migrations 017 and 018.
@@ -2469,8 +2408,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('025_interview_evaluation_form.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [27/28] Menjalankan Migrasi: 026_hr_interview_drafts.sql
+PROMPT [25/27] Menjalankan Migrasi: 026_hr_interview_drafts.sql
 -- ============================================================================
 -- Run only after the Oracle owner reviews and approves the target schema.
 -- Requires HRS_LAMARAN and the HR interview flow from migrations 017, 018, and 025.
@@ -2509,7 +2457,7 @@ BEGIN
                 DIPERBARUI_OLEH VARCHAR2(100 CHAR) NOT NULL,
                 DIPERBARUI_PADA TIMESTAMP(6) DEFAULT CURRENT_TIMESTAMP NOT NULL,
                 CONSTRAINT PK_HRS_DRAFT_WAWANCARA_HR PRIMARY KEY (LAMARAN_ID),
-                CONSTRAINT FK_HRS_DRAFT_WAWANCARA_HR_LAMARAN
+                CONSTRAINT FK_HRS_DRAFT_LAMARAN
                     FOREIGN KEY (LAMARAN_ID) REFERENCES HRS_LAMARAN (LAMARAN_ID)
             )';
     ELSE
@@ -2536,18 +2484,27 @@ BEGIN
     SELECT COUNT(*) INTO object_count
     FROM USER_CONSTRAINTS
     WHERE TABLE_NAME = 'HRS_DRAFT_WAWANCARA_HR'
-      AND CONSTRAINT_NAME = 'FK_HRS_DRAFT_WAWANCARA_HR_LAMARAN';
+      AND CONSTRAINT_NAME = 'FK_HRS_DRAFT_LAMARAN';
     IF object_count = 0 THEN
         EXECUTE IMMEDIATE '
             ALTER TABLE HRS_DRAFT_WAWANCARA_HR
-            ADD CONSTRAINT FK_HRS_DRAFT_WAWANCARA_HR_LAMARAN
+            ADD CONSTRAINT FK_HRS_DRAFT_LAMARAN
                 FOREIGN KEY (LAMARAN_ID) REFERENCES HRS_LAMARAN (LAMARAN_ID)';
     END IF;
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('026_hr_interview_drafts.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [28/29] Menjalankan Migrasi: 027_user_interview_round_history.sql
+PROMPT [26/27] Menjalankan Migrasi: 027_user_interview_round_history.sql
 -- ============================================================================
 -- Run only after the Oracle owner approves this schema change.
 -- Keeps completed User interview results when a candidate is transferred.
@@ -2621,8 +2578,17 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('027_user_interview_round_history.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
-PROMPT [29/29] Menjalankan Migrasi: 028_hr_user_interview_routing.sql
+PROMPT [27/27] Menjalankan Migrasi: 028_hr_user_interview_routing.sql
 -- ============================================================================
 -- Run only after the Oracle owner approves this schema change.
 -- Adds an explicit HR interviewer route and records the User interview actor.
@@ -2715,11 +2681,20 @@ BEGIN
 END;
 /
 
+BEGIN
+    INSERT INTO HRS_RECRUITMENT_MIGRATIONS (MIGRATION_NAME, APPLIED_AT) VALUES ('028_hr_user_interview_routing.sql', SYSTIMESTAMP);
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        NULL;
+END;
+/
+COMMIT;
+
 -- ============================================================================
 -- FINALISASI TRANSAKSI
 -- ============================================================================
 COMMIT;
 
 PROMPT ============================================================================
-PROMPT SUKSES: SELURUH 29 MIGRASI ORACLE TELAH SELESAI DIEKSEKUSI LENGKAP!
+PROMPT SUKSES: SELURUH 27 MIGRASI ORACLE TELAH SELESAI DAN TERCATAT!
 PROMPT ============================================================================
