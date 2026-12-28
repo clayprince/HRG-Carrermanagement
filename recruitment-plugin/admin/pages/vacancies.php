@@ -9,7 +9,7 @@ $notice_messages = [
     'draft_deleted' => 'Draft lowongan dipindahkan ke Trash dan dapat dipulihkan.',
     'draft_delete_failed' => 'Draft lowongan gagal dipindahkan ke Trash. Periksa kembali status lowongan.',
     'draft_deleted_fptk_unlink_failed' => 'Draft sudah dipindahkan ke Trash, tetapi tautan FPTK gagal dilepas. Hubungi admin sebelum menggunakan FPTK tersebut kembali.',
-    'invalid_data' => 'Lowongan belum disimpan. Periksa nama posisi, dealer, departemen, dan deadline yang harus diisi dengan tanggal hari ini atau sesudahnya.',
+    'invalid_data' => 'Lowongan belum disimpan. Periksa nama posisi dan departemen; Dealer serta deadline wajib diisi dengan tanggal hari ini atau sesudahnya sebelum publish.',
     'headcount_required' => 'Jumlah kebutuhan belum tersimpan dan tidak ditemukan pada request FPTK yang tertaut. Lowongan tetap tidak dipublikasikan; lengkapi jumlah kebutuhan terlebih dahulu.',
     'headcount_save_first' => 'Jumlah kebutuhan dari request FPTK ditemukan. Simpan lowongan melalui formulir edit terlebih dahulu agar jumlah tersimpan dan tersinkron.',
     'request_required' => 'Lowongan hanya dapat diproses dari pengajuan FPTK akun User Department yang telah disetujui.',
@@ -33,6 +33,18 @@ $database = new Recruitment_Database();
 $departments = $database->get_departments();
 $department_lookup_error = $database->has_error();
 $editing_request = $edit_id ? recruitment_get_approved_vacancy_request( $edit_id ) : null;
+$editing_request_fields = is_array( $editing_request['fields'] ?? null ) ? $editing_request['fields'] : [];
+$editing_dealer = $edit_id ? (string) get_post_meta( $edit_id, '_daw_dealer', true ) : '';
+$editing_location = $edit_id ? (string) get_post_meta( $edit_id, '_daw_location', true ) : '';
+if ( '' === trim( $editing_dealer ) ) {
+    $editing_dealer = (string) ( $editing_request_fields['dealer'] ?? '' );
+}
+if ( '' === trim( $editing_location ) ) {
+    $editing_location = (string) ( $editing_request_fields['location'] ?? '' );
+}
+$editing_deadline = $edit_id
+    ? recruitment_get_vacancy_deadline_seed( $editing_request_fields, (string) get_post_meta( $edit_id, '_daw_deadline', true ) )
+    : '';
 $editing_has_approved_request = is_array( $editing_request )
     && is_int( $editing_request['headcount'] )
     && 1 <= $editing_request['headcount'];
@@ -196,9 +208,9 @@ $editing_has_unapproved_request_code = $edit_id
                     <label>Persyaratan<textarea name="requirements" placeholder="Pendidikan, pengalaman, atau persyaratan lain"><?= esc_textarea( $edit_id ? get_post_meta( $edit_id, '_daw_requirements', true ) : '' ) ?></textarea></label>
                     <div class="daw-vacancies__form-row"><label>Jenis Pekerjaan<select name="type"><?php foreach ( [ 'Full-time', 'Part-time', 'Kontrak', 'Magang' ] as $type ) : ?><option value="<?= esc_attr( $type ) ?>" <?= selected( $edit_id ? get_post_meta( $edit_id, '_daw_type', true ) : 'Full-time', $type, false ) ?>><?= esc_html( $type ) ?></option><?php endforeach; ?></select></label><label>Wilayah<select name="region"><?php foreach ( [ 'Sulawesi Utara', 'Gorontalo', 'Maluku Utara' ] as $region ) : ?><option value="<?= esc_attr( $region ) ?>" <?= selected( $edit_id ? get_post_meta( $edit_id, '_daw_region', true ) : 'Sulawesi Utara', $region, false ) ?>><?= esc_html( $region ) ?></option><?php endforeach; ?></select></label></div>
                     <label>Departemen <span>*</span><select disabled><option value="">Pilih departemen</option><?php foreach ( $departments as $department ) : $department_id = (string) $department['id']; ?><option value="<?= esc_attr( $department_id ) ?>" <?= selected( $selected_department_id, $department_id, false ) ?>><?= esc_html( $department['name'] ) ?></option><?php endforeach; ?></select><input type="hidden" name="department_id" value="<?= esc_attr( $selected_department_id ) ?>"></label>
-                    <div class="daw-vacancies__form-row"><label>Dealer <span>*</span><input name="dealer" value="<?= esc_attr( $edit_id ? get_post_meta( $edit_id, '_daw_dealer', true ) : '' ) ?>" placeholder="Nama Dealer / AHASS" maxlength="255" required></label><label>Lokasi<input name="location" value="<?= esc_attr( $edit_id ? get_post_meta( $edit_id, '_daw_location', true ) : '' ) ?>" placeholder="Kota/Kabupaten" maxlength="255"></label></div>
-                    <div class="daw-vacancies__form-row"><label>Jumlah Kebutuhan<input type="number" min="1" step="1" value="<?= esc_attr( $editing_headcount ) ?>" readonly aria-readonly="true"></label><label>Deadline Lamaran <span>*</span><input name="deadline" type="date" value="<?= esc_attr( $edit_id ? get_post_meta( $edit_id, '_daw_deadline', true ) : '' ) ?>" min="<?= esc_attr( current_time( 'Y-m-d' ) ) ?>" required></label></div>
-                    <div class="daw-vacancies__form-actions"><a href="<?= esc_url( $list_url ) ?>">Batal</a><button type="submit" name="status" value="draft" <?= $editing_has_approved_request && ! $department_lookup_error ? '' : 'disabled' ?>>Simpan Draft</button><button type="submit" name="status" value="published" <?= $editing_has_approved_request && ! $department_lookup_error ? '' : 'disabled' ?>>Publish Lowongan</button></div>
+                    <div class="daw-vacancies__form-row"><label>Dealer <span>*</span><input name="dealer" value="<?= esc_attr( $editing_dealer ) ?>" placeholder="Nama Dealer / AHASS" maxlength="255" required></label><label>Lokasi<input name="location" value="<?= esc_attr( $editing_location ) ?>" placeholder="Kota/Kabupaten" maxlength="255"></label></div>
+                    <div class="daw-vacancies__form-row"><label>Jumlah Kebutuhan<input type="number" min="1" step="1" value="<?= esc_attr( $editing_headcount ) ?>" readonly aria-readonly="true"></label><label>Deadline Lamaran <span>*</span><input name="deadline" type="date" value="<?= esc_attr( $editing_deadline ) ?>" min="<?= esc_attr( current_time( 'Y-m-d' ) ) ?>" required></label></div>
+                    <div class="daw-vacancies__form-actions"><a href="<?= esc_url( $list_url ) ?>">Batal</a><button type="submit" name="status" value="draft" formnovalidate <?= $editing_has_approved_request && ! $department_lookup_error ? '' : 'disabled' ?>>Simpan Draft</button><button type="submit" name="status" value="published" <?= $editing_has_approved_request && ! $department_lookup_error ? '' : 'disabled' ?>>Publish Lowongan</button></div>
                 </form>
             <?php else : ?>
                 <?php

@@ -1803,6 +1803,29 @@ function recruitment_is_valid_vacancy_deadline( string $deadline ): bool {
         && $deadline >= current_time( 'Y-m-d' );
 }
 
+/**
+ * Use a saved publication deadline when present, otherwise seed it from the FPTK target date.
+ *
+ * @param array<string, mixed> $request_fields
+ */
+function recruitment_get_vacancy_deadline_seed( array $request_fields, string $saved_deadline = '' ): string {
+    $deadline = '' !== trim( $saved_deadline )
+        ? trim( $saved_deadline )
+        : trim( (string) ( $request_fields['target_date'] ?? '' ) );
+    if ( '' === $deadline ) {
+        return '';
+    }
+
+    $valid_date = DateTimeImmutable::createFromFormat( '!Y-m-d', $deadline );
+    $date_errors = DateTimeImmutable::getLastErrors();
+
+    return $valid_date
+        && ( false === $date_errors || ( 0 === $date_errors['warning_count'] && 0 === $date_errors['error_count'] ) )
+        && $valid_date->format( 'Y-m-d' ) === $deadline
+            ? $deadline
+            : '';
+}
+
 function recruitment_get_non_archived_vacancy_count(): int {
     static $vacancy_count = null;
     if ( null !== $vacancy_count ) {

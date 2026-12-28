@@ -625,7 +625,7 @@ class Recruitment_Database {
             return null;
         }
         $rows = $this->fetch_all(
-            'SELECT l.lamaran_id AS "id", ' . $token_column . ' AS "token", l.detail_lowongan_id AS "vacancy_id", d.judul_pekerjaan AS "title", k.nama_dealer AS "location", NVL(d.nama_departement, k.nama_departemen) AS "department", TO_CHAR(NVL(l.created_at, l.tanggal_melamar), \'YYYY-MM-DD HH24:MI:SS\') AS "created_at", l.status_terkini AS "status", l.status_akhir AS "final_status" FROM HRS_LAMARAN l JOIN HRS_DETAIL_INFO_LOWONGAN d ON d.detail_lowongan_id = l.detail_lowongan_id LEFT JOIN HRS_KOLOM_LANDING_PENDAFTARAN k ON k.kolom_pendaftaran_id = d.kolom_pendaftaran_id WHERE (l.profile_kandidat_id = :login_id OR l.profile_kandidat_id IN (SELECT profile_kandidat_login FROM HRS_PROFILE_KANDIDAT_LOGIN WHERE kandidat_id = :login_id) OR l.profile_kandidat_id IN (SELECT kandidat_id FROM HRS_PROFILE_KANDIDAT_LOGIN WHERE profile_kandidat_login = :login_id)) AND l.lamaran_id = :application_id',
+            'SELECT l.lamaran_id AS "id", ' . $token_column . ' AS "token", l.detail_lowongan_id AS "vacancy_id", d.judul_pekerjaan AS "title", k.nama_dealer AS "location", NVL(d.nama_departement, k.nama_departemen) AS "department", d.departement_id AS "department_id", TO_CHAR(NVL(l.created_at, l.tanggal_melamar), \'YYYY-MM-DD HH24:MI:SS\') AS "created_at", l.status_terkini AS "status", l.status_akhir AS "final_status" FROM HRS_LAMARAN l JOIN HRS_DETAIL_INFO_LOWONGAN d ON d.detail_lowongan_id = l.detail_lowongan_id LEFT JOIN HRS_KOLOM_LANDING_PENDAFTARAN k ON k.kolom_pendaftaran_id = d.kolom_pendaftaran_id WHERE (l.profile_kandidat_id = :login_id OR l.profile_kandidat_id IN (SELECT profile_kandidat_login FROM HRS_PROFILE_KANDIDAT_LOGIN WHERE kandidat_id = :login_id) OR l.profile_kandidat_id IN (SELECT kandidat_id FROM HRS_PROFILE_KANDIDAT_LOGIN WHERE profile_kandidat_login = :login_id)) AND l.lamaran_id = :application_id',
             [ 'login_id' => $login_id, 'application_id' => $application_id ]
         );
         return $rows[0] ?? null;
@@ -2532,6 +2532,13 @@ class Recruitment_Database {
             }
         }
         $dates = array_values( array_unique( $dates ) );
+        $schedule_timezone = wp_timezone();
+        $schedule_now = new DateTimeImmutable( 'now', $schedule_timezone );
+        foreach ( $dates as $date ) {
+            if ( $date < $schedule_now->format( 'Y-m-d' ) ) {
+                return [ 'success' => false, 'error' => 'past_schedule_archived' ];
+            }
+        }
 
         $normalized_slots = [];
         $seen_schedule_ids = [];
@@ -2608,6 +2615,21 @@ class Recruitment_Database {
                 'capacity' => $capacity,
             ];
         }
+        foreach ( $dates as $date ) {
+            if ( $date !== $schedule_now->format( 'Y-m-d' ) ) {
+                continue;
+            }
+            foreach ( $normalized_slots as $slot ) {
+                $slot_start = DateTimeImmutable::createFromFormat(
+                    '!Y-m-d H:i',
+                    $date . ' ' . $slot['start'],
+                    $schedule_timezone
+                );
+                if ( $slot_start instanceof DateTimeImmutable && $slot_start <= $schedule_now ) {
+                    return [ 'success' => false, 'error' => 'past_schedule_archived' ];
+                }
+            }
+        }
 
         if ( ! $this->has_interview_schedule_table() || ! $this->has_interview_booking_table() ) {
             return [ 'success' => false, 'error' => 'service_unavailable' ];
@@ -2634,19 +2656,10 @@ class Recruitment_Database {
                    AND s.schedule_date = TO_DATE(:schedule_date, \'YYYY-MM-DD\')
                  FOR UPDATE OF s.schedule_id'
             );
-            $result_table = 'HR' === $interview_type ? 'HRS_HASIL_WAWANCARA_HR' : 'HRS_HASIL_WAWANCARA_USER';
-            $result_column = 'HR' === $interview_type ? 'STATUS_HASIL' : 'STATUS_SELEKSI';
-            $pending_booking_count = $connection->prepare(
-                'SELECT COUNT(*) FROM HRS_INTERVIEW_BOOKING b
-                 WHERE b.schedule_id = :schedule_id
-                   AND b.booking_status = \'BOOKED\'
-                   AND NOT EXISTS (
-                       SELECT 1 FROM ' . $result_table . ' r
-                       WHERE r.lamaran_id = b.lamaran_id
-                         AND r.' . $result_column . ' IS NOT NULL
-                   )'
+            $slot_booking_count = $connection->prepare(
+                'SELECT COUNT(*) FROM HRS_INTERVIEW_BOOKING
+                 WHERE schedule_id = :schedule_id AND booking_status = \'BOOKED\''
             );
-            $delete_slot_bookings = $connection->prepare( 'DELETE FROM HRS_INTERVIEW_BOOKING WHERE schedule_id = :schedule_id' );
             $delete = $connection->prepare( 'DELETE FROM HRS_INTERVIEW_SCHEDULE WHERE schedule_id = :schedule_id' );
             $update = $connection->prepare(
                 'UPDATE HRS_INTERVIEW_SCHEDULE
@@ -2683,12 +2696,19 @@ class Recruitment_Database {
                     if ( in_array( $current_id, $submitted_ids, true ) ) {
                         continue;
                     }
-                    $pending_booking_count->execute( [ 'schedule_id' => $current_id ] );
-                    if ( 0 < (int) $pending_booking_count->fetchColumn() ) {
+                    $current_start = DateTimeImmutable::createFromFormat(
+                        '!Y-m-d H:i',
+                        $date . ' ' . trim( (string) $current_slot['START_TIME'] ),
+                        $schedule_timezone
+                    );
+                    if ( $current_start instanceof DateTimeImmutable && $current_start <= $schedule_now ) {
+                        continue;
+                    }
+                    $slot_booking_count->execute( [ 'schedule_id' => $current_id ] );
+                    if ( 0 < (int) $slot_booking_count->fetchColumn() ) {
                         $connection->rollBack();
                         return [ 'success' => false, 'error' => 'booked_slot_cannot_remove' ];
                     }
-                    $delete_slot_bookings->execute( [ 'schedule_id' => $current_id ] );
                     $delete->execute( [ 'schedule_id' => $current_id ] );
                 }
 
@@ -2722,8 +2742,8 @@ class Recruitment_Database {
                         return [ 'success' => false, 'error' => 'invalid_schedule_data' ];
                     }
                     $current_slot = $current_by_id[ $schedule_id ];
-                    $booking_count->execute( [ 'schedule_id' => $schedule_id ] );
-                    $booked_count = (int) $booking_count->fetchColumn();
+                    $slot_booking_count->execute( [ 'schedule_id' => $schedule_id ] );
+                    $booked_count = (int) $slot_booking_count->fetchColumn();
                     if (
                         0 < $booked_count
                         && ( $slot['start'] !== trim( (string) $current_slot['START_TIME'] ) || $slot['end'] !== trim( (string) $current_slot['END_TIME'] ) )
@@ -2761,63 +2781,62 @@ class Recruitment_Database {
             return [ 'success' => false, 'error' => 'service_unavailable', 'message' => 'Layanan database jadwal belum tersedia.' ];
         }
 
-        $result_table = 'HR' === $interview_type ? 'HRS_HASIL_WAWANCARA_HR' : 'HRS_HASIL_WAWANCARA_USER';
-        $result_column = 'HR' === $interview_type ? 'STATUS_HASIL' : 'STATUS_SELEKSI';
-
         $connection = null;
         try {
             $connection = $this->get_connection();
             $connection->beginTransaction();
 
             $lock_schedules = $connection->prepare(
-                'SELECT schedule_id FROM HRS_INTERVIEW_SCHEDULE
+                'SELECT schedule_id, start_time FROM HRS_INTERVIEW_SCHEDULE
                  WHERE interview_type = :interview_type
                    AND schedule_date = TO_DATE(:schedule_date, \'YYYY-MM-DD\')
                  FOR UPDATE OF schedule_id'
             );
             $lock_schedules->execute( [ 'interview_type' => $interview_type, 'schedule_date' => $date ] );
-            $schedule_ids = $lock_schedules->fetchAll( PDO::FETCH_COLUMN );
+            $schedule_rows = $lock_schedules->fetchAll( PDO::FETCH_ASSOC );
+            $schedule_ids = array_column( $schedule_rows, 'SCHEDULE_ID' );
 
             if ( empty( $schedule_ids ) ) {
                 $connection->rollBack();
                 return [ 'success' => false, 'error' => 'schedule_not_found', 'message' => 'Jadwal wawancara pada tanggal tersebut tidak ditemukan.' ];
             }
 
-            // Check if there are any bookings that are NOT finished (pending count)
-            $pending_query = $connection->prepare(
+            $schedule_timezone = wp_timezone();
+            $schedule_now = new DateTimeImmutable( 'now', $schedule_timezone );
+            foreach ( $schedule_rows as $schedule_row ) {
+                $slot_start = DateTimeImmutable::createFromFormat(
+                    '!Y-m-d H:i',
+                    $date . ' ' . trim( (string) $schedule_row['START_TIME'] ),
+                    $schedule_timezone
+                );
+                if ( $slot_start instanceof DateTimeImmutable && $slot_start <= $schedule_now ) {
+                    $connection->rollBack();
+                    return [
+                        'success' => false,
+                        'error' => 'past_schedule_archived',
+                        'message' => 'Jadwal yang sudah dimulai dipindahkan ke riwayat dan tidak dapat dihapus.',
+                    ];
+                }
+            }
+
+            $booking_query = $connection->prepare(
                 'SELECT COUNT(*) FROM HRS_INTERVIEW_BOOKING b
                  JOIN HRS_INTERVIEW_SCHEDULE s ON s.schedule_id = b.schedule_id
                  WHERE s.interview_type = :interview_type
                    AND s.schedule_date = TO_DATE(:schedule_date, \'YYYY-MM-DD\')
-                   AND b.booking_status = \'BOOKED\'
-                   AND NOT EXISTS (
-                       SELECT 1 FROM ' . $result_table . ' r
-                       WHERE r.lamaran_id = b.lamaran_id
-                         AND r.' . $result_column . ' IS NOT NULL
-                   )'
+                   AND b.booking_status = \'BOOKED\''
             );
-            $pending_query->execute( [ 'interview_type' => $interview_type, 'schedule_date' => $date ] );
-            $pending_count = (int) $pending_query->fetchColumn();
+            $booking_query->execute( [ 'interview_type' => $interview_type, 'schedule_date' => $date ] );
+            $booking_count = (int) $booking_query->fetchColumn();
 
-            if ( $pending_count > 0 ) {
+            if ( $booking_count > 0 ) {
                 $connection->rollBack();
                 return [
                     'success' => false,
-                    'error' => 'pending_bookings_exist',
-                    'message' => 'Jadwal tidak dapat dihapus karena masih ada ' . $pending_count . ' bookingan wawancara yang belum selesai.',
+                    'error' => 'booked_schedule_archived',
+                    'message' => 'Jadwal yang memiliki riwayat booking tidak dapat dihapus.',
                 ];
             }
-
-            // Delete any completed booking records for these schedules so FK constraint is not violated
-            $delete_bookings = $connection->prepare(
-                'DELETE FROM HRS_INTERVIEW_BOOKING
-                 WHERE schedule_id IN (
-                     SELECT schedule_id FROM HRS_INTERVIEW_SCHEDULE
-                     WHERE interview_type = :interview_type
-                       AND schedule_date = TO_DATE(:schedule_date, \'YYYY-MM-DD\')
-                 )'
-            );
-            $delete_bookings->execute( [ 'interview_type' => $interview_type, 'schedule_date' => $date ] );
 
             // Delete schedule records
             $delete_schedules = $connection->prepare(
@@ -2896,7 +2915,7 @@ class Recruitment_Database {
             $parameters['booking_application_id'] = $application_id;
             $parameters['booking_type'] = $interview_type;
         }
-        return $this->fetch_all(
+        $slots = $this->fetch_all(
             'SELECT s.SCHEDULE_ID AS "id",
                     TO_CHAR(s.SCHEDULE_DATE, \'YYYY-MM-DD\') AS "schedule_date",
                     s.START_TIME AS "start_time",
@@ -2929,6 +2948,27 @@ class Recruitment_Database {
                ' . $booking_exclusion_clause . '
              ORDER BY s.SCHEDULE_DATE, s.START_TIME, s.SCHEDULE_ID',
             $parameters
+        );
+        if ( $this->has_error() ) {
+            return [];
+        }
+
+        $timezone = wp_timezone();
+        $now = new DateTimeImmutable( 'now', $timezone );
+
+        return array_values(
+            array_filter(
+                $slots,
+                static function ( array $slot ) use ( $timezone, $now ): bool {
+                    $start = DateTimeImmutable::createFromFormat(
+                        '!Y-m-d H:i',
+                        (string) ( $slot['schedule_date'] ?? '' ) . ' ' . substr( (string) ( $slot['start_time'] ?? '' ), 0, 5 ),
+                        $timezone
+                    );
+
+                    return $start instanceof DateTimeImmutable && $start > $now;
+                }
+            )
         );
     }
 
@@ -3074,7 +3114,7 @@ class Recruitment_Database {
         return false;
     }
 
-    /** @return array{success: bool, error?: string} */
+    /** @return array{success: bool, error?: string, schedule?: array<string, mixed>} */
     public function book_applicant_interview_slot( string $login_id, string $application_id, string $interview_type, int $schedule_id, bool $reschedule = false ): array {
         $interview_type = strtoupper( trim( $interview_type ) );
         if (
@@ -3144,11 +3184,26 @@ class Recruitment_Database {
             }
 
             $schedule = $connection->prepare(
-                'SELECT CAPACITY FROM HRS_INTERVIEW_SCHEDULE WHERE SCHEDULE_ID = :schedule_id AND INTERVIEW_TYPE = :interview_type AND SCHEDULE_DATE >= TRUNC(CURRENT_DATE) FOR UPDATE'
+                'SELECT CAPACITY, TO_CHAR(SCHEDULE_DATE, \'YYYY-MM-DD\') AS "schedule_date",
+                        START_TIME AS "start_time", END_TIME AS "end_time",
+                        METHOD AS "method", PLATFORM AS "platform", LOCATION AS "location"
+                 FROM HRS_INTERVIEW_SCHEDULE
+                 WHERE SCHEDULE_ID = :schedule_id AND INTERVIEW_TYPE = :interview_type
+                   AND SCHEDULE_DATE >= TRUNC(CURRENT_DATE)
+                 FOR UPDATE'
             );
             $schedule->execute( [ 'schedule_id' => $schedule_id, 'interview_type' => $interview_type ] );
-            $capacity = $schedule->fetchColumn();
-            if ( false === $capacity ) {
+            $schedule_row = $schedule->fetch( PDO::FETCH_ASSOC );
+            if ( ! is_array( $schedule_row ) ) {
+                $connection->rollBack();
+                return [ 'success' => false, 'error' => 'slot_unavailable' ];
+            }
+            $slot_start = DateTimeImmutable::createFromFormat(
+                '!Y-m-d H:i',
+                (string) $schedule_row['schedule_date'] . ' ' . substr( (string) $schedule_row['start_time'], 0, 5 ),
+                wp_timezone()
+            );
+            if ( ! $slot_start instanceof DateTimeImmutable || $slot_start <= new DateTimeImmutable( 'now', wp_timezone() ) ) {
                 $connection->rollBack();
                 return [ 'success' => false, 'error' => 'slot_unavailable' ];
             }
@@ -3157,7 +3212,7 @@ class Recruitment_Database {
                 'SELECT COUNT(*) FROM HRS_INTERVIEW_BOOKING WHERE SCHEDULE_ID = :schedule_id AND BOOKING_STATUS = \'BOOKED\''
             );
             $count->execute( [ 'schedule_id' => $schedule_id ] );
-            if ( (int) $count->fetchColumn() >= (int) $capacity ) {
+            if ( (int) $count->fetchColumn() >= (int) $schedule_row['CAPACITY'] ) {
                 $connection->rollBack();
                 return [ 'success' => false, 'error' => 'slot_full' ];
             }
@@ -3185,7 +3240,7 @@ class Recruitment_Database {
                 );
             }
             $connection->commit();
-            return [ 'success' => true ];
+            return [ 'success' => true, 'schedule' => $schedule_row ];
         } catch ( PDOException $exception ) {
             if ( $connection instanceof PDO && $connection->inTransaction() ) {
                 $connection->rollBack();
@@ -5873,7 +5928,9 @@ class Recruitment_Database {
         $test_key = sanitize_key( (string) ( $question['test'] ?? '' ) );
         $subtest = 'iq' === $test_key
             ? ( isset( $question['subtest'] ) && '' !== trim( (string) $question['subtest'] ) ? sanitize_key( (string) $question['subtest'] ) : 'iq_numbers' )
-            : sanitize_key( (string) ( $question['subtest'] ?? '' ) );
+            : ( in_array( $test_key, [ 'disc', 'papi' ], true )
+                ? $test_key
+                : sanitize_key( (string) ( $question['subtest'] ?? '' ) ) );
         $type = sanitize_key( (string) ( $question['type'] ?? '' ) );
         $prompt = trim( (string) ( $question['prompt'] ?? '' ) );
         $image_url = trim( (string) ( $question['image_url'] ?? '' ) );

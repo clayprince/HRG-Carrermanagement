@@ -32,9 +32,6 @@ $types = array_values( array_unique( array_filter( array_column( $jobs, 'type' )
 $search = sanitize_text_field( wp_unslash( $_GET['job_search'] ?? '' ) );
 $dealer = sanitize_text_field( wp_unslash( $_GET['job_dealer'] ?? '' ) );
 $type = sanitize_text_field( wp_unslash( $_GET['job_type'] ?? '' ) );
-$location_count = count( array_unique( array_filter( array_column( $jobs, 'location' ) ) ) );
-$department_count = count( array_unique( array_filter( array_column( $jobs, 'department' ) ) ) );
-$dealer_count = count( array_unique( array_filter( array_column( $jobs, 'dealer' ) ) ) );
 $jobs = array_values( array_filter( $jobs, static function ( array $job ) use ( $search, $dealer, $type ): bool {
     return ( '' === $search || false !== stripos( $job['title'], $search ) )
         && ( '' === $dealer || $job['dealer'] === $dealer )
@@ -48,7 +45,7 @@ $jobs = array_values( array_filter( $jobs, static function ( array $job ) use ( 
             <h1>Bangun Kariermu<br><span>Bersama DAW</span></h1>
             <p>Temukan peluang karier dan berkembang bersama PT. Daya Adicipta Wisesa, dealer resmi Honda di Indonesia Timur.</p>
             <div class="daw-recruitment__hero-actions"><a class="daw-recruitment__button" href="#daw-vacancies">Lihat Lowongan</a><a class="daw-recruitment__button daw-recruitment__button--outline" href="<?= esc_url( recruitment_get_public_url( recruitment_is_applicant_user() ? 'account-profile' : 'applicant-login' ) ) ?>">Akun Pelamar</a></div>
-            <div class="daw-recruitment__stats"><div class="daw-recruitment__stat"><strong><?= esc_html( $vacancies_result['success'] ? count( $jobs ) : '—' ) ?></strong><span>Lowongan pada hasil saat ini</span></div><div class="daw-recruitment__stat"><strong><?= esc_html( $location_count ) ?></strong><span>Lokasi</span></div><div class="daw-recruitment__stat"><strong><?= esc_html( $department_count ) ?></strong><span>Departemen</span></div><div class="daw-recruitment__stat"><strong><?= esc_html( $dealer_count ) ?></strong><span>Dealer</span></div></div>
+            <div class="daw-recruitment__stats"><div class="daw-recruitment__stat"><strong><?= esc_html( $vacancies_result['success'] ? count( $jobs ) : '—' ) ?></strong><span>Lowongan pada hasil saat ini</span></div></div>
         </div>
     </section>
     <section class="daw-recruitment__section daw-recruitment__section--light"><div class="daw-recruitment__container">

@@ -351,50 +351,6 @@ document.documentElement.classList.add("js");
     return;
   }
 
-  const administrationSelection = dashboard.querySelector(
-    "[data-admin-selection]",
-  );
-  if (administrationSelection) {
-    const filterButtons = Array.from(
-      administrationSelection.querySelectorAll(
-        "[data-admin-recommendation-filter]",
-      ),
-    );
-    const candidates = Array.from(
-      administrationSelection.querySelectorAll(
-        "[data-admin-selection-candidate]",
-      ),
-    );
-    const emptyMessage = administrationSelection.querySelector(
-      "[data-admin-selection-empty]",
-    );
-    let activeFilter = "all";
-
-    filterButtons.forEach(function bindRecommendationFilter(button) {
-      button.addEventListener("click", function selectRecommendationFilter() {
-        activeFilter = button.dataset.adminRecommendationFilter;
-        filterButtons.forEach(function updateRecommendationFilter(item) {
-          const isActive = item === button;
-          item.classList.toggle("is-active", isActive);
-          item.setAttribute("aria-pressed", String(isActive));
-        });
-
-        let visibleCount = 0;
-        candidates.forEach(function filterAdminCandidate(candidate) {
-          const isVisible =
-            "all" === activeFilter ||
-            activeFilter === candidate.dataset.recommendation;
-          candidate.hidden = !isVisible;
-          if (isVisible) {
-            visibleCount++;
-          }
-        });
-        emptyMessage.hidden = visibleCount > 0;
-      });
-    });
-    return;
-  }
-
   const stageButtons = Array.from(
     dashboard.querySelectorAll("[data-stage-filter]"),
   );
@@ -1902,6 +1858,7 @@ document.documentElement.classList.add("js");
   const answerLabel = form.querySelector("[data-question-answer-label]");
   const test = form.querySelector("[data-question-test]");
   const subtest = form.querySelector("[data-question-subtest]");
+  const subtestWrapper = form.querySelector("[data-question-subtest-wrapper]");
   const type = form.querySelector("[data-question-type]");
   const promptHelp = form.querySelector("[data-question-prompt-help]");
   const questionAction = form.querySelector("[data-question-action]");
@@ -1946,12 +1903,22 @@ document.documentElement.classList.add("js");
     const isPauli = "pauli" === test.value;
     const isPersonality = ["disc", "papi"].includes(test.value);
     const isNewQuestion = "" === form.querySelector("[data-question-id]").value;
+    if (subtestWrapper) {
+      subtestWrapper.hidden = !isIq;
+    }
+    if (subtest) {
+      subtest.disabled = !isIq;
+    }
     form.querySelector("[data-question-type-label]").hidden = false;
     choicesLabel.hidden = !isIq;
     answerLabel.hidden = !isIq || !["multiple_choice", "multi_select"].includes(type.value);
     type.disabled = !isIq || !isNewQuestion;
     questionTestValue.value = test.value;
-    questionSubtestValue.value = isIq && subtest ? subtest.value : "";
+    questionSubtestValue.value = isIq && subtest
+      ? subtest.value
+      : isPersonality
+        ? test.value
+        : "";
     if (!isIq) {
       type.value = isPauli ? "numeric" : "paired";
     }

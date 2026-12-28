@@ -13,7 +13,7 @@ if ( ! function_exists( 'recruitment_get_pauli_config' ) ) {
         $config = wp_parse_args( $saved, $defaults );
         $config['duration_minutes'] = max( 5, absint( $config['duration_minutes'] ) );
         $config['columns'] = intdiv( $config['duration_minutes'] + 2, 3 );
-        $config['numbers_per_column'] = min( 60, max( 10, absint( $config['numbers_per_column'] ) ) );
+        $config['numbers_per_column'] = 50;
         $config['interval_seconds'] = 180;
         return $config;
     }

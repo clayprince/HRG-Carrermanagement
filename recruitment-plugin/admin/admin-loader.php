@@ -337,6 +337,10 @@ class Recruitment_Admin {
 		if ( ! is_int( $headcount ) || 1 > $headcount || $department_id < 1 ) {
 			$this->redirect_to_vacancies( 'request_required', $vacancy_id );
 		}
+		$deadline = recruitment_get_vacancy_deadline_seed(
+			$approved_request['fields'],
+			sanitize_text_field( wp_unslash( $_POST['deadline'] ?? '' ) )
+		);
 
 		$title = sanitize_text_field( wp_unslash( $_POST['title'] ?? '' ) );
 		$description = sanitize_textarea_field( wp_unslash( $_POST['description'] ?? '' ) );
@@ -346,7 +350,6 @@ class Recruitment_Admin {
 		$region = sanitize_text_field( wp_unslash( $_POST['region'] ?? '' ) );
 		$dealer = sanitize_text_field( wp_unslash( $_POST['dealer'] ?? '' ) );
 		$location = sanitize_text_field( wp_unslash( $_POST['location'] ?? '' ) );
-		$deadline = sanitize_text_field( wp_unslash( $_POST['deadline'] ?? '' ) );
 		$status = sanitize_key( wp_unslash( $_POST['status'] ?? 'draft' ) );
 		$posted_department_id = absint( $_POST['department_id'] ?? 0 );
 		$posted_headcount = isset( $_POST['headcount'] ) && is_scalar( $_POST['headcount'] )
@@ -371,7 +374,12 @@ class Recruitment_Admin {
 				break;
 			}
 		}
-		if ( '' === $title || '' === $dealer || '' === $department_name || ! recruitment_is_valid_vacancy_deadline( $deadline ) || ! in_array( $status, [ 'draft', 'published' ], true ) ) {
+		if (
+			'' === $title
+			|| ( 'published' === $status && ( '' === $dealer || ! recruitment_is_valid_vacancy_deadline( $deadline ) ) )
+			|| '' === $department_name
+			|| ! in_array( $status, [ 'draft', 'published' ], true )
+		) {
 			$this->redirect_to_vacancies( 'invalid_data', $vacancy_id );
 		}
 		$is_filled = '1' === (string) get_post_meta( $vacancy_id, '_daw_vacancy_filled', true );
@@ -994,15 +1002,6 @@ class Recruitment_Admin {
 		$owner_id = absint( $_POST['owner_id'] ?? 0 );
 		$decision = sanitize_key( wp_unslash( $_POST['decision'] ?? '' ) );
 		$note = sanitize_textarea_field( wp_unslash( $_POST['hr_note'] ?? '' ) );
-		$publication_location = isset( $_POST['location'] ) && is_scalar( $_POST['location'] )
-			? sanitize_text_field( wp_unslash( (string) $_POST['location'] ) )
-			: '';
-		$publication_dealer = isset( $_POST['dealer'] ) && is_scalar( $_POST['dealer'] )
-			? sanitize_text_field( wp_unslash( (string) $_POST['dealer'] ) )
-			: '';
-		$publication_deadline = isset( $_POST['deadline'] ) && is_scalar( $_POST['deadline'] )
-			? sanitize_text_field( wp_unslash( (string) $_POST['deadline'] ) )
-			: '';
 		$decisions = [
 			'approve' => 'Disetujui',
 			'revise' => 'Perlu Revisi',
@@ -1027,28 +1026,6 @@ class Recruitment_Admin {
 			exit;
 		}
 
-		if (
-			'approve' === $decision
-			&& (
-				'' === $publication_location
-				|| '' === $publication_dealer
-				|| ! recruitment_is_valid_vacancy_deadline( $publication_deadline )
-			)
-		) {
-			wp_safe_redirect(
-				add_query_arg(
-					[
-						'page' => 'recruitment-applications',
-						'request_code' => $request_code,
-						'owner_id' => $owner_id,
-						'review_error' => 'publication_details',
-					],
-					admin_url( 'admin.php' )
-				)
-			);
-			exit;
-		}
-
 		$status = $decisions[ $decision ];
 		if ( $owner_id ) {
 			$requests = get_user_meta( $owner_id, 'daw_department_job_requests', true );
@@ -1057,10 +1034,27 @@ class Recruitment_Admin {
 			}
 
 			$request = $requests[ $request_code ];
-			if ( ! in_array( $request['status'] ?? '', [ 'Review HR', 'Menunggu Review HR' ], true ) ) {
+			$can_create_approved_draft = 'approve' === $decision
+				&& 'Disetujui' === ( $request['status'] ?? '' )
+				&& empty( $request['vacancy_id'] );
+			if ( ! in_array( $request['status'] ?? '', [ 'Review HR', 'Menunggu Review HR' ], true ) && ! $can_create_approved_draft ) {
 				wp_die( esc_html__( 'Pengajuan ini sudah tidak menunggu review.', 'recruitment-plugin' ) );
 			}
 			$fields = is_array( $request['fields'] ?? null ) ? $request['fields'] : [];
+			if ( 'approve' === $decision ) {
+				$publication_location = sanitize_text_field(
+					'' !== trim( (string) ( $request['publication_location'] ?? '' ) )
+						? (string) $request['publication_location']
+						: (string) ( $fields['location'] ?? '' )
+				);
+				$publication_dealer = sanitize_text_field(
+					(string) ( $request['dealer'] ?? $fields['dealer'] ?? '' )
+				);
+				$publication_deadline = recruitment_get_vacancy_deadline_seed(
+					$fields,
+					(string) ( $request['deadline'] ?? '' )
+				);
+			}
 			if ( 'approve' === $decision && empty( $request['vacancy_id'] ) ) {
 				$headcount = filter_var( $fields['headcount'] ?? null, FILTER_VALIDATE_INT );
 				if ( ! is_int( $headcount ) || 1 > $headcount ) {
@@ -1102,8 +1096,9 @@ class Recruitment_Admin {
 					],
 					true
 				);
-				if ( is_wp_error( $vacancy_id ) ) {
-					wp_die( esc_html__( 'Lowongan belum dapat dibuat: ', 'recruitment-plugin' ) . esc_html( $vacancy_id->get_error_message() ) );
+				if ( is_wp_error( $vacancy_id ) || ! $vacancy_id ) {
+					$error_message = is_wp_error( $vacancy_id ) ? $vacancy_id->get_error_message() : 'WordPress tidak mengembalikan ID draft.';
+					wp_die( esc_html__( 'Lowongan belum dapat dibuat: ', 'recruitment-plugin' ) . esc_html( $error_message ) );
 				}
 				$request['vacancy_id'] = $vacancy_id;
 			}
@@ -1127,15 +1122,31 @@ class Recruitment_Admin {
 			$demo_status = $demo_statuses[ $request_code ] ?? [];
 			$demo_status = is_array( $demo_status ) ? $demo_status : [];
 			$demo_pending_codes = [ 'FPTK-2026-032', 'FPTK-2026-030' ];
-			if ( ! in_array( $request_code, $demo_pending_codes, true ) || ( isset( $demo_status['status'] ) && ! in_array( $demo_status['status'], [ 'Review HR', 'Menunggu Review HR' ], true ) ) ) {
+			$can_create_approved_demo_draft = 'approve' === $decision
+				&& 'Disetujui' === ( $demo_status['status'] ?? '' )
+				&& empty( $demo_status['vacancy_id'] );
+			if ( ! in_array( $request_code, $demo_pending_codes, true ) || ( isset( $demo_status['status'] ) && ! in_array( $demo_status['status'], [ 'Review HR', 'Menunggu Review HR' ], true ) && ! $can_create_approved_demo_draft ) ) {
 				wp_die( esc_html__( 'Pengajuan contoh ini sudah tidak menunggu review.', 'recruitment-plugin' ) );
+			}
+			$demo_fields = is_array( $demo_status['fields'] ?? null ) ? $demo_status['fields'] : [];
+			if ( 'approve' === $decision ) {
+				$publication_location = sanitize_text_field(
+					(string) ( $demo_status['publication_location'] ?? $demo_fields['location'] ?? '' )
+				);
+				$publication_dealer = sanitize_text_field(
+					(string) ( $demo_status['dealer'] ?? $demo_fields['dealer'] ?? '' )
+				);
+				$publication_deadline = recruitment_get_vacancy_deadline_seed(
+					$demo_fields,
+					(string) ( $demo_status['deadline'] ?? '' )
+				);
 			}
 			if ( 'approve' === $decision && empty( $demo_status['vacancy_id'] ) ) {
 				$vacancy_id = wp_insert_post(
 					[
 						'post_type' => 'daw_vacancy',
 						'post_status' => 'draft',
-						'post_title' => sanitize_text_field( wp_unslash( $_POST['vacancy_title'] ?? '' ) ),
+						'post_title' => sanitize_text_field( $demo_fields['position'] ?? $request_code ),
 						'post_content' => sanitize_textarea_field( wp_unslash( $_POST['vacancy_content'] ?? '' ) ),
 						'meta_input' => [
 							'_daw_dealer' => $publication_dealer,
@@ -1147,8 +1158,9 @@ class Recruitment_Admin {
 					],
 					true
 				);
-				if ( is_wp_error( $vacancy_id ) ) {
-					wp_die( esc_html__( 'Lowongan belum dapat dibuat: ', 'recruitment-plugin' ) . esc_html( $vacancy_id->get_error_message() ) );
+				if ( is_wp_error( $vacancy_id ) || ! $vacancy_id ) {
+					$error_message = is_wp_error( $vacancy_id ) ? $vacancy_id->get_error_message() : 'WordPress tidak mengembalikan ID draft.';
+					wp_die( esc_html__( 'Lowongan belum dapat dibuat: ', 'recruitment-plugin' ) . esc_html( $error_message ) );
 				}
 				$demo_status['vacancy_id'] = $vacancy_id;
 			}
@@ -1162,6 +1174,20 @@ class Recruitment_Admin {
 				'vacancy_id' => absint( $demo_status['vacancy_id'] ?? 0 ),
 			];
 			update_option( 'daw_demo_department_request_statuses', $demo_statuses, false );
+		}
+
+		if ( $owner_id && 'approve' === $decision && ! empty( $request['vacancy_id'] ) ) {
+			wp_safe_redirect(
+				add_query_arg(
+					[
+						'page' => 'recruitment-vacancies',
+						'view' => 'edit',
+						'edit_vacancy' => absint( $request['vacancy_id'] ),
+					],
+					admin_url( 'admin.php' )
+				)
+			);
+			exit;
 		}
 
 		wp_safe_redirect(
@@ -2968,9 +2994,10 @@ class Recruitment_Admin {
 		$error = (string) ( $result['error'] ?? '' );
 		$message = [
 			'invalid_schedule_data' => 'Periksa kembali tanggal, kapasitas, dan detail setiap slot.',
+			'past_schedule_archived' => 'Waktu yang sudah lewat tersimpan sebagai riwayat dan tidak dapat diubah.',
 			'overlapping_slots' => 'Waktu antar-slot tidak boleh saling tumpang tindih.',
 			'schedule_already_exists' => 'Tanggal tersebut sudah memiliki jadwal. Gunakan tombol Edit jadwal pada daftar jadwal tersimpan.',
-			'booked_slot_cannot_remove' => 'Slot tidak dapat dihapus karena masih ada bookingan interview yang belum selesai.',
+			'booked_slot_cannot_remove' => 'Slot yang memiliki riwayat booking tidak dapat dihapus.',
 			'booked_slot_time_locked' => 'Waktu slot yang sudah dipesan tidak dapat diubah.',
 			'capacity_below_bookings' => 'Kapasitas slot tidak boleh lebih kecil dari jumlah peserta yang sudah memesan.',
 			'schedule_interviewer_schema_unavailable' => 'Jalankan migrasi 020 untuk menambahkan nama pewawancara sebelum menyimpan jadwal.',

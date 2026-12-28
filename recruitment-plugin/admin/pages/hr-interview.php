@@ -29,7 +29,6 @@ foreach ( $database->get_hr_interview_results() as $application ) {
 		'department_id' => (string) ( $application['department_id'] ?? '' ),
 		'location' => (string) ( $application['location'] ?? '' ),
 		'dealer' => (string) ( $application['dealer'] ?? '' ),
-		'psychotest_score' => $application['psychotest_score'] ?? null,
 		'scheduled_interview_date' => (string) ( $application['hr_interview_date'] ?? '' ),
 		'scheduled_interview_time' => '',
 		'scheduled_interview_method' => '',
@@ -465,7 +464,7 @@ $selected_status_filter = [
 				<div class="daw-user-interview__table-wrap">
 					<table class="daw-interview-screen__table daw-hr-interview__table">
 						<caption class="screen-reader-text">Daftar kandidat menurut status wawancara HR</caption>
-						<thead><tr><th scope="col">Kandidat</th><th scope="col">Posisi / Departemen</th><th scope="col">Dealer</th><th scope="col">Nilai Psikotes</th><th scope="col">Jadwal Wawancara</th><th scope="col">Status</th><th scope="col">Aksi</th></tr></thead>
+						<thead><tr><th scope="col">Kandidat</th><th scope="col">Posisi / Departemen</th><th scope="col">Dealer</th><th scope="col">Jadwal Wawancara</th><th scope="col">Status</th><th scope="col">Aksi</th></tr></thead>
 						<tbody>
 							<?php if ( ! empty( $filtered_candidates ) ) : ?>
 								<?php foreach ( $filtered_candidates as $candidate ) :
@@ -478,7 +477,6 @@ $selected_status_filter = [
 										<td><span class="daw-user-interview__candidate"><?= esc_html( (string) ( $candidate['candidate_name'] ?? 'Pelamar' ) ) ?></span><small class="daw-user-interview__code">Lamaran #<?= esc_html( (string) $candidate_application_id ) ?></small></td>
 										<td><?= esc_html( (string) ( $candidate['position'] ?? 'Posisi belum ditentukan' ) ) ?><small><?= esc_html( (string) ( $candidate['department'] ?? '' ) ) ?></small></td>
 										<td><?= esc_html( (string) ( $candidate['dealer'] ?? '-' ) ) ?></td>
-										<td><strong class="daw-interview-screen__score"><?= esc_html( (string) ( $candidate['psychotest_score'] ?? '—' ) ) ?></strong></td>
 										<td>
 											<?php if ( $candidate_is_scheduled || $candidate_is_reviewed ) : ?>
 												<strong><?= esc_html( (string) $candidate['scheduled_interview_date'] ) ?></strong>
@@ -489,7 +487,7 @@ $selected_status_filter = [
 												<span class="daw-interview-screen__status is-waiting">Belum memilih jadwal</span>
 											<?php endif; ?>
 										</td>
-										<td><span class="daw-interview-screen__status <?= $candidate_is_reviewed ? ( 'LOLOS' === strtoupper( (string) ( $candidate['hr_interview_result'] ?? '' ) ) ? 'is-booked' : 'is-waiting' ) : ( $candidate_is_scheduled ? 'is-booked' : 'is-waiting' ) ?>"><?= $candidate_is_reviewed ? ( 'LOLOS' === strtoupper( (string) ( $candidate['hr_interview_result'] ?? '' ) ) ? 'Dinilai · Lolos' : 'Dinilai · Tidak Lolos' ) : ( $candidate_is_scheduled ? 'Menunggu Keputusan HR' : 'Menunggu Jadwal Pelamar' ) ?></span></td>
+										<td class="daw-interview-screen__td-status"><span class="daw-interview-screen__status <?= $candidate_is_reviewed ? ( 'LOLOS' === strtoupper( (string) ( $candidate['hr_interview_result'] ?? '' ) ) ? 'is-booked' : 'is-waiting' ) : ( $candidate_is_scheduled ? 'is-booked' : 'is-waiting' ) ?>"><?= $candidate_is_reviewed ? ( 'LOLOS' === strtoupper( (string) ( $candidate['hr_interview_result'] ?? '' ) ) ? 'Dinilai · Lolos' : 'Dinilai · Tidak Lolos' ) : ( $candidate_is_scheduled ? 'Menunggu Keputusan HR' : 'Menunggu Jadwal Pelamar' ) ?></span></td>
 										<td class="daw-interview-screen__td-action">
 											<?php if ( $candidate_is_reviewed ) : ?>
 												<a class="daw-interview-screen__action" href="<?= esc_url( add_query_arg( 'application_id', $candidate_application_id, $list_url ) ) ?>">Lihat Hasil</a>
@@ -502,7 +500,7 @@ $selected_status_filter = [
 									</tr>
 								<?php endforeach; ?>
 							<?php else : ?>
-								<tr><td colspan="7" style="text-align:center; padding:32px 16px; color:#6b7280;">Tidak ada kandidat pada status ini.</td></tr>
+								<tr><td colspan="6" style="text-align:center; padding:32px 16px; color:#6b7280;">Tidak ada kandidat pada status ini.</td></tr>
 							<?php endif; ?>
 						</tbody>
 					</table>

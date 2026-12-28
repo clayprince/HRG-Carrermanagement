@@ -51,8 +51,12 @@ foreach ( $department_users as $department_user ) {
 			'hr_note' => (string) ( $saved_request['hr_note'] ?? '' ),
 			'owner_id' => (int) $department_user->ID,
 			'vacancy_id' => absint( $saved_request['vacancy_id'] ?? 0 ),
-			'publication_location' => (string) ( $saved_request['publication_location'] ?? $fields['location'] ?? '' ),
-			'dealer' => (string) ( $saved_request['dealer'] ?? '' ),
+			'publication_location' => '' !== trim( (string) ( $saved_request['publication_location'] ?? '' ) )
+				? (string) $saved_request['publication_location']
+				: (string) ( $fields['location'] ?? '' ),
+			'dealer' => '' !== trim( (string) ( $saved_request['dealer'] ?? '' ) )
+				? (string) $saved_request['dealer']
+				: (string) ( $fields['dealer'] ?? '' ),
 			'deadline' => (string) ( $saved_request['deadline'] ?? '' ),
 		];
 	}
@@ -70,7 +74,15 @@ $filtered_requests = array_filter(
 		return 'all' === $filter || in_array( $request['status'], $status_filters[ $filter ] ?? [ $filters[ $filter ] ], true );
 	}
 );
-$filtered_requests = array_values( $filtered_requests );
+$review_requests = array_filter(
+	$filtered_requests,
+	static fn ( array $request ): bool => in_array( $request['status'], $status_filters['review'], true )
+);
+$other_requests = array_filter(
+	$filtered_requests,
+	static fn ( array $request ): bool => ! in_array( $request['status'], $status_filters['review'], true )
+);
+$filtered_requests = array_merge( array_values( $review_requests ), array_values( $other_requests ) );
 $request_page_size = 20;
 $total_request_count = count( $filtered_requests );
 $total_request_pages = max( 1, (int) ceil( $total_request_count / $request_page_size ) );
@@ -92,6 +104,7 @@ foreach ( $requests as $request ) {
 		++$status_counts['ready'];
 	}
 }
+$review_error = sanitize_key( wp_unslash( $_GET['review_error'] ?? '' ) );
 $request_code = sanitize_text_field( wp_unslash( $_GET['request_code'] ?? '' ) );
 $owner_id = absint( $_GET['owner_id'] ?? 0 );
 $selected_request = $requests[ $request_code ] ?? null;
@@ -134,12 +147,8 @@ $request_pagination_args = [
 	'page' => 'recruitment-applications',
 	'status' => $filter,
 ];
-$review_error = sanitize_key( wp_unslash( $_GET['review_error'] ?? '' ) );
 $review_error_messages = [
 	'note_required' => 'Tambahkan catatan untuk meminta revisi atau menolak pengajuan.',
-	'publication_details' => 'Isi lokasi, Dealer/AHASS, dan deadline lamaran yang valid sebelum menyetujui.',
-	'publication_failed' => 'Lowongan gagal diterbitkan di Oracle. Pengajuan tetap menunggu keputusan; periksa koneksi dan coba lagi.',
-	'link_failed' => 'Lowongan sudah diterbitkan, tetapi status pengajuan tidak berhasil diperbarui. Periksa lowongan Oracle sebelum mencoba lagi.',
 ];
 $reviewed = '1' === sanitize_text_field( wp_unslash( $_GET['reviewed'] ?? '' ) );
 $hr_identity = recruitment_get_current_hr_identity();
@@ -176,7 +185,7 @@ $hr_identity = recruitment_get_current_hr_identity();
 			<a class="daw-requests__back" href="<?= esc_url( $filter_url( $filter ) ) ?>">&larr; Kembali</a>
 			<div class="daw-requests__detail-heading"><div><p><?= esc_html( $selected_request['code'] ) ?></p><span>Diajukan oleh <?= esc_html( $selected_request['hiring_user'] ) ?> — <?= esc_html( $selected_request['date'] ) ?></span></div><span class="daw-requests__status daw-requests__status--<?= esc_attr( $status_classes[ $status ] ?? 'draft' ) ?>"><?= esc_html( $display_status ) ?></span></div>
 			<?php if ( 'Disetujui' === $status && empty( $selected_request['vacancy_id'] ) ) : ?>
-				<div class="daw-requests__info" role="note">Pengajuan ini sebelumnya disetujui tetapi belum diterbitkan. Lengkapi Dealer/AHASS dan deadline untuk langsung menerbitkannya.</div>
+				<div class="daw-requests__info" role="note">Pengajuan ini sudah disetujui, tetapi draft lowongannya belum dibuat. Buat draft di sini, lalu lengkapi melalui Edit di Semua Lowongan sebelum dipublikasikan.</div>
 			<?php elseif ( 'Lowongan Dibuka' === $status ) : ?>
 				<div class="daw-requests__info" role="status">Lowongan sudah diterbitkan<?php if ( ! empty( $selected_request['vacancy_id'] ) ) : ?> (ID lowongan Oracle: <?= esc_html( (string) $selected_request['vacancy_id'] ) ?>)<?php endif; ?>.</div>
 			<?php endif; ?>
@@ -187,33 +196,27 @@ $hr_identity = recruitment_get_current_hr_identity();
 			<section class="daw-requests__card daw-requests__decision"><h2>Keputusan HR</h2>
 				<?php
 				if ( isset( $review_error_messages[ $review_error ] ) ) {
-					echo recruitment_render_notice_popup( [ [ 'type' => 'error', 'title' => 'Keputusan HR', 'message' => $review_error_messages[ $review_error ] ] ] );
+					$error_message = $review_error_messages[ $review_error ];
+					echo recruitment_render_notice_popup( [ [ 'type' => 'error', 'title' => 'Keputusan HR', 'message' => $error_message ] ] );
 				} elseif ( $reviewed ) {
-					echo recruitment_render_notice_popup( [ [ 'type' => 'success', 'title' => 'Keputusan HR Disimpan', 'message' => 'Keputusan berhasil disimpan. Pengajuan yang disetujui langsung diterbitkan di portal lowongan.' ] ] );
+					echo recruitment_render_notice_popup( [ [ 'type' => 'success', 'title' => 'Keputusan HR Disimpan', 'message' => 'Keputusan berhasil disimpan.' ] ] );
 				}
 				?>
 				<?php if ( in_array( $status, $status_filters['review'], true ) || ( 'Disetujui' === $status && empty( $selected_request['vacancy_id'] ) ) ) : ?>
-					<form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" data-department-review-form>
+					<form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>">
 						<input type="hidden" name="action" value="daw_review_department_request"><input type="hidden" name="request_code" value="<?= esc_attr( $selected_request['code'] ) ?>"><input type="hidden" name="owner_id" value="<?= esc_attr( (string) ( $selected_request['owner_id'] ?? 0 ) ) ?>">
 						<?php wp_nonce_field( 'daw_review_department_request' ); ?>
 						<div class="daw-requests__decision-options">
 							<?php if ( 'Disetujui' === $status ) : ?>
 								<input type="hidden" name="decision" value="approve">
 							<?php else : ?>
-								<label><input type="radio" name="decision" value="approve" required><span>Setujui &amp; Terbitkan</span></label>
+								<label><input type="radio" name="decision" value="approve" required><span>Setujui &amp; Buat Draft</span></label>
 								<label><input type="radio" name="decision" value="revise" required><span>Perlu Revisi</span></label>
 								<label><input type="radio" name="decision" value="reject" required><span>Tolak</span></label>
 							<?php endif; ?>
 						</div>
-						<fieldset class="daw-requests__publish-fields" data-publish-request-fields <?= 'Disetujui' === $status ? '' : 'hidden' ?>>
-							<legend>Data yang diperlukan untuk menerbitkan lowongan</legend>
-							<label>Lokasi Penempatan<input name="location" maxlength="100" value="<?= esc_attr( (string) ( $selected_request['publication_location'] ?? '' ) ) ?>" data-publish-required="<?= 'Disetujui' === $status ? 'true' : 'false' ?>" <?= 'Disetujui' === $status ? 'required' : '' ?>></label>
-							<label>Dealer / AHASS<input name="dealer" maxlength="100" value="<?= esc_attr( (string) ( $selected_request['dealer'] ?? '' ) ) ?>" data-publish-required="<?= 'Disetujui' === $status ? 'true' : 'false' ?>" <?= 'Disetujui' === $status ? 'required' : '' ?>></label>
-							<label>Deadline Lamaran<input name="deadline" type="date" value="<?= esc_attr( (string) ( $selected_request['deadline'] ?? '' ) ) ?>" data-publish-required="<?= 'Disetujui' === $status ? 'true' : 'false' ?>" <?= 'Disetujui' === $status ? 'required' : '' ?>></label>
-							<p>Lengkapi lokasi bila belum dicantumkan. Setelah disetujui, lowongan langsung diterbitkan di portal pelamar.</p>
-						</fieldset>
 						<label class="daw-requests__note">Catatan HR<textarea name="hr_note" rows="3" placeholder="Tambahkan catatan, terutama jika meminta revisi atau menolak..."><?= esc_textarea( $selected_request['hr_note'] ?? '' ) ?></textarea></label>
-						<div class="daw-requests__decision-submit"><button type="submit"><?= 'Disetujui' === $status ? 'Terbitkan Lowongan' : 'Konfirmasi Keputusan' ?></button></div>
+						<div class="daw-requests__decision-submit"><button type="submit"><?= 'Disetujui' === $status ? 'Buat Draft Lowongan' : 'Konfirmasi Keputusan' ?></button></div>
 					</form>
 				<?php else : ?>
 					<p class="daw-requests__processed">Keputusan: <strong><?= esc_html( $status ) ?></strong></p><p class="daw-requests__processed">Catatan HR: <?= esc_html( $selected_request['hr_note'] ?? 'Belum ada catatan.' ) ?></p>

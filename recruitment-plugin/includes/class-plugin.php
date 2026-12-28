@@ -68,6 +68,7 @@ class Recruitment_Plugin {
         add_action( 'admin_init', [ $this, 'validate_oracle_portal_session' ] );
         add_action( 'admin_post_daw_logout', [ $this, 'handle_logout' ] );
         add_action( 'admin_post_nopriv_daw_logout', [ $this, 'handle_logout' ] );
+        add_action( 'admin_post_daw_mark_interview_notifications_read', [ $this, 'handle_mark_interview_notifications_read' ] );
         add_action( 'admin_post_daw_applicant_logout', [ $this, 'handle_applicant_logout' ] );
         add_action( 'admin_post_nopriv_daw_applicant_logout', [ $this, 'handle_applicant_logout' ] );
         add_action( 'admin_post_daw_book_interview', [ $this, 'handle_applicant_interview_booking' ] );
@@ -872,6 +873,10 @@ class Recruitment_Plugin {
             $schedule_id,
             $reschedule
         );
+        if ( ! empty( $result['success'] ) ) {
+            $schedule_details = isset( $result['schedule'] ) && is_array( $result['schedule'] ) ? $result['schedule'] : [];
+            $this->notify_interview_booking_staff( $applicant, $application, $interview_type, $reschedule, $schedule_details );
+        }
         $notice = ! empty( $result['success'] )
             ? ( $reschedule ? 'rescheduled' : 'booked' )
             : (string) ( $result['error'] ?? 'service_unavailable' );
@@ -884,6 +889,162 @@ class Recruitment_Plugin {
         }
         wp_safe_redirect( recruitment_get_public_url( 'interview-booking', $redirect_args ) );
         exit;
+    }
+
+    public function handle_mark_interview_notifications_read(): void {
+        if ( ! current_user_can( 'manage_recruitment' ) && ! current_user_can( 'manage_user_department' ) ) {
+            wp_die( esc_html__( 'Anda tidak memiliki izin untuk mengubah notifikasi.', 'recruitment-plugin' ), '', [ 'response' => 403 ] );
+        }
+        check_admin_referer( 'daw_mark_interview_notifications_read' );
+
+        $user_id = get_current_user_id();
+        $notifications = get_user_meta( $user_id, 'daw_interview_notifications', true );
+        if ( is_array( $notifications ) ) {
+            foreach ( $notifications as &$notification ) {
+                if ( is_array( $notification ) ) {
+                    $notification['unread'] = false;
+                }
+            }
+            unset( $notification );
+            update_user_meta( $user_id, 'daw_interview_notifications', $notifications );
+        }
+
+        $raw_redirect = isset( $_POST['redirect_to'] ) && is_scalar( $_POST['redirect_to'] )
+            ? esc_url_raw( wp_unslash( (string) $_POST['redirect_to'] ) )
+            : admin_url();
+        wp_safe_redirect( wp_validate_redirect( $raw_redirect, admin_url() ) );
+        exit;
+    }
+
+    /**
+     * Notify the relevant staff after the booking transaction has committed.
+     *
+     * @param array<string, mixed> $applicant
+     * @param array<string, mixed> $application
+     */
+    private function notify_interview_booking_staff(
+        array $applicant,
+        array $application,
+        string $interview_type,
+        bool $reschedule,
+        array $booking
+    ): void {
+        if ( empty( $booking['schedule_date'] ) || empty( $booking['start_time'] ) ) {
+            error_log( 'Interview booking was committed but its notification details could not be loaded.' );
+            return;
+        }
+
+        $schedule_date = (string) ( $booking['schedule_date'] ?? '' );
+        $schedule_time = substr( (string) ( $booking['start_time'] ?? '' ), 0, 5 );
+        $schedule_start = DateTimeImmutable::createFromFormat(
+            '!Y-m-d H:i',
+            $schedule_date . ' ' . $schedule_time,
+            wp_timezone()
+        );
+        if ( ! $schedule_start instanceof DateTimeImmutable ) {
+            error_log( 'Interview booking was committed but its notification date was invalid.' );
+            return;
+        }
+
+        $date_label = wp_date( 'j F Y, H:i', $schedule_start->getTimestamp() );
+        $candidate_name = sanitize_text_field( (string) ( $applicant['name'] ?? 'Pelamar' ) );
+        $position = sanitize_text_field( (string) ( $application['title'] ?? '' ) );
+        $department = sanitize_text_field( (string) ( $application['department'] ?? '' ) );
+        $department_id = absint( $application['department_id'] ?? 0 );
+        $interview_label = 'HR' === $interview_type ? 'HR' : 'User Department';
+        $title = $reschedule ? 'Jadwal wawancara diperbarui' : 'Booking wawancara baru';
+        $message = $candidate_name . ( '' !== $position ? ' · ' . $position : '' )
+            . ( '' !== $department ? ' · ' . $department : '' )
+            . ' · ' . $date_label;
+        $page = 'HR' === $interview_type ? 'recruitment-interview-schedule' : 'recruitment-interview-schedule-user';
+        $notification_url = add_query_arg(
+            [
+                'page' => $page,
+                'month' => substr( $schedule_date, 0, 7 ),
+                'schedule_view' => 'agenda',
+            ],
+            admin_url( 'admin.php' )
+        );
+
+        $roles = 'HR' === $interview_type
+            ? [ 'daw_hr', 'administrator' ]
+            : [ 'daw_user_department', 'administrator' ];
+        $recipients = get_users( [ 'role__in' => $roles, 'fields' => 'all' ] );
+        if ( 'USER' === $interview_type ) {
+            $recipients = array_merge(
+                $recipients,
+                get_users( [ 'meta_key' => 'daw_department_user', 'meta_value' => '1', 'fields' => 'all' ] )
+            );
+        }
+        $unique_recipients = [];
+        foreach ( $recipients as $recipient ) {
+            if ( ! $recipient instanceof WP_User || isset( $unique_recipients[ $recipient->ID ] ) ) {
+                continue;
+            }
+            $recipient_department_id = absint( get_user_meta( $recipient->ID, 'daw_department_id', true ) );
+            if (
+                'USER' === $interview_type
+                && 0 !== $recipient_department_id
+                && $department_id !== $recipient_department_id
+            ) {
+                continue;
+            }
+            if ( 'USER' === $interview_type && 0 === $recipient_department_id && ! in_array( 'administrator', (array) $recipient->roles, true ) ) {
+                continue;
+            }
+            $unique_recipients[ $recipient->ID ] = $recipient;
+        }
+
+        if ( empty( $unique_recipients ) ) {
+            error_log( 'Interview booking was committed but no matching staff notification recipients were found.' );
+            return;
+        }
+
+        foreach ( $unique_recipients as $recipient ) {
+            $items = get_user_meta( $recipient->ID, 'daw_interview_notifications', true );
+            $items = is_array( $items ) ? $items : [];
+            array_unshift(
+                $items,
+                [
+                    'id' => wp_generate_uuid4(),
+                    'title' => $title,
+                    'message' => $message,
+                    'url' => $notification_url,
+                    'created_at' => current_time( 'timestamp', true ),
+                    'unread' => true,
+                ]
+            );
+            if ( ! update_user_meta( $recipient->ID, 'daw_interview_notifications', array_slice( $items, 0, 30 ) ) ) {
+                error_log( 'Interview booking was committed but a staff notification could not be saved.' );
+            }
+
+            $email = sanitize_email( (string) get_user_meta( $recipient->ID, 'daw_oracle_email', true ) );
+            if ( '' === $email ) {
+                $email = sanitize_email( $recipient->user_email );
+            }
+            if ( '' !== $email ) {
+                $subject = sprintf( '[Rekrutmen DAW] %s', $title );
+                $body = sprintf(
+                    "%s untuk wawancara %s.\n\nPelamar: %s\nPosisi: %s\nDepartemen: %s\nJadwal: %s\n\nBuka agenda: %s",
+                    $reschedule ? 'Perubahan jadwal berhasil disimpan' : 'Pelamar berhasil melakukan booking',
+                    $interview_label,
+                    $candidate_name,
+                    $position,
+                    $department,
+                    $date_label,
+                    $notification_url
+                );
+                try {
+                    $email_sent = wp_mail( $email, $subject, $body );
+                } catch ( Throwable $exception ) {
+                    error_log( 'Interview booking notification email could not be sent.' );
+                    continue;
+                }
+                if ( ! $email_sent ) {
+                    error_log( 'Interview booking notification email could not be sent.' );
+                }
+            }
+        }
     }
 
     public function handle_applicant_account(): void {

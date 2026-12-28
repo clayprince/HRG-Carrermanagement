@@ -444,13 +444,11 @@ Application submission resolves the ID against active `HRS_DEPARTEMEN` rows
 before writing `HRS_DETAIL_INFO_LOWONGAN.NAMA_DEPARTEMENT`; never use region as
 the department.
 
-When HR approves a User Department request, the plugin creates and publishes
-the Oracle vacancy immediately. HR supplies any missing location, Dealer/AHASS,
-and application deadline. Oracle creates the request, landing entry, and
-details in one transaction; the WordPress request meta is then marked
-`Lowongan Dibuka` and linked to the Oracle vacancy ID. If the Oracle write
-succeeds but the WordPress link does not, retrying uses the FPTK to find the
-existing vacancy rather than creating a duplicate.
+When HR approves a User Department request, the plugin creates a linked
+WordPress vacancy draft. The FPTK location is copied into the draft, and a
+valid FPTK target date seeds its application deadline. HR completes or adjusts
+the publication details from the vacancy edit screen, then publishes the
+draft separately. Approval does not publish an Oracle vacancy.
 
 HR-created vacancies use a six-step form and are saved as Draft; publishing
 them is a separate action from the vacancy list.

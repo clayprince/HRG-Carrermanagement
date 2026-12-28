@@ -350,6 +350,10 @@
   border-left: 1px solid rgba(255, 255, 255, 0.2);
   padding-left: 28px;
 }
+.daw-recruitment__stat:only-child {
+  border-left: 0;
+  padding-left: 0;
+}
 .daw-recruitment__stat strong {
   font-size: 24px;
 }

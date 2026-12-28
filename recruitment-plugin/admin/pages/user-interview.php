@@ -79,7 +79,7 @@ foreach ( $applications as $app ) {
         ][ strtoupper( trim( (string) ( $app['user_scheduled_interview_method'] ?? '' ) ) ) ] ?? '',
         'interview_location' => trim( (string) ( $app['user_scheduled_interview_location'] ?? '' ) ),
         'interview_link' => trim( (string) ( $app['user_scheduled_interview_link'] ?? '' ) ),
-        'status'         => $is_completed ? 'Selesai — Menunggu Keputusan HR' : ( $has_result ? $selection_status : 'Menunggu Wawancara' ),
+        'status'         => $is_completed ? 'Menunggu Keputusan HR' : ( $has_result ? $selection_status : 'Menunggu Wawancara' ),
         'status_class'   => $is_passed ? 'is-passed' : ( $is_failed ? 'is-failed' : ( $has_result ? 'is-completed' : 'is-waiting' ) ),
         'score'          => (string) ( $app['user_score'] ?? '' ),
         'recommendation' => trim( (string) ( $app['user_recommendation'] ?? '' ) ),
@@ -323,19 +323,45 @@ $current_interviewer_name = wp_get_current_user()->display_name ?: wp_get_curren
                     </section>
 
                     <section class="daw-user-interview__card daw-user-interview__notes-card" aria-labelledby="notes-title">
-                        <h1 id="notes-title">Hasil Wawancara User</h1>
-                        <dl class="daw-user-interview__candidate-facts">
-                            <div><dt>Status</dt><dd><?= esc_html( $selected_cand['status'] ) ?></dd></div>
-                            <div><dt>Jadwal Wawancara</dt><dd><?= esc_html( trim( $selected_cand['interview_date'] . ' ' . $selected_cand['interview_time'] ) ) ?></dd></div>
-                            <?php if ( '' !== $selected_cand['interview_method'] ) : ?><div><dt>Metode</dt><dd><?= esc_html( $selected_cand['interview_method'] ) ?></dd></div><?php endif; ?>
-                            <?php if ( '' !== $selected_cand['interview_location'] ) : ?><div><dt>Lokasi/Platform</dt><dd><?= esc_html( $selected_cand['interview_location'] ) ?></dd></div><?php endif; ?>
-                            <?php if ( '' !== $selected_cand['interview_link'] ) : ?><div><dt>Link Wawancara</dt><dd><a href="<?= esc_url( $selected_cand['interview_link'] ) ?>" target="_blank" rel="noopener noreferrer"><?= esc_html( $selected_cand['interview_link'] ) ?></a></dd></div><?php endif; ?>
-                            <div><dt>Interviewer</dt><dd><?= esc_html( $selected_cand['interviewer'] ?: '—' ) ?><?php if ( ! empty( $selected_cand['has_result'] ) && '' !== $selected_cand['user_interview_actor_role'] ) : ?><small> · <?= 'ADMIN_HR' === $selected_cand['user_interview_actor_role'] ? 'Admin HR' : 'User Department' ?></small><?php endif; ?></dd></div>
-                            <div><dt>Skor</dt><dd><?= '' !== $selected_cand['score'] ? esc_html( $selected_cand['score'] . '/100' ) : '—' ?></dd></div>
-                            <div><dt>Rekomendasi</dt><dd><?= esc_html( $selected_cand['recommendation'] ?: 'Belum tersedia' ) ?></dd></div>
-                            <div><dt>Keputusan Final HR</dt><dd><?= esc_html( 'Pending' === $selected_cand['final_decision'] ? 'Menunggu Keputusan' : $selected_cand['final_decision'] ) ?></dd></div>
-                        </dl>
-                        <p><?= '' !== $selected_cand['notes'] ? nl2br( esc_html( $selected_cand['notes'] ) ) : 'Catatan wawancara belum tersedia.' ?></p>
+                        <div class="daw-ud-interview-summary">
+                            <div><small>Jadwal</small><strong><?= esc_html( trim( $selected_cand['interview_date'] . ' ' . $selected_cand['interview_time'] ) ?: 'Belum dijadwalkan' ) ?></strong></div>
+                            <?php if ( '' !== $selected_cand['interview_method'] ) : ?><div><small>Metode</small><strong><?= esc_html( $selected_cand['interview_method'] ) ?></strong></div><?php endif; ?>
+                            <?php if ( '' !== $selected_cand['interview_location'] ) : ?><div><small>Lokasi/Platform</small><strong><?= esc_html( $selected_cand['interview_location'] ) ?></strong></div><?php endif; ?>
+                            <?php if ( '' !== $selected_cand['interview_link'] ) : ?><div><small>Link Wawancara</small><strong><a href="<?= esc_url( $selected_cand['interview_link'] ) ?>" target="_blank" rel="noopener noreferrer"><?= esc_html( $selected_cand['interview_link'] ) ?></a></strong></div><?php endif; ?>
+                        </div>
+                        <section class="daw-ud-detail-panel daw-ud-result-panel" aria-labelledby="notes-title">
+                            <div class="daw-ud-panel-heading">
+                                <div><h2 id="notes-title">Hasil Wawancara User</h2><p><?= ! empty( $selected_cand['has_result'] ) ? 'Penilaian telah disimpan' : 'Hasil wawancara belum tersedia' ?></p></div>
+                            </div>
+                            <?php if ( ! empty( $selected_cand['has_result'] ) ) : ?>
+                                <div class="daw-ud-saved-result">
+                                    <div><small>Skor Wawancara User</small><strong><?= '' !== $selected_cand['score'] ? esc_html( $selected_cand['score'] ) : '—' ?><?php if ( '' !== $selected_cand['score'] ) : ?><small>/100</small><?php endif; ?></strong></div>
+                                    <div class="daw-ud-result-meta">
+                                        <div><small>Status</small><strong><?= esc_html( $selected_cand['status'] ) ?></strong></div>
+                                        <div><small>Rekomendasi</small><strong><?= esc_html( $selected_cand['recommendation'] ?: 'Belum tersedia' ) ?></strong></div>
+                                        <div><small>Interviewer</small><strong><?= esc_html( $selected_cand['interviewer'] ?: '—' ) ?><?php if ( '' !== $selected_cand['user_interview_actor_role'] ) : ?> · <?= 'ADMIN_HR' === $selected_cand['user_interview_actor_role'] ? 'Admin HR' : 'User Department' ?><?php endif; ?></strong></div>
+                                        <div><small>Keputusan Final HR</small><strong><?= esc_html( 'Pending' === $selected_cand['final_decision'] ? 'Menunggu Keputusan' : $selected_cand['final_decision'] ) ?></strong></div>
+                                    </div>
+                                </div>
+                                <h3>Penilaian per Aspek</h3>
+                                <?php if ( ! empty( $selected_cand['aspect_ratings'] ) ) : ?>
+                                    <div class="daw-ud-readonly-ratings">
+                                        <?php foreach ( Recruitment_Database::INTERVIEW_ASPECTS as $aspect_key => $aspect_label ) : ?>
+                                            <?php $aspect_rating = $selected_cand['aspect_ratings'][ $aspect_key ] ?? null; ?>
+                                            <div><span><?= esc_html( $aspect_label ) ?></span><strong><?= is_scalar( $aspect_rating ) && '' !== trim( (string) $aspect_rating ) ? esc_html( (string) $aspect_rating ) : '—' ?></strong></div>
+                                        <?php endforeach; ?>
+                                    </div>
+                                <?php else : ?>
+                                    <p>Rincian penilaian per aspek belum tersedia.</p>
+                                <?php endif; ?>
+                                <section class="daw-ud-saved-notes"><h3>Catatan Wawancara</h3><p><?= '' !== $selected_cand['notes'] ? nl2br( esc_html( $selected_cand['notes'] ) ) : 'Tidak ada catatan.' ?></p></section>
+                            <?php else : ?>
+                                <div class="daw-ud-summary-grid">
+                                    <div><small>Status</small><strong><?= esc_html( $selected_cand['status'] ) ?></strong></div>
+                                    <div><small>Interviewer</small><strong><?= esc_html( $selected_cand['interviewer'] ?: '—' ) ?></strong></div>
+                                </div>
+                            <?php endif; ?>
+                        </section>
                         <div class="daw-user-interview__detail-actions">
                             <?php if ( ! empty( $selected_cand['has_result'] ) ) : ?>
                                 <?php
@@ -350,7 +376,7 @@ $current_interviewer_name = wp_get_current_user()->display_name ?: wp_get_curren
                                     'daw_download_user_interview_evidence_' . $selected_cand['application_id']
                                 );
                                 ?>
-                                <a class="button button-primary" href="<?= esc_url( $evidence_url ) ?>"><span class="dashicons dashicons-download" aria-hidden="true"></span>Unduh PDF Bukti Wawancara</a>
+                                <a class="button button-primary daw-user-interview__evidence-button" href="<?= esc_url( $evidence_url ) ?>"><span class="dashicons dashicons-download" aria-hidden="true"></span>Unduh PDF Bukti Wawancara</a>
                             <?php endif; ?>
                         </div>
                         <?php if ( $can_submit_hr_user_interview ) : ?>

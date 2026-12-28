@@ -72,7 +72,6 @@ foreach ( $applications as $application ) {
         'application_id' => absint( $application['id'] ?? 0 ),
         'applicant_id' => absint( $applicant_id ),
         'vacancy_id' => $vacancy_id,
-        'education' => (string) ( $applicant['education'] ?? '' ),
         'date' => $date_label,
         'vacancy' => $vacancy_name,
         'dealer' => $dealer,
@@ -100,32 +99,6 @@ $administration_waiting = array_values(
         static fn ( array $candidate ): bool => $candidate['active'] && 'administration' === $candidate['stage']
     )
 );
-$administration_recommendation_counts = [
-    'recommended' => 0,
-    'review' => 0,
-    'not-recommended' => 0,
-];
-$candidate_matcher = new Recruitment_Candidate_Matcher();
-foreach ( $administration_waiting as &$candidate ) {
-    $vacancy_post_id = (int) $candidate['vacancy_id'] - Recruitment_Database::WORDPRESS_VACANCY_ID_OFFSET;
-    $approved_request = $vacancy_post_id > 0
-        ? recruitment_get_approved_vacancy_request( $vacancy_post_id )
-        : null;
-    if ( ! is_array( $approved_request ) || ! is_array( $approved_request['fields'] ?? null ) ) {
-        $candidate_match = Recruitment_Candidate_Matcher::review( 'Kriteria lowongan belum tersedia.' );
-    } else {
-        $answers = $database->get_admin_application_answers( (string) $candidate['application_id'] );
-        $candidate_match = ! $answers && $database->has_error()
-            ? Recruitment_Candidate_Matcher::review( 'Data jawaban lamaran tidak dapat dimuat.' )
-            : Recruitment_Candidate_Matcher::match( $approved_request['fields'], $answers, $candidate['education'] );
-    }
-
-    $candidate['recommendation'] = $candidate_match['status'];
-    $candidate['recommendation_label'] = $candidate_match['label'];
-    $candidate['recommendation_summary'] = $candidate_match['summary'];
-    $administration_recommendation_counts[ $candidate_match['status'] ]++;
-}
-unset( $candidate );
 $administration_passed_count = count(
     array_filter(
         $candidates,
@@ -240,7 +213,6 @@ if ( $is_psychological_test ) {
             <article><strong><?= esc_html( number_format_i18n( count( $administration_waiting ) ) ) ?></strong><span>Menunggu Review</span></article>
             <article><strong><?= esc_html( number_format_i18n( $administration_passed_count ) ) ?></strong><span>Lolos Administrasi</span></article>
             <article><strong><?= esc_html( number_format_i18n( $administration_rejected_count ) ) ?></strong><span>Tidak Lolos</span></article>
-            <article><strong><?= esc_html( number_format_i18n( $administration_recommendation_counts['recommended'] ) ) ?></strong><span>Sesuai Kualifikasi</span></article>
         </section>
     <?php endif; ?>
 
@@ -328,49 +300,35 @@ if ( $is_psychological_test ) {
     <?php endif; ?>
 
     <?php if ( ! $is_psychological_test || 0 < $stage_counts['psychological_test'] ) : ?>
-    <section id="candidate-list-title" class="recruitment-dashboard__panel recruitment-dashboard__candidate-panel<?= $is_recruitment_list ? ' recruitment-dashboard__candidate-panel--active-list' : '' ?><?= $is_admin_selection ? ' recruitment-dashboard__candidate-panel--administration' : '' ?><?= $is_psychological_test ? ' recruitment-dashboard__candidate-panel--psychotest' : '' ?>" aria-label="Daftar kandidat" <?= $is_admin_selection ? 'data-admin-selection' : '' ?>>
+    <section id="candidate-list-title" class="recruitment-dashboard__panel recruitment-dashboard__candidate-panel<?= $is_recruitment_list ? ' recruitment-dashboard__candidate-panel--active-list' : '' ?><?= $is_psychological_test ? ' recruitment-dashboard__candidate-panel--psychotest' : '' ?>" aria-label="Daftar kandidat">
         <?php if ( $is_admin_selection ) : ?>
-            <div class="recruitment-admin-selection__filters" role="group" aria-label="Filter kecocokan kualifikasi">
-                <span>Filter:</span>
-                <button type="button" class="is-active" data-admin-recommendation-filter="all" aria-pressed="true">Semua</button>
-                <button type="button" data-admin-recommendation-filter="recommended" aria-pressed="false">Sesuai Kualifikasi (<?= esc_html( number_format_i18n( $administration_recommendation_counts['recommended'] ) ) ?>)</button>
-                <button type="button" data-admin-recommendation-filter="review" aria-pressed="false">Perlu Review (<?= esc_html( number_format_i18n( $administration_recommendation_counts['review'] ) ) ?>)</button>
-                <button type="button" data-admin-recommendation-filter="not-recommended" aria-pressed="false">Tidak Sesuai (<?= esc_html( number_format_i18n( $administration_recommendation_counts['not-recommended'] ) ) ?>)</button>
-            </div>
             <div class="recruitment-admin-selection__list-heading">Pelamar — Menunggu Seleksi Administrasi</div>
-            <div class="recruitment-admin-selection__candidate-list" data-admin-selection-list>
+            <div class="recruitment-dashboard__candidate-list">
                 <?php foreach ( $administration_waiting as $candidate ) : ?>
-                    <article class="recruitment-admin-selection__candidate" data-admin-selection-candidate data-recommendation="<?= esc_attr( $candidate['recommendation'] ) ?>" data-search="<?= esc_attr( $candidate['search'] ) ?>" data-dealer="<?= esc_attr( $candidate['dealer'] ) ?>" data-vacancy="<?= esc_attr( $candidate['vacancy'] ) ?>">
+                    <article class="recruitment-candidate">
                         <span class="recruitment-candidate__avatar" aria-hidden="true"><?= esc_html( $candidate['initials'] ) ?></span>
                         <div class="recruitment-candidate__identity">
-                            <h3><?= esc_html( $candidate['name'] ) ?></h3>
+                            <h2><?= esc_html( $candidate['name'] ) ?></h2>
                             <p><?= esc_html( $candidate['token'] ) ?> <span>·</span> Daftar <?= esc_html( $candidate['date'] ) ?></p>
                             <p class="recruitment-candidate__position"><strong><?= esc_html( $candidate['vacancy'] ) ?></strong><?php if ( '' !== $candidate['dealer'] || '' !== $candidate['location'] ) : ?> <span>·</span> <?= esc_html( implode( ' · ', array_filter( [ $candidate['dealer'], $candidate['location'] ] ) ) ) ?><?php endif; ?></p>
-                            <span class="recruitment-admin-selection__review-badge recruitment-admin-selection__review-badge--<?= esc_attr( $candidate['recommendation'] ) ?>"><?= esc_html( $candidate['recommendation_label'] ) ?></span>
-                            <p class="recruitment-admin-selection__match-summary"><?= esc_html( $candidate['recommendation_summary'] ) ?></p>
                         </div>
-                        <div class="recruitment-admin-selection__actions">
-                            <a class="button" href="<?= esc_url( add_query_arg( [ 'page' => 'recruitment-applicants', 'candidate_id' => $candidate['applicant_id'], 'application_id' => $candidate['application_id'] ], admin_url( 'admin.php' ) ) ) ?>">Detail</a>
-                            <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" class="recruitment-candidate__decision-form" data-action-confirm data-confirm-candidate="<?= esc_attr( $candidate['name'] ) ?>" data-confirm-vacancy="<?= esc_attr( $candidate['vacancy'] ) ?>" data-confirm-stage="Seleksi Administrasi" data-confirm-pass-label="ACC / Lolos ke Psikotes" data-confirm-fail-label="Tidak Lolos Seleksi Administrasi">
+                        <div class="recruitment-candidate__actions">
+                            <span class="recruitment-candidate__stage recruitment-candidate__stage--administration">Administrasi</span>
+                            <span class="recruitment-candidate__state">Menunggu</span>
+                            <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" class="recruitment-candidate__decision-form" data-action-confirm data-confirm-candidate="<?= esc_attr( $candidate['name'] ) ?>" data-confirm-vacancy="<?= esc_attr( $candidate['vacancy'] ) ?>" data-confirm-stage="Administrasi" data-confirm-pass-label="ACC / Lolos" data-confirm-fail-label="Tidak Lolos">
                                 <input type="hidden" name="action" value="daw_update_application_status">
                                 <input type="hidden" name="application_id" value="<?= esc_attr( (string) $candidate['application_id'] ) ?>">
                                 <input type="hidden" name="candidate_id" value="<?= esc_attr( (string) $candidate['applicant_id'] ) ?>">
                                 <input type="hidden" name="current_stage" value="ADMINISTRASI">
                                 <?php wp_nonce_field( 'daw_update_application_status_' . (int) $candidate['application_id'] ); ?>
-                                <button type="submit" name="selection_decision" value="passed" class="button recruitment-candidate__accept">✓ ACC / Lolos</button>
-                            </form>
-                            <form method="post" action="<?= esc_url( admin_url( 'admin-post.php' ) ) ?>" class="recruitment-candidate__decision-form" data-action-confirm data-confirm-candidate="<?= esc_attr( $candidate['name'] ) ?>" data-confirm-vacancy="<?= esc_attr( $candidate['vacancy'] ) ?>" data-confirm-stage="Seleksi Administrasi" data-confirm-pass-label="ACC / Lolos ke Psikotes" data-confirm-fail-label="Tidak Lolos Seleksi Administrasi">
-                                <input type="hidden" name="action" value="daw_update_application_status">
-                                <input type="hidden" name="application_id" value="<?= esc_attr( (string) $candidate['application_id'] ) ?>">
-                                <input type="hidden" name="candidate_id" value="<?= esc_attr( (string) $candidate['applicant_id'] ) ?>">
-                                <input type="hidden" name="current_stage" value="ADMINISTRASI">
-                                <?php wp_nonce_field( 'daw_update_application_status_' . (int) $candidate['application_id'] ); ?>
+                                <button type="submit" name="selection_decision" value="passed" class="button recruitment-candidate__accept">✓ ACC</button>
                                 <button type="submit" name="selection_decision" value="failed" class="button recruitment-candidate__reject">× Tidak Lolos</button>
                             </form>
+                            <a class="recruitment-candidate__detail" href="<?= esc_url( add_query_arg( [ 'page' => 'recruitment-applicants', 'candidate_id' => $candidate['applicant_id'], 'application_id' => $candidate['application_id'], 'from' => 'active' ], admin_url( 'admin.php' ) ) ) ?>">Detail →</a>
                         </div>
                     </article>
                 <?php endforeach; ?>
-                <div class="recruitment-dashboard__empty" data-admin-selection-empty <?= $administration_waiting ? 'hidden' : '' ?>>Belum ada pelamar yang sesuai dengan filter ini.</div>
+                <div class="recruitment-dashboard__empty" <?= $administration_waiting ? 'hidden' : '' ?>>Belum ada pelamar yang menunggu seleksi administrasi.</div>
             </div>
         <?php else : ?>
         <p class="recruitment-dashboard__section-label">Filter Tahap</p>

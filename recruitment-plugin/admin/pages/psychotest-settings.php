@@ -112,7 +112,7 @@ if ( 'POST' === $_SERVER['REQUEST_METHOD'] && isset( $_POST['psychotest_settings
             $pauli_config = [
                 'duration_minutes' => $duration_minutes,
                 'columns' => $columns,
-                'numbers_per_column' => min( 60, max( 10, absint( $pauli_posted['numbers_per_column'] ?? 50 ) ) ),
+                'numbers_per_column' => 50,
                 'interval_seconds' => 180,
                 'randomize' => ! empty( $pauli_posted['randomize'] ),
             ];
@@ -410,7 +410,15 @@ $is_online = 'online' === $global_settings['mode'];
                     <span class="daw-psychotest-settings__test-icon" aria-hidden="true"><?= esc_html( strtoupper( substr( $test['name'], 0, 2 ) ) ) ?></span>
                     <span>
                         <strong><?= esc_html( $test['name'] ) ?></strong>
-                        <small><?= 'pauli' === $test_key ? ( (int) $pauli_config['duration_minutes'] . ' menit · ' . (int) $pauli_config['columns'] . ' kolom' ) : esc_html( (string) $test['duration'] ) . ' menit · ' . esc_html( (string) $test['question_count'] ) . ' soal' ?></small>
+                        <small>
+                            <?php if ( 'pauli' === $test_key ) : ?>
+                                <?= esc_html( (string) $pauli_config['duration_minutes'] ) ?> menit · <?= esc_html( (string) $pauli_config['columns'] ) ?> kolom
+                            <?php elseif ( in_array( $test_key, [ 'disc', 'papi' ], true ) ) : ?>
+                                <?= esc_html( (string) $test['duration'] ) ?> menit
+                            <?php else : ?>
+                                <?= esc_html( (string) $test['duration'] ) ?> menit · <?= esc_html( (string) $test['question_count'] ) ?> soal
+                            <?php endif; ?>
+                        </small>
                     </span>
                     <i class="<?= $test['active'] ? 'is-active' : '' ?>" aria-label="<?= $test['active'] ? 'Aktif' : 'Nonaktif' ?>"></i>
                 </a>
@@ -420,7 +428,11 @@ $is_online = 'online' === $global_settings['mode'];
             <div class="daw-psychotest-settings__panel-heading">
                 <div>
                     <h2 id="psychotest-test-title"><?= esc_html( $selected_config['name'] ) ?></h2>
-                    <p><?= 'pauli' === $selected_test ? 'Atur durasi tes Pauli. Tahap berganti otomatis setiap 3 menit.' : 'Atur durasi, jumlah soal, nilai lulus, dan perilaku tes.' ?></p>
+                    <p><?= 'pauli' === $selected_test
+                        ? 'Atur durasi tes Pauli. Tahap berganti otomatis setiap 3 menit.'
+                        : ( in_array( $selected_test, [ 'disc', 'papi' ], true )
+                            ? 'Atur durasi, nilai lulus, dan perilaku tes.'
+                            : 'Atur durasi, jumlah soal, nilai lulus, dan perilaku tes.' ) ?></p>
                 </div>
                 <?php if ( 'pauli' !== $selected_test ) : ?>
                     <a class="button" href="<?= esc_url( add_query_arg( [ 'page' => 'recruitment-question-bank', 'test' => $selected_test ], admin_url( 'admin.php' ) ) ) ?>">Bank Soal</a>
@@ -433,93 +445,49 @@ $is_online = 'online' === $global_settings['mode'];
                 <input type="hidden" name="test_key" value="<?= esc_attr( $selected_test ) ?>">
 
                 <?php if ( 'pauli' === $selected_test ) : ?>
-                    <!-- Pauli configuration card matching Image 1 -->
-                    <div class="daw-pauli-config-box" style="background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:20px;margin-bottom:20px;">
-                        <h3 style="margin:0 0 4px;font-size:16px;color:#1e293b;">Contoh konfigurasi tes Pauli</h3>
-                        <p style="margin:0 0 18px;font-size:11px;color:#64748b;text-transform:uppercase;font-weight:700;letter-spacing:0.5px;">SIMULASI PENGATURAN ADMIN</p>
+                    <div class="daw-psychotest-settings__section-heading">
+                        <h3>Pengaturan Khusus Pauli</h3>
+                    </div>
+                    <div class="daw-psychotest-settings__fields daw-psychotest-settings__fields--pauli">
+                        <label class="daw-psychotest-settings__field">
+                            <span>Durasi tes (menit)</span>
+                            <select name="pauli_config[duration_minutes]" id="pauli-duration-select">
+                                <?php foreach ( [ 15 => '15 menit', 30 => '30 menit', 45 => '45 menit', 60 => '60 menit' ] as $d_val => $d_lbl ) : ?>
+                                    <option value="<?= esc_attr( $d_val ) ?>" <?= selected( (int) $pauli_config['duration_minutes'], $d_val, false ) ?>><?= esc_html( $d_lbl ) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </label>
+                    </div>
 
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px;">
-                            <div>
-                                <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px;">Durasi tes (menit)</label>
-                                <select name="pauli_config[duration_minutes]" id="pauli-duration-select" style="width:100%;height:40px;border-radius:6px;border:1px solid #cbd5e1;padding:6px 12px;font-size:13px;">
-                                    <?php foreach ( [ 15 => '15 menit', 30 => '30 menit', 45 => '45 menit', 60 => '60 menit' ] as $d_val => $d_lbl ) : ?>
-                                        <option value="<?= esc_attr( $d_val ) ?>" <?= selected( (int) $pauli_config['duration_minutes'], $d_val, false ) ?>><?= esc_html( $d_lbl ) ?></option>
-                                    <?php endforeach; ?>
-                                </select>
-                            </div>
-                            <div>
-                                <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px;">Periode rekap (3 menit)</label>
-                                <select id="pauli-columns-select" disabled style="width:100%;height:40px;border-radius:6px;border:1px solid #cbd5e1;padding:6px 12px;font-size:13px;">
-                                    <?php foreach ( [ 5 => '5 periode', 10 => '10 periode', 15 => '15 periode', 20 => '20 periode' ] as $c_val => $c_lbl ) : ?>
-                                        <option value="<?= esc_attr( $c_val ) ?>" <?= selected( (int) $pauli_config['columns'], $c_val, false ) ?>><?= esc_html( $c_lbl ) ?></option>
-                                    <?php endforeach; ?>
-                                </select>
-                            </div>
-                            <div>
-                                <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px;">Pasangan angka per batch awal</label>
-                                <select name="pauli_config[numbers_per_column]" id="pauli-numbers-select" style="width:100%;height:40px;border-radius:6px;border:1px solid #cbd5e1;padding:6px 12px;font-size:13px;">
-                                    <?php foreach ( [ 20 => '20 pasangan', 25 => '25 pasangan', 30 => '30 pasangan', 40 => '40 pasangan', 50 => '50 pasangan', 60 => '60 pasangan' ] as $n_val => $n_lbl ) : ?>
-                                        <option value="<?= esc_attr( $n_val ) ?>" <?= selected( (int) $pauli_config['numbers_per_column'], $n_val, false ) ?>><?= esc_html( $n_lbl ) ?></option>
-                                    <?php endforeach; ?>
-                                </select>
-                                <small style="display:block;margin-top:6px;color:#64748b;">Ini hanya ukuran batch awal, bukan batas pengerjaan. Soal akan ditambahkan otomatis selama waktu tes berjalan.</small>
-                            </div>
-                            <div>
-                                <span style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px;">Waktu per periode rekap</span>
-                                <div id="pauli-interval-preview" style="display:flex;align-items:center;width:100%;height:40px;border-radius:6px;border:1px solid #cbd5e1;padding:6px 12px;font-size:13px;background:#f8fafc;color:#334155;">
-                                    3 menit
-                                </div>
-                            </div>
-                        </div>
+                    <label class="daw-psychotest-settings__switch">
+                        <span><strong>Randomisasi angka untuk setiap peserta</strong></span>
+                        <input type="checkbox" name="pauli_config[randomize]" id="pauli-random-check" value="1" <?= checked( ! empty( $pauli_config['randomize'] ), true, false ) ?>>
+                        <span class="daw-psychotest-settings__switch-ui" aria-hidden="true"></span>
+                    </label>
 
-                        <div style="margin-bottom:20px;">
-                            <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#1e293b;cursor:pointer;">
-                                <input type="checkbox" name="pauli_config[randomize]" id="pauli-random-check" value="1" <?= checked( ! empty( $pauli_config['randomize'] ), true, false ) ?> style="width:18px;height:18px;border-radius:4px;accent-color:#c8102e;">
-                                Randomisasi angka untuk setiap peserta
-                            </label>
-                        </div>
-
-                        <div style="border-top:1px solid #e2e8f0;padding-top:16px;">
-                            <h4 style="margin:0 0 12px;font-size:13px;color:#1e293b;font-weight:700;">Ringkasan konfigurasi</h4>
-                            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;background:#f8fafc;padding:14px;border-radius:8px;border:1px solid #e2e8f0;">
-                                <div>
-                                    <span style="font-size:11px;color:#64748b;display:block;">Durasi</span>
-                                    <strong id="summary-durasi" style="font-size:16px;color:#0f172a;"><?= esc_html( (string) $pauli_config['duration_minutes'] ) ?> menit</strong>
-                                </div>
-                                <div>
-                                    <span style="font-size:11px;color:#64748b;display:block;">Periode rekap</span>
-                                    <strong id="summary-kolom" style="font-size:16px;color:#0f172a;"><?= esc_html( (string) $pauli_config['columns'] ) ?></strong>
-                                </div>
-                                <div>
-                                    <span style="font-size:11px;color:#64748b;display:block;">Pasangan per batch</span>
-                                    <strong id="summary-angka" style="font-size:16px;color:#0f172a;"><?= esc_html( (string) $pauli_config['numbers_per_column'] ) ?></strong>
-                                </div>
-                                <div>
-                                    <span style="font-size:11px;color:#64748b;display:block;">Interval</span>
-                                    <strong id="summary-interval" style="font-size:16px;color:#0f172a;">3 menit</strong>
-                                </div>
-                                <div style="grid-column: 1 / -1;border-top:1px dashed #cbd5e1;padding-top:8px;font-size:12px;color:#64748b;">
-                                    Rekap berganti tiap 3 menit; peserta dapat terus mengerjakan tanpa batas pasangan hingga waktu tes total habis. Periode terakhir dapat lebih singkat. Randomisasi: <strong id="summary-random" style="color:#0f172a;"><?= ! empty( $pauli_config['randomize'] ) ? 'Aktif' : 'Nonaktif' ?></strong>
-                                </div>
+                    <div class="daw-psychotest-settings__preview daw-psychotest-settings__pauli-preview">
+                        <h3>Ringkasan konfigurasi Pauli</h3>
+                        <dl>
+                            <div><dt>Durasi</dt><dd id="summary-durasi"><?= esc_html( (string) $pauli_config['duration_minutes'] ) ?> menit</dd></div>
+                            <div><dt>Periode rekap</dt><dd id="summary-kolom"><?= esc_html( (string) $pauli_config['columns'] ) ?></dd></div>
+                            <div class="daw-psychotest-settings__pauli-summary-note">
+                                <span>Randomisasi: <strong id="summary-random"><?= ! empty( $pauli_config['randomize'] ) ? 'Aktif' : 'Nonaktif' ?></strong></span>
                             </div>
-                        </div>
+                        </dl>
                     </div>
                 <?php else : ?>
-                    <div class="daw-psychotest-settings__fields daw-psychotest-settings__fields--test">
+                    <?php $fixed_question_count = in_array( $selected_test, [ 'disc', 'papi' ], true ); ?>
+                    <div class="daw-psychotest-settings__fields daw-psychotest-settings__fields--test <?= $fixed_question_count ? 'daw-psychotest-settings__fields--without-question-count' : '' ?>">
                         <label class="daw-psychotest-settings__field">
                             <span>Durasi (menit)</span>
                             <input type="number" min="1" name="test_settings[duration]" value="<?= esc_attr( (string) $selected_config['duration'] ) ?>" required>
                         </label>
-                        <label class="daw-psychotest-settings__field">
-                            <span><?= in_array( $selected_test, [ 'disc', 'papi' ], true ) ? 'Jumlah Soal Tetap' : 'Jumlah Soal' ?></span>
-                            <?php if ( 'disc' === $selected_test ) : ?>
-                                <span class="description">24 nomor DISC; urutan soal diacak untuk setiap sesi.</span>
-                            <?php elseif ( 'papi' === $selected_test ) : ?>
-                                <span class="description">90 pasangan pernyataan; urutan soal diacak untuk setiap sesi.</span>
-                            <?php else : ?>
+                        <?php if ( ! $fixed_question_count ) : ?>
+                            <label class="daw-psychotest-settings__field">
+                                <span>Jumlah Soal</span>
                                 <input type="number" min="1" name="test_settings[question_count]" value="<?= esc_attr( (string) $selected_config['question_count'] ) ?>" required>
-                            <?php endif; ?>
-                        </label>
+                            </label>
+                        <?php endif; ?>
                         <label class="daw-psychotest-settings__field">
                             <span>Nilai Lulus (%)</span>
                             <input type="number" min="0" max="100" name="test_settings[passing_score]" value="<?= esc_attr( (string) $selected_config['passing_score'] ) ?>">
@@ -547,10 +515,17 @@ $is_online = 'online' === $global_settings['mode'];
                             <dt>Durasi</dt>
                             <dd><?= esc_html( (string) ( 'pauli' === $selected_test ? $pauli_config['duration_minutes'] : $selected_config['duration'] ) ) ?> menit</dd>
                         </div>
-                        <div>
-                            <dt><?= 'pauli' === $selected_test ? 'Tahap' : 'Soal' ?></dt>
-                            <dd><?= esc_html( (string) ( 'pauli' === $selected_test ? $pauli_config['columns'] . ' kolom' : $selected_config['question_count'] . ' soal' ) ) ?></dd>
-                        </div>
+                        <?php if ( 'pauli' === $selected_test ) : ?>
+                            <div>
+                                <dt>Tahap</dt>
+                                <dd><?= esc_html( (string) $pauli_config['columns'] ) ?> kolom</dd>
+                            </div>
+                        <?php elseif ( ! in_array( $selected_test, [ 'disc', 'papi' ], true ) ) : ?>
+                            <div>
+                                <dt>Soal</dt>
+                                <dd><?= esc_html( (string) $selected_config['question_count'] ) ?> soal</dd>
+                            </div>
+                        <?php endif; ?>
                         <?php if ( 'pauli' !== $selected_test ) : ?>
                             <div>
                                 <dt>Nilai Lulus</dt>
@@ -610,31 +585,20 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // Pauli Summary Card live updater
     const pauliDur = document.getElementById('pauli-duration-select');
-    const pauliCol = document.getElementById('pauli-columns-select');
-    const pauliNum = document.getElementById('pauli-numbers-select');
     const pauliRnd = document.getElementById('pauli-random-check');
 
-    if (pauliDur && pauliCol && pauliNum && pauliRnd) {
+    if (pauliDur && pauliRnd) {
         function updatePauliSummary() {
             const sumDur = document.getElementById('summary-durasi');
             const sumCol = document.getElementById('summary-kolom');
-            const sumNum = document.getElementById('summary-angka');
-            const sumInt = document.getElementById('summary-interval');
-            const intervalPreview = document.getElementById('pauli-interval-preview');
             const sumRnd = document.getElementById('summary-random');
             const columnCount = Math.ceil(Number(pauliDur.value) / 3);
-            pauliCol.value = String(columnCount);
             if (sumDur) sumDur.textContent = pauliDur.value + ' menit';
-            if (sumCol) sumCol.textContent = pauliCol.value;
-            if (sumNum) sumNum.textContent = pauliNum.value;
-            if (sumInt) sumInt.textContent = '3 menit';
-            if (intervalPreview) intervalPreview.textContent = '3 menit';
+            if (sumCol) sumCol.textContent = String(columnCount);
             if (sumRnd) sumRnd.textContent = pauliRnd.checked ? 'Aktif' : 'Nonaktif';
         }
 
         pauliDur.addEventListener('change', updatePauliSummary);
-        pauliCol.addEventListener('change', updatePauliSummary);
-        pauliNum.addEventListener('change', updatePauliSummary);
         pauliRnd.addEventListener('change', updatePauliSummary);
     }
 });
